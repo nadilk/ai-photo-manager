@@ -121,38 +121,50 @@ function align(rgb, points) {
   return tensor(crop, 112);
 }
 
+function load(dir, name) {
+  return ort.InferenceSession.create(path.join(dir, name + '.onnx'), {
+    intraOpNumThreads: 3,
+    interOpNumThreads: 1,
+    logSeverityLevel: 3,
+  });
+}
+
+async function faces(input, yunet, sface) {
+  const { data, info } = await sharp(input)
+    .resize(640, 640, { fit: 'inside' })
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const rgb = Buffer.alloc(640 * 640 * 3);
+  for (let i = 0; i < info.height; i++)
+    data.copy(rgb, i * 1920, i * info.width * 3, (i + 1) * info.width * 3);
+  const result = [];
+  for (const f of decode(await yunet.run({ input: tensor(rgb, 640, true) }))) {
+    if (f.x >= info.width || f.y >= info.height) continue;
+    const face = {
+      x: f.x / info.width,
+      y: f.y / info.height,
+      w: f.width / info.width,
+      h: f.height / info.height,
+      quality: f.confidence * Math.sqrt(f.width),
+    };
+    if (sface) face.vector = unit((await sface.run({ data: align(rgb, f.landmarks) })).fc1.data);
+    result.push(face);
+  }
+  return result;
+}
+
+// Video checks only need geometry. No identity vectors or CLIP model.
+export async function openFaceDetector(dir) {
+  const yunet = await load(dir, 'yunet');
+  return (input) => faces(input, yunet);
+}
+
 export async function openVision(dir) {
-  const load = (name) =>
-    ort.InferenceSession.create(path.join(dir, name + '.onnx'), {
-      intraOpNumThreads: 3,
-      interOpNumThreads: 1,
-      logSeverityLevel: 3,
-    });
-  const [clip, yunet, sface] = await Promise.all(['clip', 'yunet', 'sface'].map(load));
+  const [clip, yunet, sface] = await Promise.all(
+    ['clip', 'yunet', 'sface'].map((name) => load(dir, name)),
+  );
   return {
     embed: (input) => embedding(clip, input),
-    async faces(input) {
-      const { data, info } = await sharp(input)
-        .resize(640, 640, { fit: 'inside' })
-        .raw()
-        .toBuffer({ resolveWithObject: true });
-      const rgb = Buffer.alloc(640 * 640 * 3);
-      for (let i = 0; i < info.height; i++)
-        data.copy(rgb, i * 1920, i * info.width * 3, (i + 1) * info.width * 3);
-      const result = [];
-      for (const f of decode(await yunet.run({ input: tensor(rgb, 640, true) }))) {
-        if (f.x >= info.width || f.y >= info.height) continue;
-        const vector = unit((await sface.run({ data: align(rgb, f.landmarks) })).fc1.data);
-        result.push({
-          x: f.x / info.width,
-          y: f.y / info.height,
-          w: f.width / info.width,
-          h: f.height / info.height,
-          quality: f.confidence * Math.sqrt(f.width),
-          vector,
-        });
-      }
-      return result;
-    },
+    faces: (input) => faces(input, yunet, sface),
   };
 }

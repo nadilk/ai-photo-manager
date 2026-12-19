@@ -1,22 +1,46 @@
 import { ambiguousTopics, topicsFor } from './topics.js';
 
+// Count simultaneous foreground faces in separate samples. Alternating
+// close-ups, distant spectators or a single passer-by are insufficient.
+export async function videoGroup(images, detect, signal) {
+  let matches = 0;
+  for (const image of images) {
+    signal.throwIfAborted();
+    const faces = await detect(Buffer.from(image, 'base64'));
+    const [first, second] = faces.map((f) => f.w * f.h).sort((a, b) => b - a);
+    if (first >= 0.03 && second >= Math.max(0.015, first * 0.2)) matches++;
+    if (matches === 2) return 'group';
+  }
+  return 'unconfirmed';
+}
+
 // Always start with the model's own tags. Re-running the rules on already
 // filtered tags would lose evidence and could make a past rejection permanent.
 function observation(row, facts) {
   const [primary, ...extras] = facts.observedTopics ?? [row.category, ...(facts.extraTopics ?? [])];
   const pose = row.kind === 'video' ? 'not_posed' : facts.pose;
   const topics = topicsFor(primary, row.label, extras, pose, facts.topicChecks);
+  const pending = ambiguousTopics(topics, row.label, facts.topicChecks);
+  if (
+    row.kind === 'video' &&
+    (row.manual_private ?? row.private) === 0 &&
+    topics.includes('portraits') &&
+    !topics.includes('together') &&
+    !facts.topicChecks?.together
+  )
+    pending.push('together');
   return {
     primary,
     extras,
     pose,
     topics,
-    pending: ambiguousTopics(topics, row.label, facts.topicChecks),
+    pending,
   };
 }
 
 export function refreshTopics(db) {
-  const rows = db.prepare(`SELECT id, kind, category, label, facts, topics FROM photos
+  const rows =
+    db.prepare(`SELECT id, kind, category, label, facts, topics, private, manual_private FROM photos
     WHERE analysis_state='ready' AND label IS NOT NULL AND category IS NOT NULL AND facts IS NOT NULL`);
   const queue = db.prepare(`UPDATE photos SET analysis_state='retry',
     facts=json_set(facts,'$.pendingTopics',1) WHERE id=?`);

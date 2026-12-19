@@ -146,6 +146,41 @@ test('a strong blur signal is independent of pose and series; a sharp kiss stays
   assert.equal(JSON.parse(cards[0].facts).scores.moment, 9);
 });
 
+test('poor composition needs a single displaced face and independent framing evidence', (t) => {
+  const db = makeDatabase(t);
+  db.exec(`INSERT INTO people(id) VALUES (1),(2);
+    INSERT INTO photos(source_id,path,name,kind,size,modified,category,private,media_state,score,suggested,decision)
+    SELECT 1,value,value,'photo',1,1,'portraits',0,'ready',6.5,0,'keep'
+    FROM json_each('[1,2,3,4,5,6,7]');
+    INSERT INTO faces(photo,person,w,h,y,eye_detail,vector)
+    SELECT id,1,0.4,0.42,0.78,120,X'00' FROM photos;
+    UPDATE faces SET y=0.5,h=0.98 WHERE photo=2;
+    UPDATE faces SET y=0.6 WHERE photo=3;
+    INSERT INTO faces(photo,person,w,h,y,eye_detail,vector)
+    VALUES(4,2,0.3,0.3,0.6,120,X'00');
+    UPDATE photos SET category='documents' WHERE id=7;
+    UPDATE photos SET facts=json_object('scores',json_object('composition',CASE WHEN id=5 THEN 8 ELSE 5 END,'sharpness',8),
+       'issues',json(CASE WHEN id=6 THEN '[]' ELSE '["framing"]' END))`);
+  const read = () => db.prepare('SELECT * FROM photos ORDER BY id').all();
+  const original = read();
+  const run = () => checkSeriesFocus(db, [], read())();
+  run();
+  const adjusted = read();
+  assert.deepEqual(adjusted.slice(1), original.slice(1));
+  assert.equal(adjusted[0].suggested, 1);
+  assert.equal(adjusted[0].decision, 'keep');
+  assert.equal(adjusted[0].score, 4.5);
+  assert.equal(JSON.parse(adjusted[0].facts).scores.composition, 3);
+  run();
+  assert.deepEqual(read(), adjusted);
+  db.exec('UPDATE faces SET eye_detail=25,acutance=0.2 WHERE photo=1');
+  run();
+  assert.equal(JSON.parse(read()[0].facts).portrait.source, 'focus');
+  db.exec('DELETE FROM faces WHERE photo=1');
+  run();
+  assert.deepEqual(read(), original);
+});
+
 test('rule replay restores useful records, preserves human decisions and retries ambiguous framing once', (t) => {
   const db = makeDatabase(t);
   const facts = {

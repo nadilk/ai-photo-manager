@@ -24,7 +24,7 @@ import {
   temporaryPurpose,
 } from './selection.js';
 import { upgradeObservations } from './upgrade-observations.js';
-import { commitTopicReview, refineTopics } from './topic-review.js';
+import { commitTopicReview, refineTopics, videoGroup } from './topic-review.js';
 import { preferenceQueue } from './personal.js';
 import { nameStories, storiesFor } from './stories.js';
 
@@ -511,6 +511,21 @@ async function analyze() {
   }
 }
 
+let faceDetector;
+async function checkVideoGroup(loadImages, signal) {
+  try {
+    if (!faceDetector) {
+      const { openFaceDetector } = await import('./vision.js');
+      faceDetector = await openFaceDetector(workerData.tools);
+    }
+    return await videoGroup(await loadImages(), faceDetector, signal);
+  } catch (error) {
+    signal.throwIfAborted();
+    console.warn('Проверка лиц на видео:', error.message);
+    return 'unavailable';
+  }
+}
+
 async function assessPhoto(photo, name, signal, topicsOnly) {
   if (!photo.facts && photo.digest) {
     const exact = db
@@ -523,18 +538,30 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
       .get(photo.digest, photo.kind, name);
     if (exact) return exact;
   }
-  const frames = photo.kind === 'video' ? await sampleVideo(photo, ffmpeg, signal) : null;
-  let images = frames?.images ?? (!photo.facts ? await modelImages(photo, previews) : null);
+  // On replay, a failed optional face check must not invalidate a ready clip.
+  // All checks share the same decoded samples during a normal analysis.
+  let frames, images;
+  async function loadImages() {
+    if (images) return images;
+    if (photo.kind === 'video') frames = await sampleVideo(photo, ffmpeg, signal);
+    images = frames?.images ?? (await modelImages(photo, previews));
+    return images;
+  }
+  if (!photo.facts || (!topicsOnly && photo.kind === 'video')) await loadImages();
   const initial = photo.facts
     ? photo
     : await withRetry(
         (retry) => modelService.analyze(name, images, photo.kind, signal, retry),
         signal,
       );
-  const base = await refineTopics(initial, async (topic) => {
-    images ??= await modelImages(photo, previews);
-    return withRetry(() => modelService.checkTopic(name, images, signal, topic), signal);
-  });
+  const base = await refineTopics(
+    { ...initial, kind: photo.kind, manual_private: photo.manual_private },
+    async (topic) => {
+      if (topic === 'together') return checkVideoGroup(loadImages, signal);
+      await loadImages();
+      return withRetry(() => modelService.checkTopic(name, images, signal, topic), signal);
+    },
+  );
   if (topicsOnly) return base;
   const samples =
     photo.kind === 'video'
@@ -555,7 +582,7 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
     observation.purpose,
   );
   if (needsAttireCheck(observation) || checkPurpose || checkFraming) {
-    const full = images ?? (await modelImages(photo, previews));
+    const full = await loadImages();
     if (needsAttireCheck(observation)) {
       verification = await withRetry(() => modelService.checkAttire(name, full, signal), signal);
     }

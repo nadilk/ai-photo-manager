@@ -95,8 +95,9 @@ export function adjustPortrait(photo, issues, source) {
   if (!facts.scores || photo.kind !== 'photo') return photo;
   const eyes = issues.includes('eyes'),
     blur = issues.includes('blur');
-  if (!eyes && !blur) return photo;
+  if (!eyes && !blur && source !== 'framing') return photo;
   const scores = { ...facts.scores };
+  if (source === 'framing') scores.composition = Math.min(scores.composition, 3);
   if (eyes) scores.moment = Math.min(scores.moment, 3);
   if (blur) scores.sharpness = Math.min(scores.sharpness, 3);
   const score = Math.min(photo.score, eyes && blur ? 3.5 : 4.5);
@@ -120,11 +121,26 @@ export function adjustPortrait(photo, issues, source) {
   };
 }
 
+// Require both a weak composition reported by the model and a single
+// large face pushed against the bottom edge, with excess space above it.
+function lowFraming(faces, issues, scores) {
+  if (
+    !issues?.includes('framing') ||
+    !Number.isFinite(scores?.composition) ||
+    scores.composition > 5
+  )
+    return false;
+  const foreground = faces.filter((f) => f.w * f.h >= 0.02);
+  if (foreground.length !== 1) return false;
+  const { y, w, h } = foreground[0];
+  return w * h >= 0.08 && y >= 0.7 && y + h / 2 >= 0.96 && y - h / 2 >= 0.4;
+}
+
 export function checkSeriesFocus(db, series, photos) {
   const faces = Map.groupBy(
     db
       .prepare(
-        `SELECT f.photo AS id,f.person,f.w,f.h,f.eye_detail,f.acutance,p.taken_ms
+        `SELECT f.photo AS id,f.person,f.y,f.w,f.h,f.eye_detail,f.acutance,p.taken_ms
     FROM faces f JOIN photos p ON p.id=f.photo WHERE f.person IS NOT NULL AND f.eye_detail>0
     AND p.present AND p.available AND ${visibility}=0`,
       )
@@ -138,22 +154,44 @@ export function checkSeriesFocus(db, series, photos) {
   }
   const edits = [];
   for (const p of photos) {
-    const direct = faces.get(p.id)?.some(visiblyBlurred);
-    if (!p.facts || (!direct && !soft.has(p.id) && !p.facts.includes('"portrait":'))) continue;
+    const detected = faces.get(p.id) ?? [];
+    const direct = detected.some(visiblyBlurred);
+    if (
+      !p.facts ||
+      (!direct &&
+        !soft.has(p.id) &&
+        !p.facts.includes('"portrait":') &&
+        !(detected.length && p.facts.includes('"framing"')))
+    )
+      continue;
     const facts = JSON.parse(p.facts);
     const previous = facts.portrait;
-    if (previous && !['series', 'focus'].includes(previous.source)) continue;
+    if (previous && !['series', 'focus', 'framing'].includes(previous.source)) continue;
     const intentional = /целу[еюя]|поцелу|спит|спящ|сме[ею]т|подмиг/iu.test(p.label);
-    const reject =
-      (direct || (soft.has(p.id) && !intentional && facts.pose !== 'not_posed')) &&
+    let source;
+    if (
+      p.kind === 'photo' &&
       !['screens', 'documents'].includes(p.category) &&
-      !!facts.scores &&
-      !['inspection', 'record', 'fragment', 'accidental'].includes(facts.selection?.purpose);
-    if (reject === !!previous) continue;
+      facts.scores &&
+      !['inspection', 'record', 'fragment', 'accidental'].includes(facts.selection?.purpose)
+    ) {
+      if (direct) source = 'focus';
+      else if (soft.has(p.id) && !intentional && facts.pose !== 'not_posed') source = 'series';
+      else if (
+        !intentional &&
+        p.category === 'portraits' &&
+        lowFraming(
+          detected,
+          previous?.originalIssues ?? facts.issues,
+          previous?.originalScores ?? facts.scores,
+        )
+      )
+        source = 'framing';
+    }
+    if (source === previous?.source) continue;
     edits.push({ id: p.id, before: p.facts, row: p });
-    if (reject) {
-      Object.assign(p, adjustPortrait(p, ['blur'], direct ? 'focus' : 'series'));
-    } else {
+    // Restore once before switching reasons. Never stack penalties.
+    if (previous) {
       p.score = previous.originalScore;
       p.suggested = previous.originalSuggested;
       facts.scores = previous.originalScores;
@@ -161,6 +199,8 @@ export function checkSeriesFocus(db, series, photos) {
       delete facts.portrait;
       p.facts = JSON.stringify(facts);
     }
+    if (source)
+      Object.assign(p, adjustPortrait(p, [source === 'framing' ? 'framing' : 'blur'], source));
   }
   return () => {
     const save = db.prepare('UPDATE photos SET score=?,suggested=?,facts=? WHERE id=? AND facts=?');

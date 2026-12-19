@@ -46,6 +46,8 @@ export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
       !(topic === 'food' && ['cleaning', 'flowers'].includes(checks.food)) &&
       !(topic === 'outdoors' && checks.outdoors === 'backdrop'),
   );
+  if (checks.together === 'group' && topics.includes('portraits') && !topics.includes('together'))
+    topics.push('together');
   return topics.length ? topics : ['everyday'];
 }
 

@@ -85,6 +85,7 @@ function startWorker() {
       database,
       previews,
       geography: path.join(resources, 'geography'),
+      tools: path.join(resources, 'tools'),
       ffmpeg,
       ollamaUrl,
       photoModel: profile.model,

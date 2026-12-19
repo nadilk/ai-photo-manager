@@ -18,6 +18,12 @@ import Modal from './Modal.vue';
 import VideoPlayer from './VideoPlayer.vue';
 import { access, api, dateLabel, image, score, formatBytes } from './library.js';
 
+const portraitNotes = {
+  series: 'Лицо заметно менее резкое, чем на соседних кадрах серии.',
+  focus: 'На крупном плане лица заметен смаз.',
+  framing: 'Лицо у нижнего края кадра, сверху много свободного места.',
+};
+
 const props = defineProps({
   photo: Object,
   previous: Boolean,
@@ -275,11 +281,8 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
         </p>
         <p v-else-if="entry.facts?.portrait" class="modal-note">
           {{
-            entry.facts.portrait.source === 'series'
-              ? 'Лицо заметно менее резкое, чем на соседних кадрах серии.'
-              : entry.facts.portrait.source === 'focus'
-                ? 'На крупном плане лица заметен смаз.'
-                : 'До проверки качества — ' + score(entry.facts.portrait.originalScore) + ' из 10.'
+            portraitNotes[entry.facts.portrait.source] ??
+            'До проверки качества — ' + score(entry.facts.portrait.originalScore) + ' из 10.'
           }}
         </p>
         <p v-else-if="entry.facts?.selection?.original.score > entry.score" class="modal-note">

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { openDatabase, setSetting } from '../server/db.js';
 import { completeAnimalSequence, topicsFor } from '../server/topics.js';
 import { upgradeObservations } from '../server/upgrade-observations.js';
-import { refineTopics, commitTopicReview } from '../server/topic-review.js';
+import { refineTopics, commitTopicReview, videoGroup } from '../server/topic-review.js';
 import { rebuildGroups } from '../server/groups.js';
 import { modelResult } from '../server/model.js';
 
@@ -93,6 +93,61 @@ test('stored video tags follow the same pose rules after upgrade and secondary r
   assert.equal(after.personal, 'keep');
   assert.equal(after.decision, 'keep');
   assert.equal(after.score, 7);
+});
+
+test('video groups require repeated co-presence and ignore background faces', async () => {
+  const main = { w: 0.3, h: 0.3 },
+    second = { w: 0.16, h: 0.15 },
+    distant = { w: 0.07, h: 0.08 };
+  const both = [main, second];
+  const signal = new AbortController().signal;
+  const check = (...frames) =>
+    videoGroup(
+      frames.map(() => ''),
+      () => frames.shift(),
+      signal,
+    );
+  assert.equal(await check(both, [], [second, main]), 'group');
+  assert.equal(await check([main], [second], both), 'unconfirmed');
+  assert.equal(await check([main, distant], [distant, main]), 'unconfirmed');
+  assert.equal(await check([second, second], [second, second]), 'unconfirmed');
+  await assert.rejects(videoGroup([''], assert.fail, AbortSignal.abort()), { name: 'AbortError' });
+});
+
+test('only public portrait videos need a group check and the result survives replay', async (t) => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  setSetting(db, 'catalogRules', '5');
+  db.exec(`INSERT INTO sources(path) VALUES('library');
+    INSERT INTO photos(source_id,path,name,kind,size,modified,media_state,analysis_state,
+    label,category,topics,facts,private,decision,personal,score)
+    SELECT 1,key,key,value,1,2,'ready','ready','Селфи на улице','portraits',
+    '["portraits"]','{"observedTopics":["portraits"],"extraTopics":[],"sampleTimes":[1,3,5]}',key=2,'keep','keep',8
+    FROM json_each('["video","photo","video"]')`);
+  upgradeObservations(db);
+  const pending = db.prepare("SELECT * FROM photos WHERE analysis_state='retry'").all();
+  assert.deepEqual(
+    pending.map((row) => row.id),
+    [1],
+  );
+  const [clip] = pending;
+  const solo = await refineTopics(clip, () => 'unconfirmed');
+  assert.deepEqual(topics(solo), ['portraits']);
+  assert.equal(await refineTopics(solo, assert.fail), solo);
+  const result = await refineTopics(clip, (key) => {
+    assert.equal(key, 'together');
+    return 'group';
+  });
+  assert.equal(commitTopicReview(db, clip, result), 1);
+  setSetting(db, 'catalogRules', '5');
+  upgradeObservations(db);
+  rebuildGroups(db);
+  const row = db.prepare('SELECT * FROM photos WHERE id=1').get();
+  assert.deepEqual(JSON.parse(row.topics), ['portraits', 'together']);
+  assert.deepEqual(JSON.parse(row.facts).observedTopics, ['portraits']);
+  assert.equal(row.analysis_state, 'ready');
+  assert.equal(row.personal, 'keep');
+  assert.equal(row.decision, 'keep');
 });
 
 test('joint portraits use both subjects regardless of word order or case', () => {
