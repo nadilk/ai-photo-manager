@@ -20,10 +20,11 @@ function observation(row, facts) {
   const [primary, ...extras] = facts.observedTopics ?? [row.category, ...(facts.extraTopics ?? [])];
   const pose = row.kind === 'video' ? 'not_posed' : facts.pose;
   const topics = topicsFor(primary, row.label, extras, pose, facts.topicChecks);
-  const pending = ambiguousTopics(topics, row.label, facts.topicChecks);
+  const isPublic = (row.manual_private ?? row.private) === 0;
+  const pending = ambiguousTopics(topics, row.label, facts.topicChecks, isPublic);
   if (
     row.kind === 'video' &&
-    (row.manual_private ?? row.private) === 0 &&
+    isPublic &&
     topics.includes('portraits') &&
     !topics.includes('together') &&
     !facts.topicChecks?.together

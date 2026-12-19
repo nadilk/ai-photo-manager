@@ -389,6 +389,15 @@ const personalQueue = preferenceQueue(db);
 let nextPersonalCheck = 0;
 let personalBatches = 0;
 let flushPersonal = true;
+async function preferenceImages(row) {
+  try {
+    return await modelImages(row, previews);
+  } catch (error) {
+    // A missing preview must not prevent the rest of a batch from completing.
+    console.warn('Превью для личного правила', row.id, error.code);
+    return null;
+  }
+}
 function nextWork() {
   const photo = nextPhoto();
   if (Date.now() >= nextPersonalCheck && (!photo || personalBatches < 3)) {
@@ -431,7 +440,12 @@ async function analyze() {
       controller = new AbortController();
       try {
         if (photo.batch) {
-          const result = await service.personalize(name, photo.batch, controller.signal);
+          const result = await service.personalize(
+            name,
+            photo.batch,
+            controller.signal,
+            preferenceImages,
+          );
           controller.signal.throwIfAborted();
           if (personalQueue.commit(photo.batch, result)) queueGroups();
           personalBatches++;

@@ -69,6 +69,56 @@ test('a measured readout can reach confirmation despite a shortlist miss, never 
   assert.ok(Object.values(unrelated).every((value) => value === 'default'));
 });
 
+test('analog gauges need visual evidence and separate confirmation of the personal instruction', async () => {
+  const photo = { kind: 'photo', label: 'Приборная панель автомобиля', visibility: 0 };
+  const rows = [
+    photo,
+    { ...photo, label: 'Манометр на трубе' },
+    { ...photo, label: 'Руль и приборная панель' },
+    { ...photo, label: 'Манометр в коробке' },
+    { ...photo, visibility: 1 },
+    { ...photo, kind: 'video' },
+    { ...photo, label: 'Автомобиль у подъезда' },
+  ];
+  const answers = [
+    { matches: [] },
+    { action: 'review', evidence: 'Приборная панель' },
+    { action: 'keep', evidence: 'Манометр' },
+    { action: 'review', evidence: 'Спидометр' },
+  ];
+  const verified = [];
+  const result = await matchPreferences(
+    'local',
+    { rows, prompt: 'Показания приборов на разбор, манометры сохраняй' },
+    async () => answers.shift(),
+    async (row) => {
+      verified.push(row.label);
+      return row !== rows[3];
+    },
+  );
+  assert.deepEqual(
+    verified,
+    rows.slice(0, 4).map((r) => r.label),
+  );
+  assert.deepEqual(Object.values(result), [
+    'review',
+    'keep',
+    'default',
+    'default',
+    'default',
+    'default',
+    'default',
+  ]);
+  assert.equal(answers.length, 0);
+  const unrelated = await matchPreferences(
+    'local',
+    { rows, prompt: 'Сохраняй портреты' },
+    async () => ({ matches: [] }),
+    assert.fail,
+  );
+  assert.ok(Object.values(unrelated).every((v) => v === 'default'));
+});
+
 test('a watch model is not a numeric reading, even when shortlisted', async () => {
   const rows = [{ kind: 'photo', label: 'Часы серии 500 с кабелем' }];
   const ask = async (body) => {
@@ -173,8 +223,9 @@ test('stale prompts, invalid output and replaced files cannot receive obsolete r
   assert.equal(queue.commit(old, decisions), false);
   const current = queue.next(true);
   assert.throws(() => queue.commit(current, { ...decisions, item0: 'delete' }));
-  db.exec('UPDATE photos SET modified=2 WHERE id=1');
+  db.exec('UPDATE photos SET modified=2 WHERE id=1;UPDATE photos SET manual_private=1 WHERE id=2');
   queue.commit(current, decisions);
   assert.equal(details(db, 1).personal, null);
-  assert.equal(preferences(db).pending, 1);
+  assert.equal(details(db, 2).personal, null);
+  assert.equal(preferences(db).pending, 2);
 });

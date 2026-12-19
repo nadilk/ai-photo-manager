@@ -183,6 +183,45 @@ test('ordinary office interiors are not landmarks, unlike city views and archite
   assert.deepEqual(topicsFor('tech', 'Новый тренажёр на складе'), ['tech']);
 });
 
+test('a shared meal or pose establishes a group but an incidental crowd does not', () => {
+  for (const label of [
+    'Дети едят суп за столом',
+    'Друзья сидят за общим столом',
+    'Девушки позируют на набережной',
+    'Два ребёнка на качелях',
+  ])
+    assert.ok(topicsFor('everyday', label).includes('together'), label);
+  assert.deepEqual(topicsFor('food', 'Дети едят фрукты за столом'), ['food', 'together']);
+  for (const label of [
+    'Люди ждут автобус',
+    'Портрет девушки за столом',
+    'Девочки идут по улице',
+    'Парень один за столом',
+  ])
+    assert.ok(!topicsFor('everyday', label).includes('together'), label);
+});
+
+test('an interactive attraction needs visual confirmation before dropping a screen tag', async () => {
+  const clip = {
+    ...card('Дети играют в интерактивном зале', 'screens', 'tech'),
+    kind: 'video',
+    private: 0,
+  };
+  const hidden = { ...clip, manual_private: 1 };
+  assert.equal(await refineTopics(hidden, assert.fail), hidden);
+  const physical = await refineTopics(clip, (key) => {
+    assert.equal(key, 'screens');
+    return 'physical';
+  });
+  assert.deepEqual(topics(physical), ['everyday']);
+  assert.deepEqual(JSON.parse(physical.facts).observedTopics, ['screens', 'tech']);
+  assert.equal(await refineTopics(physical, assert.fail), physical);
+  for (const answer of ['uncertain', 'screen'])
+    assert.deepEqual(topics(await refineTopics(clip, () => answer)), ['screens']);
+  const software = { ...card('Снимок экрана, дети играют в футбол', 'screens'), private: 0 };
+  assert.equal(await refineTopics(software, assert.fail), software);
+});
+
 test('joint portraits use both subjects regardless of word order or case', () => {
   for (const label of [
     'Девушка и парень на прогулке',

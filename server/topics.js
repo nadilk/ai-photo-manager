@@ -21,7 +21,13 @@ const cityView =
   /(?:^|[^а-яё])(?:фасад|архитектур|небоскр[её]б|здани|башн|город|улиц|площадь|панорама|вид из окна)/iu;
 const selfie = /селфи|фотографиру(?:ет|ют) себя|снима(?:ет|ют) себя в зеркале/iu;
 const gathering =
-  /(?:^|\s)(?:пара|вдво[её]м|группа (?:друзей|людей|детей|взрослых)|(?:два|три|четыре) (?:человека|мужчины|парня|мальчика)|(?:две|три|четыре) (?:девушки|женщины|девочки)|семья)(?![а-яё])/iu;
+  /(?:^|\s)(?:пара|вдво[её]м|группа (?:друзей|людей|детей|взрослых)|(?:два|три|четыре) (?:человека|мужчины|парня|мальчика|реб[её]нка)|(?:две|три|четыре) (?:девушки|женщины|девочки)|семья)(?![а-яё])/iu;
+// A plural subject alone could be an incidental crowd. Require evidence
+// of a shared activity, such as a group pose or a meal at the same table.
+const pluralPeople =
+  /(?:^|\s)(?:дети|мальчики|девочки|парни|девушки|женщины|мужчины|друзья|взрослые|люди)(?![а-яё])/iu;
+const sharedActivity =
+  /позируют|позировали|делают селфи|обнимаются|(?:сидят|едят|ужинают|обедают|завтракают)\s[^.!?]*за (?:одним |общим |праздничным )?столом|вместе (?:едят|обедают|ужинают|завтракают)/iu;
 const subject =
   /(?:^|\s)(?:парень|мужчина|женщина|девушка|мальчик|девочка|реб[её]нок|мама|папа|сын|дочь|молодой человек)(?![а-яё])/iu;
 const companion =
@@ -31,6 +37,7 @@ const companion =
 // generic "портрет с девушкой" alone does not imply a second person.
 function together(label) {
   if (gathering.test(label)) return true;
+  if (pluralPeople.test(label) && sharedActivity.test(label)) return true;
   const parts = label.split(/\s+и\s+/iu);
   if (parts.length > 1 && parts.filter((part) => subject.test(part)).length > 1) return true;
   const at = label.search(companion);
@@ -47,6 +54,7 @@ export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
   const topics = inferTopics(category, label, extra, pose).filter(
     (topic) =>
       !(topic === 'animals' && checks.animals === 'none') &&
+      !(topic === 'screens' && checks.screens === 'physical') &&
       !(topic === 'celebrations' && checks.celebrations === 'ordinary') &&
       !(topic === 'food' && ['cleaning', 'flowers'].includes(checks.food)) &&
       !(topic === 'outdoors' && checks.outdoors === 'backdrop'),
@@ -58,8 +66,18 @@ export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
 
 // A secondary tag with no matching subject in the caption can be genuine,
 // especially on wide shots. Inspect it independently instead of requiring a keyword.
-export function ambiguousTopics(topics, label, checks = {}) {
+export function ambiguousTopics(topics, label, checks = {}, isPublic = false) {
   const pending = [];
+  if (
+    isPublic &&
+    topics.includes('screens') &&
+    !checks.screens &&
+    !screen.test(label) &&
+    /игра(?:ет|ют) |аттракцион|интерактивн|прыга(?:ет|ют)|ката(?:ется|ются)|на площадке/iu.test(
+      label,
+    )
+  )
+    pending.push('screens');
   if (topics.includes('celebrations') && !party.test(label) && !checks.celebrations)
     pending.push('celebrations');
   if (topics.includes('food') && !checks.food) pending.push('food');
