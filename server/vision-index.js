@@ -2,48 +2,22 @@ import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 import { getSetting, openDatabase, previewKey, transaction, visibility } from './db.js';
-import { openVision, unit } from './vision.js';
+import { openVision } from './vision.js';
 
-function addSample(groups, person, vector) {
-  const item = groups.get(person) ?? { sum: new Float32Array(vector.length) };
-  for (let i = 0; i < vector.length; i++) item.sum[i] += vector[i];
-  item.center = unit(item.sum);
-  groups.set(person, item);
-}
-function match(groups, vector, excluded) {
-  let best = null,
-    score = 0.48,
-    second = 0;
-  for (const [id, { center }] of groups) {
-    if (excluded.has(id)) continue;
-    let sim = 0;
-    for (let i = 0; i < vector.length; i++) sim += vector[i] * center[i];
-    if (sim > score) {
-      second = best ? score : second;
-      best = id;
-      score = sim;
-    } else second = Math.max(second, sim);
-  }
-  return score - second > 0.035 ? best : null;
-}
+import { addSample, match, readGroups, consolidate } from './face-groups.js';
 
 export async function indexVision({ database, previews, tools }, publish, max = Infinity) {
   const db = openDatabase(database);
   const engine = await openVision(tools);
-  const groups = new Map();
-  const reload = () => {
-    groups.clear();
-    for (const f of db
-      .prepare(
-        `SELECT person,vector FROM faces f JOIN photos p ON p.id=f.photo
-      WHERE person IS NOT NULL AND p.present AND p.available AND ${visibility}=0`,
-      )
-      .iterate()) {
-      addSample(groups, f.person, new Float32Array(Uint8Array.from(f.vector).buffer));
-    }
-  };
+  let groups, revision;
+  const changed = new Set();
+  function reload() {
+    revision = getSetting(db, 'peopleVersion', '0');
+    groups = readGroups(db);
+  }
   reload();
-  let revision = getSetting(db, 'peopleVersion', '0');
+  let initial = true;
+  let nextCheck = 0;
   const batch = db.prepare(`SELECT p.id,p.size,p.modified,p.digest,${visibility} as visible,v.photo
     FROM photos p LEFT JOIN vision v ON p.id=v.photo WHERE p.present AND p.available AND p.kind='photo'
     AND p.media_state='ready' AND (v.photo IS NULL OR (v.faces_done=0 AND ${visibility}=0 AND v.error IS NULL))
@@ -63,6 +37,18 @@ export async function indexVision({ database, previews, tools }, publish, max = 
   let processed = 0;
   while (processed < max) {
     const paused = () => getSetting(db, 'paused', '0') === '1';
+    if (!paused() && (initial || (changed.size && Date.now() >= nextCheck))) {
+      if (!initial) reload();
+      if (consolidate(db, groups, initial ? null : changed)) {
+        reload();
+        // A stronger profile may now be supported by two independent views.
+        if (initial && consolidate(db, groups)) reload();
+        publish({ visionActive: true });
+      }
+      initial = false;
+      changed.clear();
+      nextCheck = Date.now() + 60000;
+    }
     const rows = paused() ? [] : batch.all();
     if (!rows.length) {
       if (max !== Infinity) break;
@@ -83,15 +69,13 @@ export async function indexVision({ database, previews, tools }, publish, max = 
           save.run(p.id, vector && Buffer.from(vector.buffer), Number(visible));
           if (!visible) return;
           const version = getSetting(db, 'peopleVersion', '0');
-          if (version !== revision) {
-            reload();
-            revision = version;
-          }
+          if (version !== revision) reload();
           const used = new Set();
           for (const f of faces) {
             const person = match(groups, f.vector, used) ?? newPerson.run().lastInsertRowid;
             insert.run(p.id, person, f.x, f.y, f.w, f.h, f.quality, Buffer.from(f.vector.buffer));
-            addSample(groups, person, f.vector);
+            addSample(groups, person, f.vector, f.quality);
+            changed.add(person);
             used.add(person);
           }
         });

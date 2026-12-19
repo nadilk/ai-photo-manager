@@ -5,18 +5,21 @@ import { assertSource, inventory, mediaKind, watchFolder } from './files.js';
 import { getSetting, openDatabase, previewKey, transaction } from './db.js';
 import { loadGeography } from './geography.js';
 import { geoFields, prepareMedia, readGps, modelImages, sampleVideo } from './media.js';
-import { ollama, ModelUnavailable, preferredModels } from './model.js';
+import { ollama, ModelUnavailable } from './model.js';
+import { monitorModel } from './model-monitor.js';
+import { mediaMessage } from './notifications.js';
 import { rebuildGroups } from './groups.js';
 import { applySelection, needsAttireCheck, needsPurposeCheck } from './selection.js';
 import { nameStories, storiesFor } from './stories.js';
 
-const { database, previews, geography, ffmpeg, ollamaUrl, defaultModel } = workerData;
+const { database, previews, geography, ffmpeg, ollamaUrl } = workerData;
 const data = path.dirname(database);
 const db = openDatabase(database);
 // Earlier versions only decoded the first two seconds and had no codec metadata.
 db.exec(`UPDATE photos SET media_state='pending',analysis_state='pending',facts=NULL,private=NULL,label=NULL,
   score=NULL,suggested=0,analysis_model=NULL WHERE kind='video' AND media_state='ready' AND codec IS NULL`);
-const modelService = ollama(ollamaUrl);
+let photoModel = workerData.photoModel;
+let modelService = ollama(ollamaUrl);
 const geographicLookup = loadGeography(geography).catch(() => null);
 const watchers = new Map();
 let currentScan;
@@ -27,7 +30,7 @@ let controller;
 let grouping;
 let titlesPending = false;
 let waitUntil = 0;
-let lastConfirmedModel;
+let monitor;
 let status = { scanning: false, preparing: false, running: false, model: null, issue: null };
 
 function publish(update = {}) {
@@ -214,11 +217,7 @@ async function prepare(kind) {
               clearPreview(photo);
             }
           } catch (error) {
-            const message =
-              error.code === 'ENOENT'
-                ? 'Файл или FFmpeg недоступен.'
-                : error.message.split('\n')[0];
-            mediaError.run(message.slice(0, 200), photo.id, photo.modified, photo.size);
+            mediaError.run(mediaMessage(error, photo.kind), photo.id, photo.modified, photo.size);
           }
         }),
       );
@@ -282,23 +281,27 @@ function recordTime(kind, start) {
   entries.push((Date.now() - start) / 1000);
   if (entries.length > 60) entries.shift();
   const mean = (arr) => arr.reduce((a, b) => a + b, 0) / arr.length;
-  if (costs.photo.length >= 10)
+  if (costs.photo.length >= 10 || costs.video.length >= 3)
     publish({
-      secondsPhoto: mean(costs.photo),
+      secondsPhoto: costs.photo.length ? mean(costs.photo) : null,
       secondsVideo: costs.video.length ? mean(costs.video) : null,
     });
 }
 const pendingSelection = db.prepare(`
-  SELECT * FROM photos WHERE media_state='ready' AND analysis_state='ready'
+  SELECT p.*,s.path AS root FROM photos p JOIN sources s ON s.id=p.source_id WHERE media_state='ready' AND analysis_state='ready'
     AND available=1 AND present=1 AND facts IS NOT NULL AND json_type(facts,'$.selection') IS NULL
   ORDER BY event_id IN (SELECT event_id FROM photos WHERE private=1 AND event_id IS NOT NULL) DESC,
-    taken DESC,id DESC LIMIT 1
+    taken DESC,p.id DESC LIMIT 1
 `);
 let sinceVideo = 7;
 let completed = 0;
+const retryPhoto = db.prepare(
+  "SELECT p.*,s.path AS root FROM photos p JOIN sources s ON s.id=p.source_id WHERE analysis_state='retry' AND media_state='ready' AND present=1 AND available=1 ORDER BY p.id LIMIT 1",
+);
 function nextPhoto() {
   const pendingPhoto = completed % 5 === 0 ? oldest : newest;
   return (
+    retryPhoto.get() ||
     (sinceVideo >= 7 && pendingPhoto.get('video')) ||
     pendingPhoto.get('photo') ||
     pendingPhoto.get('video') ||
@@ -316,7 +319,22 @@ const analysisError = db.prepare(`
   WHERE id=? AND modified=? AND size=? AND present=1 AND available=1
 `);
 
+function watchModel() {
+  monitor?.stop();
+  monitor = monitorModel(modelService, photoModel, (problem) => {
+    if (problem) controller?.abort();
+    waitUntil = 0;
+    publish({
+      modelChecked: true,
+      modelProblem: problem,
+      issue: problem ? 'Проверьте настройки локального анализа.' : null,
+    });
+    if (!problem) void analyze();
+  });
+}
+
 async function analyze() {
+  if (!status.modelChecked || (status.modelProblem && status.modelProblem !== 'runtime')) return;
   if (analyzing || Date.now() < waitUntil || getSetting(db, 'paused', '0') === '1') return;
   const first = nextPhoto();
   if (!first) {
@@ -325,32 +343,24 @@ async function analyze() {
     if (!storiesFor(db).some((story) => story.needsTitle)) return;
   }
   analyzing = true;
+  const service = modelService;
+  const name = photoModel;
   try {
-    const available = await modelService.list();
-    const desired = getSetting(db, 'model', defaultModel ?? '');
-    const name =
-      desired || preferredModels.find((item) => available.some((model) => model.name === item));
-    if (!name || !available.some((model) => model.name === name)) {
-      throw new ModelUnavailable(`Локальная модель ${name || preferredModels[0]} не установлена.`);
-    }
-    if (lastConfirmedModel !== name) {
-      await modelService.confirmVision(name);
-      lastConfirmedModel = name;
-    }
     if (!first) {
       controller = new AbortController();
       publish({ naming: true, running: true, model: name, issue: null });
       await nameStories(
         db,
-        (samples, signal) => modelService.nameStory(name, samples, signal),
+        (samples, signal) => service.nameStory(name, samples, signal),
         controller.signal,
       );
+      if (!controller.signal.aborted) publish({ modelProblem: null });
       return;
     }
     let photo;
     while (
+      service === modelService &&
       getSetting(db, 'paused', '0') !== '1' &&
-      getSetting(db, 'model', defaultModel ?? '') === desired &&
       (photo = nextPhoto())
     ) {
       publish({ running: true, model: name, issue: null });
@@ -358,10 +368,11 @@ async function analyze() {
       try {
         const start = Date.now();
         const result = await assessPhoto(photo, name, controller.signal);
+        controller.signal.throwIfAborted();
+        if (status.modelProblem) publish({ modelProblem: null });
         recordTime(photo.kind, start);
         completed++;
         sinceVideo = photo.kind === 'video' ? 0 : sinceVideo + 1;
-        controller.signal.throwIfAborted();
         saveAnalysis.run({
           ...result,
           id: photo.id,
@@ -374,7 +385,7 @@ async function analyze() {
           try {
             await nameStories(
               db,
-              (samples, signal) => modelService.nameStory(name, samples, signal),
+              (samples, signal) => service.nameStory(name, samples, signal),
               controller.signal,
               3,
             );
@@ -394,14 +405,19 @@ async function analyze() {
     }
   } catch (error) {
     if (!first) titlesPending = true;
-    if (controller?.signal.aborted) return;
+    if (controller?.signal.aborted || service !== modelService) return;
     waitUntil = Date.now() + 15000;
-    lastConfirmedModel = null;
-    publish({ issue: error.message });
+    if (error instanceof ModelUnavailable) {
+      await monitor.check();
+      if (service !== modelService || (status.modelProblem && status.modelProblem !== 'runtime'))
+        return;
+      publish({ modelProblem: 'runtime', issue: error.message });
+    } else publish({ issue: error.message });
   } finally {
     analyzing = false;
     controller = null;
     publish({ running: false, naming: false });
+    if (service !== modelService) void analyze();
   }
 }
 
@@ -421,7 +437,10 @@ async function assessPhoto(photo, name, signal) {
   const images = frames?.images ?? (!photo.facts ? await modelImages(photo, previews) : null);
   const base = photo.facts
     ? photo
-    : await withRetry(() => modelService.analyze(name, images, photo.kind, signal), signal);
+    : await withRetry(
+        (retry) => modelService.analyze(name, images, photo.kind, signal, retry),
+        signal,
+      );
   const samples =
     photo.kind === 'video'
       ? images
@@ -469,11 +488,32 @@ async function withRetry(action, signal) {
     return await action();
   } catch (error) {
     if (signal.aborted || error instanceof ModelUnavailable) throw error;
-    return action();
+    return action(true);
   }
 }
 
-parentPort.on('message', ({ type, removed = [] }) => {
+parentPort.on('message', ({ type, removed = [], photoModel: model, ollamaUrl: host }) => {
+  if (type === 'check-model') {
+    void monitor.check();
+    return;
+  }
+  if (type === 'profile') {
+    controller?.abort();
+    modelService = ollama(host);
+    photoModel = model;
+    costs.video.length = costs.photo.length = 0;
+    waitUntil = 0;
+    publish({
+      issue: null,
+      modelProblem: null,
+      modelChecked: false,
+      model: null,
+      secondsPhoto: null,
+      secondsVideo: null,
+    });
+    watchModel();
+    return;
+  }
   if (type === 'scan') {
     for (const photo of removed) clearPreview(photo);
     requestScan();
@@ -482,12 +522,14 @@ parentPort.on('message', ({ type, removed = [] }) => {
   if (type === 'control') {
     controller?.abort();
     waitUntil = 0;
-    publish({ issue: null });
+    if (status.modelProblem) void monitor.check();
+    else publish({ issue: null });
     void prepare();
     void analyze();
   }
 });
 
+watchModel();
 setInterval(requestScan, 120000);
 setInterval(() => void analyze(), 5000);
 void scan();

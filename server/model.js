@@ -1,7 +1,11 @@
 import { categories, criteria, defects } from '../shared/library.js';
 import { selectionPrompt, selectionSchema, validateSelection } from './selection.js';
 
-export const preferredModels = ['qwen3.5:9b', 'qwen3-vl:8b-instruct', 'qwen3-vl:4b-instruct'];
+export const photoModel = 'qwen3.5:9b';
+export function readAiProfile(id) {
+  const system = [photoModel, 'qwen3-vl:8b-instruct', 'qwen3-vl:4b-instruct'].includes(id);
+  return { embedded: !system, model: system ? id : photoModel };
+}
 const categoryIds = Object.keys(categories);
 const scoreIds = Object.keys(criteria);
 const defectIds = Object.keys(defects).filter((id) => !['duplicate', 'truncated'].includes(id));
@@ -12,7 +16,7 @@ const schema = {
   additionalProperties: false,
   required: ['caption', 'category', 'privacy', 'event', 'scores', 'issues'],
   properties: {
-    caption: { type: 'string' },
+    caption: { type: 'string', minLength: 1 },
     category: { type: 'string', enum: categoryIds },
     privacy: { type: 'string', enum: privacy },
     event: { type: 'string' },
@@ -21,7 +25,7 @@ const schema = {
       additionalProperties: false,
       required: scoreIds,
       properties: Object.fromEntries(
-        scoreIds.map((id) => [id, { type: 'integer', minimum: 1, maximum: 10 }]),
+        scoreIds.map((id) => [id, { type: 'integer', enum: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] }]),
       ),
     },
     issues: { type: 'array', items: { type: 'string', enum: defectIds } },
@@ -115,7 +119,7 @@ export function ollama(url) {
         cause: error,
       });
     }
-    if ([404, 429, 502, 503].includes(response.status)) {
+    if ([404, 429].includes(response.status) || response.status >= 500) {
       throw new ModelUnavailable(`Ollama временно недоступна (HTTP ${response.status}).`);
     }
     throw new Error(`Ollama вернула ошибку HTTP ${response.status}.`);
@@ -126,7 +130,7 @@ export function ollama(url) {
     const { models } = await request('/api/tags');
     return models
       .filter((model) => localName(model.name) && !model.remote_model && !model.remote_host)
-      .map(({ name, size }) => ({ name, size }));
+      .map(({ name, size, digest }) => ({ name, size, digest }));
   }
 
   async function confirmVision(name) {
@@ -134,15 +138,22 @@ export function ollama(url) {
       throw new ModelUnavailable('Выберите локальную модель с поддержкой изображений.');
     const detail = await request('/api/show', { body: { model: name } });
     if (detail.remote_model || detail.remote_host || !detail.capabilities?.includes('vision')) {
-      throw new ModelUnavailable('Выбранная модель не поддерживает локальный анализ изображений.');
+      const error = new ModelUnavailable(
+        'Выбранная модель не поддерживает локальный анализ изображений.',
+      );
+      error.code = 'incompatible';
+      throw error;
     }
   }
 
-  async function analyze(name, images, kind, signal) {
-    const content =
+  async function analyze(name, images, kind, signal, retry = false) {
+    let content =
       kind === 'video'
         ? `These ${images.length} images are chronological samples from a single video. Describe what happens across the clip in Russian. Do not infer sounds or invisible events. Consider the most sensitive frame for privacy. Judge overall quality, only report persistent defects affecting most frames; motion, a blink or a single blurry frame alone is normal. Do not claim an identity or a location from weak cues.`
         : 'Catalogue this photo.';
+    if (retry)
+      content +=
+        ' Check the response carefully. Provide a nonempty factual Russian caption and all four integer scores from 1 to 10. If privacy is unclear choose uncertain.';
     const result = await request('/api/chat', {
       signal,
       timeout: 180000,

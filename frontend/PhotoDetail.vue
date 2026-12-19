@@ -15,6 +15,7 @@ import {
 } from 'lucide-vue-next';
 import { categories, criteria, defects, selectionReasons } from '../shared/library.js';
 import Modal from './Modal.vue';
+import VideoPlayer from './VideoPlayer.vue';
 import { access, api, dateLabel, image, score, formatBytes } from './library.js';
 
 const props = defineProps({
@@ -33,7 +34,7 @@ const playing = ref(false);
 const stage = ref();
 const full = ref(false);
 const convert = ref(false);
-const waiting = ref(false);
+const player = ref();
 let startX;
 function onFullscreen() {
   full.value = document.fullscreenElement === stage.value;
@@ -50,17 +51,14 @@ async function toggleFullscreen() {
 }
 function playVideo() {
   convert.value = !/\.(mp4|m4v|webm)$/i.test(entry.value.name);
-  waiting.value = true;
   playing.value = true;
 }
 function playError() {
   if (!convert.value) {
     convert.value = true;
-    waiting.value = true;
     return;
   }
   playing.value = false;
-  waiting.value = false;
   error.value = 'Не удалось подготовить видео для браузера.';
 }
 function swipe(e) {
@@ -94,7 +92,6 @@ watch(
       detail.value = null;
       playing.value = false;
       convert.value = false;
-      waiting.value = false;
     }
     error.value = '';
     try {
@@ -135,7 +132,7 @@ async function edit(values) {
 }
 
 function keyboard(event) {
-  if (event.target.closest('select,input,textarea')) return;
+  if (event.target.closest('select,input,textarea') && !event.target.closest('.player')) return;
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.code === 'KeyF') {
     event.preventDefault();
@@ -147,7 +144,11 @@ function keyboard(event) {
     void toggleFullscreen();
     return;
   }
-  if (event.target.closest('video')) return;
+  if (event.target.matches('input[type=range]') && event.key.startsWith('Arrow')) return;
+  if (player.value?.key(event)) {
+    event.preventDefault();
+    return;
+  }
   if (event.code === 'Space' && playable.value && !playing.value) {
     event.preventDefault();
     playVideo();
@@ -179,14 +180,15 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
         @touchstart.passive="startX = $event.touches[0].clientX"
         @touchend.passive="swipe"
       >
-        <video
+        <VideoPlayer
           v-if="playing"
+          ref="player"
           :key="entry.id + '-' + convert"
           :src="image(entry, 'video') + (convert ? '&convert=1' : '')"
-          playsinline
-          controls
-          autoplay
-          @loadeddata="waiting = false"
+          :poster="image(entry, 'preview')"
+          :full="full"
+          :convert="convert"
+          @fullscreen="toggleFullscreen"
           @error="playError"
         />
         <img
@@ -196,9 +198,11 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
           :alt="entry.label || entry.name"
           draggable="false"
           @mousedown.prevent
-          @dblclick="toggleFullscreen"
+          @click="playable && playVideo()"
+          @dblclick="!playable && toggleFullscreen()"
         />
         <button
+          v-if="!playing"
           class="stage-full"
           :aria-label="full ? 'Выйти из полноэкранного режима' : 'На весь экран'"
           title="Во весь экран · F"
@@ -206,11 +210,13 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
         >
           <component :is="full ? Minimize : Maximize" :size="19" />
         </button>
-        <span v-if="playing && waiting && convert" class="video-wait"
-          >Готовим копию для браузера…</span
+        <button
+          v-if="playable && !playing"
+          class="stage-play"
+          aria-label="Воспроизвести видео"
+          @click="playVideo"
         >
-        <button v-if="playable && !playing" class="stage-tag" @click="playVideo">
-          <Play :size="14" /> Воспроизвести видео
+          <Play :size="26" fill="currentColor" />
         </button>
         <button
           v-if="previous"
@@ -237,10 +243,7 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
         </p>
         <p v-if="entry.label" class="image-caption">{{ entry.label }}</p>
         <p v-else class="modal-note">Описание появится после анализа.</p>
-        <p v-if="entry.facts?.sampleTimes" class="modal-note">
-          Анализ без звука · {{ entry.facts.sampleTimes.length }} кадров<br />
-          {{ entry.facts.sampleTimes.map((t) => Math.round(t * 10) / 10 + ' с').join(' · ') }}
-        </p>
+
         <button v-if="person" class="text-button" @click="emit('exclude', entry.id)">
           Здесь другой человек
         </button>
@@ -261,19 +264,23 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
           До отбора по сюжету — {{ score(entry.facts.selection.original.score) }} из 10.
         </p>
         <div v-for="(value, key) in entry.facts?.scores" :key="key" class="score-row">
-          <span>{{ criteria[key] }}</span
-          ><progress :value="value" max="10" /><b>{{ value }}</b>
+          <span>{{ criteria[key] }}</span><progress :value="value" max="10" /><b>{{ value }}</b>
         </div>
-        <p v-if="entry.analysis_model" class="image-date">
-          {{ entry.analysis_model }}
-          <template
+        <details v-if="entry.facts?.sampleTimes || entry.analysis_model" class="analysis-info">
+          <summary>Как получена оценка</summary>
+          <p v-if="entry.facts?.sampleTimes">
+            Анализ кадров без звука<br />
+            {{ entry.facts.sampleTimes.map((t) => Math.round(t * 10) / 10 + ' с').join(' · ') }}
+          </p>
+          <p v-if="entry.analysis_model">Модель · {{ entry.analysis_model }}</p>
+          <p
             v-if="
               entry.facts?.selection?.model && entry.facts.selection.model !== entry.analysis_model
             "
           >
-            · Отбор {{ entry.facts.selection.model }}
-          </template>
-        </p>
+            Отбор · {{ entry.facts.selection.model }}
+          </p>
+        </details>
         <p v-if="entry.country" class="detail-line">
           <MapPin :size="16" /> {{ [entry.city, entry.country].filter(Boolean).join(', ') }}
         </p>

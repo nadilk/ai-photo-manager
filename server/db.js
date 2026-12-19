@@ -48,6 +48,7 @@ export function openDatabase(file) {
     CREATE INDEX IF NOT EXISTS photos_digest ON photos(digest);
     CREATE INDEX IF NOT EXISTS photos_prepare ON photos(kind,modified DESC,id DESC) WHERE media_state='pending' AND present=1 AND available=1;
     CREATE INDEX IF NOT EXISTS photos_infer ON photos(kind,taken DESC,id DESC) WHERE analysis_state='pending' AND media_state='ready' AND present=1 AND available=1;
+    CREATE INDEX IF NOT EXISTS photos_retry ON photos(id) WHERE analysis_state='retry';
     CREATE TABLE IF NOT EXISTS groups (
       kind TEXT NOT NULL, id INTEGER NOT NULL, title TEXT NOT NULL, custom_title TEXT,
       PRIMARY KEY(kind, id)
@@ -58,6 +59,14 @@ export function openDatabase(file) {
       embedding BLOB, faces_done INTEGER NOT NULL DEFAULT 0, error TEXT
     );
     CREATE TABLE IF NOT EXISTS people (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT);
+    CREATE TABLE IF NOT EXISTS people_merges (
+      id INTEGER PRIMARY KEY, target INTEGER NOT NULL REFERENCES people(id),
+      parts TEXT NOT NULL, previous_name TEXT, applied_name TEXT, automatic INTEGER NOT NULL,
+      undone INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS people_history ON people_merges(target,undone,id);
+    CREATE TABLE IF NOT EXISTS people_hidden (person INTEGER PRIMARY KEY REFERENCES people(id));
+    CREATE TABLE IF NOT EXISTS people_locked (person INTEGER PRIMARY KEY REFERENCES people(id));
     CREATE TABLE IF NOT EXISTS faces (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       photo INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,

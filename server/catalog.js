@@ -23,6 +23,8 @@ export function libraryStatus(db) {
     SELECT count(*) AS total,
       count(*) FILTER (WHERE p.kind='video') AS videos,
       count(*) FILTER (WHERE p.kind='video' AND p.analysis_state='ready' AND p.available=1) AS videosDone,
+      count(*) FILTER (WHERE p.kind='video' AND p.available=1 AND p.analysis_state!='error'
+        AND p.media_state!='error' AND json_type(p.facts,'$.selection') IS NULL) AS videosPending,
       count(*) FILTER (WHERE p.available=0) AS offline,
       count(*) FILTER (WHERE p.media_state='ready' AND p.available=1) AS prepared,
       count(*) FILTER (WHERE p.media_state='pending' AND p.available=1) AS toPrepare,
@@ -183,7 +185,7 @@ const eventEligible = `(p.favourite=1 OR p.decision='keep' OR
   AND coalesce(json_extract(p.facts,'$.selection.purpose'),'memory') != 'record'
   AND coalesce(${category},'') != 'documents'))`;
 
-export function collections(db, kind) {
+export function collections(db, kind, hidden = false) {
   const base = `${publicPhotos} AND p.media_state='ready' AND coalesce(p.decision,'') != 'discard'`;
   if (kind === 'person') {
     return db
@@ -194,8 +196,11 @@ export function collections(db, kind) {
       row_number() OVER(PARTITION BY f.person ORDER BY f.quality DESC,p.id) pos
       FROM faces f JOIN photos p ON p.id=f.photo JOIN people pe ON pe.id=f.person
       WHERE ${base} AND p.duplicate_of IS NULL)
-      SELECT key,cover,face,count,coalesce(name,'Человек '||key) title FROM ranked
-      WHERE pos=1 AND (count>=2 OR name IS NOT NULL) ORDER BY name IS NULL,count DESC,key`,
+      SELECT key,cover,face,count,name AS title,
+        (SELECT max(id) FROM people_merges WHERE target=key AND undone=0) AS lastMerge FROM ranked
+      WHERE pos=1 AND (count>=2 OR name IS NOT NULL OR key IN (SELECT person FROM people_hidden))
+      AND (key IN (SELECT person FROM people_hidden))=${hidden ? 1 : 0}
+      ORDER BY name IS NULL,count DESC,key`,
       )
       .all();
   }

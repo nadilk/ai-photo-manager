@@ -4,7 +4,7 @@
 [Setup]
 AppId={{245961FB-2482-4599-A23D-A705B55F2425}
 AppName={#Product}
-AppVersion=2.1.0
+AppVersion=2.3.1
 AppVerName={#Product}
 DefaultDirName={localappdata}\Programs\{#Product}
 PrivilegesRequired=lowest
@@ -52,7 +52,12 @@ Root: HKCU; Subkey: "Software\{#Product}"; ValueType: string; ValueName: "DataDi
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#Product}"; ValueData: """{app}\{#Exe}"" --background"; Flags: uninsdeletevalue; Check: ShouldStartAtLogin
 
 [Run]
+Filename: "{app}\{#Exe}"; Parameters: "--setup-ai"; WorkingDir: "{app}"; StatusMsg: "{cm:CheckingAI}"; Flags: skipifsilent waituntilterminated
 Filename: "{app}\{#Exe}"; Flags: postinstall nowait skipifsilent
+
+[CustomMessages]
+ru.CheckingAI=Проверка локального ИИ и настройка Qwen 3.5 9B…
+en.CheckingAI=Checking local AI and setting up Qwen 3.5 9B…
 
 [Code]
 var

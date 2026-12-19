@@ -1,4 +1,5 @@
 import express from 'express';
+import { createInterface } from 'node:readline';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkdir, stat } from 'node:fs/promises';
@@ -9,20 +10,23 @@ import { playbackCopy } from './playback.js';
 import { Worker } from 'node:worker_threads';
 import { createServer } from 'node:http';
 import { categories } from '../shared/library.js';
-import { openDatabase, getSetting, setSetting, previewKey, visibility, transaction } from './db.js';
+import { openDatabase, getSetting, setSetting, previewKey, visibility } from './db.js';
 import { assertSource, contains, folder } from './files.js';
 import { libraryStatus, listPhotos, details, collections } from './catalog.js';
 import { storiesFor } from './stories.js';
-import { ollama, preferredModels } from './model.js';
+import { ollama, readAiProfile } from './model.js';
+import { editPerson } from './people.js';
+import { notificationCenter, mediaMessage } from './notifications.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const data = path.resolve(process.env.PHOTO_DATA_DIR || path.join(root, 'data'));
 const resources = path.resolve(process.env.PHOTO_RESOURCES_DIR || data);
 const database = path.join(data, 'fototeka.sqlite');
 const previews = path.join(data, 'previews');
-const ollamaUrl = process.env.PHOTO_OLLAMA_URL || 'http://127.0.0.1:11434';
-const defaultModel = process.env.PHOTO_MODEL;
-const modelService = ollama(ollamaUrl);
+let ollamaUrl = process.env.PHOTO_OLLAMA_URL || 'http://127.0.0.1:11434';
+let modelService = ollama(ollamaUrl);
+const desktop = process.env.PHOTO_DESKTOP === '1';
+let profile = readAiProfile(desktop ? process.env.PHOTO_AI_PROFILE : process.env.PHOTO_MODEL);
 const parsedPort = Number(process.env.PORT ?? 4318);
 const bundledFfmpeg = path.join(resources, 'tools', 'ffmpeg.exe');
 const ffmpeg =
@@ -31,6 +35,7 @@ const ffmpeg =
 const sample = path.join(root, 'photos');
 await mkdir(previews, { recursive: true });
 const db = openDatabase(database);
+const notifications = notificationCenter(db);
 db.function('fold', { deterministic: true }, (value) =>
   value.normalize('NFKC').toLocaleLowerCase('ru'),
 );
@@ -81,7 +86,7 @@ function startWorker() {
       geography: path.join(resources, 'geography'),
       ffmpeg,
       ollamaUrl,
-      defaultModel,
+      photoModel: profile.model,
     },
   });
   worker.on('message', (update) => {
@@ -123,15 +128,31 @@ app.use('/api', (_req, res, next) => {
 });
 
 app.get('/api/status', async (_req, res) => {
-  res.json({
+  const stats = {
     ...libraryStatus(db),
     ...status,
     ...visionStatus,
     indexActive: Boolean(status.scanning || status.preparing),
     paused: getSetting(db, 'paused', '0') === '1',
-    selectedModel: getSetting(db, 'model', defaultModel ?? ''),
+    selectedModel: profile.model,
+    embedded: desktop && profile.embedded,
+    desktop,
+  };
+  const items = notifications.active(stats);
+  if (stats.modelProblem && items[0]?.urgent) stats.issue = items[0].title;
+  res.json({
+    ...stats,
+    notifications: items,
     sample: Boolean(await stat(sample).catch(() => null)),
   });
+});
+
+app.post('/api/notifications', (req, res) => {
+  const { ids, action } = req.body ?? {};
+  if (!['read', 'delivered'].includes(action) || !Array.isArray(ids) || ids.length > 100)
+    throw invalid('Проверьте выбранные уведомления.');
+  if (notifications.mark(ids, action)) announce();
+  res.status(204).end();
 });
 
 app.get('/api/events', (_req, res) => {
@@ -241,38 +262,7 @@ app.get('/api/faces/:id', async (req, res) => {
     );
 });
 app.patch('/api/people/:id', (req, res) => {
-  const id = Number(req.params.id);
-  if (!collections(db, 'person').some((p) => p.key === id))
-    throw invalid('Группа не найдена.', 404);
-  transaction(db, () => {
-    if (req.body?.exclude) {
-      const removed = db
-        .prepare(
-          `UPDATE faces SET person=NULL WHERE person=? AND photo IN
-        (SELECT p.id FROM photos p WHERE p.id=? AND ${visibility}=0 AND p.present AND p.available)`,
-        )
-        .run(id, Number(req.body.exclude));
-      if (!removed.changes) throw invalid('Фото не найдено.');
-    } else if (req.body?.merge) {
-      const target = Number(req.body.merge);
-      if (id === target || !collections(db, 'person').some((p) => p.key === target))
-        throw invalid('Выберите другую группу.');
-      if (
-        db
-          .prepare(
-            'SELECT 1 FROM faces a JOIN faces b ON a.photo=b.photo WHERE a.person=? AND b.person=?',
-          )
-          .get(id, target)
-      )
-        throw invalid('На одном снимке есть оба лица. Проверьте группы.');
-      db.prepare('UPDATE faces SET person=? WHERE person=?').run(target, id);
-    } else {
-      const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
-      if (!name || name.length > 60) throw invalid('Введите имя до 60 символов.');
-      db.prepare('UPDATE people SET name=? WHERE id=?').run(name, id);
-    }
-    setSetting(db, 'peopleVersion', String(Date.now()));
-  });
+  editPerson(db, Number(req.params.id), req.body);
   announce();
   res.status(204).end();
 });
@@ -377,7 +367,7 @@ app.get('/api/collections/:kind', (req, res) => {
   }
   if (!['category', 'place', 'series', 'event', 'person'].includes(kind))
     throw invalid('Раздел не найден.', 404);
-  res.json(collections(db, kind));
+  res.json(collections(db, kind, req.query.hidden === '1'));
 });
 
 app.patch('/api/stories/:key', (req, res) => {
@@ -406,24 +396,24 @@ app.patch('/api/events/:id', (req, res) => {
 
 app.get('/api/models', async (_req, res) => {
   try {
-    const models = await modelService.list();
-    const checked = await Promise.all(
-      models.map(
-        async ({ name, size }) =>
-          await modelService.confirmVision(name).then(
-            () => ({ name, size }),
-            () => null,
-          ),
-      ),
-    );
-    res.json({ available: checked.filter(Boolean), recommended: preferredModels });
+    await modelService.confirmVision(profile.model);
+    res.json({ ready: true });
   } catch (error) {
-    res.json({ available: [], recommended: preferredModels, issue: error.message });
+    res.json({ ready: false, issue: error.message });
   }
 });
 
 app.post('/api/control', async (req, res) => {
-  const { action, model } = req.body ?? {};
+  const { action } = req.body ?? {};
+  if (action === 'check-model') {
+    worker.postMessage({ type: 'check-model' });
+    return res.status(202).end();
+  }
+  if (action === 'setup-ai' && desktop) {
+    // Only the native dialog can confirm an install or change profiles.
+    console.log('APM_OPEN_AI_SETTINGS');
+    return res.status(202).end();
+  }
   if (action === 'pause' || action === 'resume') {
     setSetting(db, 'paused', action === 'pause' ? '1' : '0');
   } else if (action === 'scan') {
@@ -432,15 +422,8 @@ app.post('/api/control', async (req, res) => {
   } else if (action === 'retry') {
     db.exec(`
       UPDATE photos SET media_state='pending', media_error=NULL WHERE media_state='error';
-      UPDATE photos SET analysis_state='pending', analysis_error=NULL WHERE analysis_state='error';
+      UPDATE photos SET analysis_state='retry', analysis_error=NULL WHERE analysis_state='error';
     `);
-  } else if (action === 'model') {
-    if (typeof model !== 'string' || model.length > 140) throw invalid('Выберите модель.');
-    if (model)
-      await modelService.confirmVision(model).catch((error) => {
-        throw invalid(error.message);
-      });
-    setSetting(db, 'model', model);
   } else {
     throw invalid('Неизвестное действие.');
   }
@@ -454,12 +437,13 @@ app.get('/api/errors', (_req, res) =>
     db
       .prepare(
         `
-  SELECT name, coalesce(media_error,analysis_error) AS error FROM photos
+  SELECT name, kind, coalesce(media_error,analysis_error) AS error FROM photos
   WHERE present=1 AND available=1 AND (media_state='error' OR analysis_state='error')
   ORDER BY id DESC LIMIT 50
 `,
       )
-      .all(),
+      .all()
+      .map(({ name, kind, error }) => ({ name, error: mediaMessage(error, kind) })),
   ),
 );
 
@@ -471,7 +455,9 @@ app.get('/', (_req, res) =>
 app.use((error, _req, res, _next) => {
   const code = error.statusCode ?? error.status ?? 500;
   if (code >= 500) console.error(error);
-  res.status(code).json({ error: code >= 500 ? 'Внутренняя ошибка AI Photo Manager.' : error.message });
+  res
+    .status(code)
+    .json({ error: code >= 500 ? 'Внутренняя ошибка AI Photo Manager.' : error.message });
 });
 
 server.listen(parsedPort, '127.0.0.1', () => {
@@ -494,8 +480,19 @@ async function shutdown() {
   db.close();
 }
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, shutdown);
-if (process.env.PHOTO_DESKTOP === '1') {
-  // The tray owns the input pipe. Closing it stops this instance only.
+if (desktop) {
+  // Only the tray owns this pipe. No HTTP request can supply a model host.
+  createInterface({ input: process.stdin }).on('line', (line) => {
+    const match = /^AI ([\w.:-]+) (127\.0\.0\.1:\d{1,5})$/.exec(line);
+    if (!match || stopping || Number(match[2].split(':')[1]) > 65535) return;
+    const next = readAiProfile(match[1]);
+    if (next.embedded && match[1] !== 'embedded') return;
+    ollamaUrl = 'http://' + match[2];
+    modelService = ollama(ollamaUrl);
+    profile = next;
+    status = { ...status, modelChecked: false, modelProblem: null, issue: null };
+    worker.postMessage({ type: 'profile', ollamaUrl, photoModel: profile.model });
+    announce();
+  });
   process.stdin.once('end', shutdown);
-  process.stdin.resume();
 }

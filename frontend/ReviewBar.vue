@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed } from 'vue';
 import { Check, Archive, Trash2, Undo2, Copy, Focus, Wrench } from 'lucide-vue-next';
-import { api, image, count, formatBytes } from './library.js';
+import { api, image, count, fileCount, formatBytes } from './library.js';
 import Modal from './Modal.vue';
 const props = defineProps({
   view: String,
@@ -124,7 +124,7 @@ async function send(action) {
     @close="!busy && (pending = null)"
   >
     <div class="modal-body">
-      <p>{{ pending.length }} файлов · {{ bytes(pending) }}</p>
+      <p>{{ fileCount(pending.length) }} · {{ bytes(pending) }}</p>
       <p class="modal-note">
         Файлы исчезнут из исходных папок. OneDrive синхронизирует удаление на других устройствах.
       </p>

@@ -1,0 +1,312 @@
+<script setup>
+import { computed, ref, watch } from 'vue';
+import { Check, Eye, EyeOff, Merge, Plus, Undo2 } from 'lucide-vue-next';
+import Modal from './Modal.vue';
+import { api, count } from './library.js';
+
+const props = defineProps({ albums: Array, hidden: Boolean, initial: Number, loading: Boolean });
+const emit = defineEmits(['open', 'hidden', 'saved', 'clear']);
+const selecting = ref(!!props.initial);
+const selected = ref(props.initial ? [props.initial] : []);
+const editing = ref(null);
+const name = ref('');
+const busy = ref(false);
+const error = ref('');
+const portraits = computed(() =>
+  selected.value.map((id) => props.albums.find((p) => p.key === id)).filter(Boolean),
+);
+const actions = {
+  merge: ['Объединить портреты', 'Объединить'],
+  rename: ['Имя человека', 'Сохранить'],
+  undo: ['Разделить портреты?', 'Отменить объединение'],
+};
+watch(
+  () => props.initial,
+  (id) => {
+    if (id) {
+      selecting.value = true;
+      selected.value = [id];
+    }
+  },
+);
+function reset() {
+  selecting.value = false;
+  selected.value = [];
+  editing.value = null;
+  error.value = '';
+  emit('clear');
+}
+function toggle(person) {
+  if (!selecting.value) return emit('open', 'person', person.key, person.title);
+  if (selected.value.includes(person.key))
+    selected.value = selected.value.filter((id) => id !== person.key);
+  else if (selected.value.length < 100) selected.value.push(person.key);
+}
+function edit(action, people) {
+  editing.value = { action, people };
+  name.value = people.find((p) => p.title)?.title || '';
+  error.value = '';
+}
+async function change(id, body, message) {
+  if (busy.value) return;
+  busy.value = true;
+  error.value = '';
+  try {
+    await api('/people/' + id, { method: 'PATCH', body });
+    reset();
+    emit('saved', message);
+  } catch (e) {
+    error.value = e.message;
+  } finally {
+    busy.value = false;
+  }
+}
+function save() {
+  const {
+    action,
+    people: [person, ...rest],
+  } = editing.value;
+  if (action === 'undo')
+    return change(person.key, { undo: person.lastMerge }, 'Портреты разделены');
+  if (action === 'rename') return change(person.key, { name: name.value.trim() }, 'Имя сохранено');
+  return change(
+    person.key,
+    { merge: rest.map((p) => p.key), name: name.value.trim() },
+    'Портреты объединены',
+  );
+}
+</script>
+
+<template>
+  <div class="people-tools">
+    <template v-if="selecting">
+      <strong>Выбрано · {{ portraits.length }}</strong>
+      <button class="text-button" @click="reset">Отмена</button>
+      <button
+        class="primary-button"
+        :disabled="portraits.length < 2"
+        @click="edit('merge', portraits)"
+      >
+        Объединить
+      </button>
+    </template>
+    <template v-else>
+      <button v-if="!hidden && albums.length > 1" class="subtle-button" @click="selecting = true">
+        <Merge :size="16" /> Объединить портреты
+      </button>
+      <button
+        class="text-button"
+        @click="
+          reset();
+          emit('hidden', !hidden);
+        "
+      >
+        <component :is="hidden ? Eye : EyeOff" :size="15" /> {{ hidden ? 'Все люди' : 'Скрытые' }}
+      </button>
+    </template>
+  </div>
+  <p v-if="error && !editing" class="error-box">{{ error }}</p>
+  <p v-if="!albums.length && !loading" class="modal-note">
+    {{ hidden ? 'Скрытых людей нет.' : 'Здесь появятся люди, найденные на нескольких снимках.' }}
+  </p>
+  <div class="people-grid">
+    <article v-for="p in albums" :key="p.key" class="portrait">
+      <button
+        :data-album="p.key"
+        class="portrait-photo"
+        :aria-pressed="selecting ? selected.includes(p.key) : undefined"
+        :aria-label="
+          (selecting ? 'Выбрать' : 'Открыть') + ' · ' + (p.title || count(p.count) + ' фото')
+        "
+        @click="hidden ? null : toggle(p)"
+        :disabled="hidden"
+      >
+        <img :src="'/api/faces/' + p.face" alt="" loading="lazy" draggable="false" />
+        <span v-if="selecting" class="check"
+          ><Check v-if="selected.includes(p.key)" :size="15"
+        /></span>
+      </button>
+      <button v-if="!hidden && !selecting" class="portrait-name" @click="edit('rename', [p])">
+        <template v-if="p.title">{{ p.title }}</template>
+        <template v-else><Plus :size="13" /> Добавить имя</template>
+      </button>
+      <strong v-else-if="p.title">{{ p.title }}</strong>
+      <small>{{ count(p.count) }} фото</small>
+      <button
+        v-if="!selecting"
+        :class="hidden ? 'restore' : 'hide'"
+        :disabled="busy"
+        :aria-label="hidden ? 'Вернуть в список' : 'Скрыть из списка'"
+        :title="
+          hidden ? 'Вернуть в список' : 'Скрыть из списка людей. Фотографии останутся в библиотеке.'
+        "
+        @click="
+          change(
+            p.key,
+            { hidden: !hidden },
+            hidden ? 'Портрет снова в списке' : 'Портрет перемещён в «Скрытые»',
+          )
+        "
+      >
+        <component :is="hidden ? Eye : EyeOff" :size="16" />
+        <span v-if="hidden">Вернуть</span>
+      </button>
+      <button v-if="!selecting && !hidden && p.lastMerge" class="undo" @click="edit('undo', [p])">
+        <Undo2 :size="13" /> Разделить
+      </button>
+    </article>
+  </div>
+  <Modal
+    v-if="editing"
+    :title="actions[editing.action][0]"
+    @close="
+      editing = null;
+      error = '';
+    "
+  >
+    <form @submit.prevent="save">
+      <div class="modal-body">
+        <div class="portraits">
+          <img
+            v-for="p in editing.people"
+            :key="p.key"
+            :src="'/api/faces/' + p.face"
+            :alt="p.title || ''"
+          />
+        </div>
+        <p v-if="editing.action === 'undo'" class="modal-note">
+          Последнее объединение будет отменено. Новые снимки останутся в текущей группе.
+        </p>
+        <template v-else>
+          <p v-if="editing.action === 'merge'" class="modal-note">
+            Выберите общее имя или оставьте его на потом. Фотографии останутся в своих папках.
+          </p>
+          <input
+            v-model="name"
+            maxlength="60"
+            class="full-input"
+            aria-label="Имя человека"
+            placeholder="Имя"
+            autofocus
+          />
+        </template>
+        <p v-if="error" class="error-box" role="alert">{{ error }}</p>
+      </div>
+      <footer class="modal-footer">
+        <button
+          type="button"
+          class="subtle-button"
+          :disabled="busy"
+          @click="
+            editing = null;
+            error = '';
+          "
+        >
+          Отмена
+        </button>
+        <button
+          class="primary-button"
+          :disabled="busy || (editing.action === 'rename' && !name.trim())"
+        >
+          {{ actions[editing.action][1] }}
+        </button>
+      </footer>
+    </form>
+  </Modal>
+</template>
+
+<style scoped>
+.people-tools {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  position: sticky;
+  top: 68px;
+  background: #111217;
+  padding: 10px 0;
+  margin-bottom: 18px;
+  z-index: 3;
+  font-size: 13px;
+}
+.portrait {
+  position: relative;
+  text-align: center;
+  min-width: 0;
+}
+.people-grid .portrait-photo {
+  position: relative;
+  padding: 0;
+  width: min(100%, 174px);
+  margin: 0 auto 10px;
+}
+.portrait-photo img {
+  display: block;
+}
+.portrait-photo[aria-pressed='true'] img {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+.check {
+  position: absolute;
+  right: 4%;
+  bottom: 4%;
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  background: var(--raised);
+  border: 1px solid #787882;
+  border-radius: 50%;
+}
+[aria-pressed='true'] .check {
+  background: var(--accent);
+  color: #201b12;
+}
+.people-grid .portrait-name,
+.people-grid .restore,
+.people-grid .undo {
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+  margin: 0 auto;
+  padding: 4px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.people-grid .portrait-name:hover,
+.people-grid .restore:hover,
+.people-grid .undo:hover {
+  color: var(--accent);
+}
+.people-grid .hide {
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 7px;
+  border-radius: 50%;
+  background: #181920e6;
+  color: var(--muted);
+}
+.people-grid .hide:hover {
+  color: white;
+}
+.people-grid .undo {
+  color: var(--muted);
+  font-size: 11px;
+}
+.portrait small {
+  display: block;
+}
+.portraits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.portraits img {
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+}
+</style>

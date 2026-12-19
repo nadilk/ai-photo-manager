@@ -6,6 +6,8 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace PhotoManager
 {
@@ -22,10 +24,33 @@ namespace PhotoManager
         static extern bool CloseHandle(IntPtr handle);
 
         readonly string home = AppDomain.CurrentDomain.BaseDirectory;
+        public readonly string AiFolder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ai");
+
         readonly string data;
         readonly IntPtr job;
         readonly object logLock = new object();
-        Process server, ollama;
+        Process server;
+        ModelSession session;
+        int setupRequested;
+        public bool TakeSetupRequest() { return Interlocked.Exchange(ref setupRequested, 0) != 0; }
+        public AiChoice Choice { get { return session.Choice; } }
+
+        // Give each model server its own job. Switching releases only the previous GPU runner.
+        sealed class ModelSession : IDisposable
+        {
+            public readonly string Host;
+            public readonly AiChoice Choice;
+            public readonly IntPtr Job = NewJob();
+            public Process Child;
+            public ModelSession(AiChoice choice) {
+                Choice = choice;
+                var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+                listener.Start();
+                try { Host = "127.0.0.1:" + ((System.Net.IPEndPoint)listener.LocalEndpoint).Port; }
+                finally { listener.Stop(); }
+            }
+            public void Dispose() { CloseHandle(Job); if (Child != null) Child.Dispose(); }
+        }
 
         public bool Active { get { return server != null && !server.HasExited; } }
         public static bool Listening(int port)
@@ -41,16 +66,24 @@ namespace PhotoManager
             if (String.IsNullOrWhiteSpace(data))
                 data = Path.Combine(home, "data");
             Directory.CreateDirectory(data);
-            job = CreateJobObject(IntPtr.Zero, null);
+            job = NewJob();
+            session = new ModelSession(AiChoice.Current(AiFolder));
+        }
+
+        static IntPtr NewJob()
+        {
+            var handle = CreateJobObject(IntPtr.Zero, null);
             // JOBOBJECT_EXTENDED_LIMIT_INFORMATION, x64. LimitFlags follows the two Int64 times.
             const int size = 144;
             var info = Marshal.AllocHGlobal(size);
             try {
                 Marshal.Copy(new byte[size], 0, info, size);
                 Marshal.WriteInt32(info, 16, 0x2000); // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-                if (job == IntPtr.Zero || !SetInformationJobObject(job, 9, info, size))
+                if (handle == IntPtr.Zero || !SetInformationJobObject(handle, 9, info, size))
                     throw new System.ComponentModel.Win32Exception();
-            } finally { Marshal.FreeHGlobal(info); }
+                return handle;
+            } catch { if (handle != IntPtr.Zero) CloseHandle(handle); throw; }
+            finally { Marshal.FreeHGlobal(info); }
         }
 
         public void Log(string text)
@@ -65,7 +98,7 @@ namespace PhotoManager
             }
         }
 
-        Process Spawn(string file, string args, bool model)
+        Process Spawn(string file, string args, ModelSession model)
         {
             var info = new ProcessStartInfo(file, args) {
                 WorkingDirectory = home, CreateNoWindow = true, UseShellExecute = false,
@@ -73,8 +106,11 @@ namespace PhotoManager
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
             };
             var env = info.EnvironmentVariables;
-            if (model) {
-                env["OLLAMA_HOST"] = "127.0.0.1:11435";
+            if (model != null) {
+                info.WorkingDirectory = Path.GetDirectoryName(file);
+                env["OLLAMA_HOST"] = model.Host;
+                env["OLLAMA_MODELS"] = model.Choice.Models;
+                env.Remove("OLLAMA_ORIGINS");
                 env["OLLAMA_NO_CLOUD"] = "1";
                 env["OLLAMA_NUM_PARALLEL"] = "1";
                 env["OLLAMA_MAX_LOADED_MODELS"] = "1";
@@ -82,16 +118,21 @@ namespace PhotoManager
                 env["PHOTO_DESKTOP"] = "1";
                 env["PHOTO_DATA_DIR"] = data;
                 env["PHOTO_RESOURCES_DIR"] = Path.Combine(home, "resources");
-                env["PHOTO_OLLAMA_URL"] = "http://127.0.0.1:11435";
+                env["PHOTO_OLLAMA_URL"] = "http://" + session.Host;
+                env["PHOTO_AI_PROFILE"] = Choice.Id;
                 env["PORT"] = "4318";
             }
             var p = new Process { StartInfo = info };
-            p.OutputDataReceived += (s,e) => { if (!model) Log(e.Data); };
+            p.OutputDataReceived += (s,e) => {
+                if (model != null) return;
+                if (e.Data == "APM_OPEN_AI_SETTINGS") Interlocked.Exchange(ref setupRequested, 1);
+                else Log(e.Data);
+            };
             p.ErrorDataReceived += (s,e) => {
-                if (!model || (e.Data != null && e.Data.Contains("level=ERROR"))) Log(e.Data);
+                if (model == null || (e.Data != null && e.Data.Contains("level=ERROR"))) Log(e.Data);
             };
             p.Start();
-            if (!AssignProcessToJobObject(job, p.Handle)) {
+            if (!AssignProcessToJobObject(model == null ? job : model.Job, p.Handle)) {
                 var error = new System.ComponentModel.Win32Exception();
                 if (!p.HasExited) p.Kill();
                 throw error;
@@ -105,16 +146,39 @@ namespace PhotoManager
         {
             if (Listening(4318)) throw new Exception("Порт 4318 занят. Закройте ранее запущенный сервер.");
             EnsureModel();
-            server = Spawn(Path.Combine(home, "node.exe"), "server/main.js", false);
+            server = Spawn(Path.Combine(home, "node.exe"), "server/main.js", null);
+        }
+
+        void StartModel(ModelSession target)
+        {
+            if (target.Child != null && !target.Child.HasExited) return;
+            if (!AiPlan.EngineExists(target.Choice.Engine)) return;
+            if (target.Child != null) { target.Child.Dispose(); target.Child = null; }
+            target.Child = Spawn(Path.Combine(target.Choice.Engine, "ollama.exe"), "serve", target);
         }
 
         public void EnsureModel()
         {
-            if ((ollama != null && !ollama.HasExited) || Listening(11435)) return;
-            var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                                    "Programs", "Ollama", "ollama.exe");
-            try { ollama = Spawn(File.Exists(file) ? file : "ollama.exe", "serve", true); }
+            try { StartModel(session); }
             catch (System.ComponentModel.Win32Exception ex) { Log(ex.Message); }
+        }
+
+        public async Task Activate(AiChoice choice, bool pull, CancellationToken token, Action<string,int> report)
+        {
+            var candidate = Choice.Id == choice.Id && Choice.Engine == choice.Engine ? session : new ModelSession(choice);
+            try {
+                StartModel(candidate);
+                if (candidate.Child == null) throw new IOException("Движок Ollama не найден.");
+                await AiSetup.Verify(candidate.Host, choice.Model, pull, token, report);
+                token.ThrowIfCancellationRequested();
+                choice.Save();
+                if (candidate == session) return;
+                var previous = session;
+                session = candidate;
+                try {
+                    if (Active) server.StandardInput.WriteLine("AI " + choice.Id + " " + candidate.Host);
+                } finally { previous.Dispose(); }
+            } finally { if (candidate != session) candidate.Dispose(); }
         }
 
         public void Dispose()
@@ -128,7 +192,7 @@ namespace PhotoManager
             finally {
                 CloseHandle(job);
                 if (server != null) server.Dispose();
-                if (ollama != null) ollama.Dispose();
+                session.Dispose();
             }
         }
     }

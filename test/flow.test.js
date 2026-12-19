@@ -35,14 +35,24 @@ test(
     const original = await stat(first);
 
     const name = 'qwen3.5:9b';
+    const alternative = 'qwen3-vl:4b-instruct';
+    let installed = true;
+    let vision = true;
+    let badCards = 2;
     let privacy = 'private';
     const fakeModel = createServer(async (req, res) => {
       for await (const _chunk of req) {
         /* Release the request body. */
       }
       res.setHeader('Content-Type', 'application/json');
-      if (req.url === '/api/tags') return res.end(JSON.stringify({ models: [{ name }] }));
-      if (req.url === '/api/show') return res.end(JSON.stringify({ capabilities: ['vision'] }));
+      if (req.url === '/api/tags')
+        return res.end(
+          JSON.stringify({ models: installed ? [{ name }, { name: alternative }] : [] }),
+        );
+      if (req.url === '/api/show')
+        return res.end(JSON.stringify({ capabilities: vision ? ['vision'] : [] }));
+      if (badCards-- > 0)
+        return res.end(JSON.stringify({ done: true, message: { content: '{}' } }));
       res.end(
         JSON.stringify({
           done: true,
@@ -71,7 +81,8 @@ test(
         ...process.env,
         PHOTO_DATA_DIR: path.join(temp, 'data'),
         PORT: '0',
-        PHOTO_MODEL: name,
+        PHOTO_DESKTOP: '1',
+        PHOTO_AI_PROFILE: 'embedded',
         PHOTO_OLLAMA_URL: 'http://127.0.0.1:' + fakeModel.address().port,
       },
       windowsHide: true,
@@ -104,6 +115,41 @@ test(
       });
 
     assert.equal((await update('/control', { action: 'pause' })).status, 202);
+    const switchTo = async (profile, expected) => {
+      app.stdin.write('AI ' + profile + ' 127.0.0.1:' + fakeModel.address().port + '\r\n');
+      return until(
+        () => json('/status'),
+        (status) => status.selectedModel === expected,
+      );
+    };
+    assert.equal((await update('/control', { action: 'model', model: alternative })).status, 400);
+    assert.equal((await switchTo(alternative, alternative)).paused, true);
+    const probe = async (expected) => {
+      await update('/control', { action: 'check-model' });
+      return until(
+        () => json('/status'),
+        (s) => s.modelChecked && s.modelProblem === expected,
+      );
+    };
+    await probe(null);
+    installed = false;
+    const missing = await probe('missing');
+    assert.equal(missing.paused, true);
+    const alert = missing.notifications.find((n) => n.urgent);
+    assert.match(alert.message, /qwen3-vl:4b-instruct/);
+    assert.equal(alert.action, 'model');
+    for (const action of ['read', 'delivered']) {
+      assert.equal((await update('/notifications', { ids: [alert.id], action })).status, 204);
+    }
+    const same = (await probe('missing')).notifications.find((n) => n.urgent);
+    assert.equal(same.id, alert.id);
+    assert.ok(same.read && same.delivered);
+    installed = true;
+    vision = false;
+    await probe('incompatible');
+    vision = true;
+    assert.ok(!(await probe(null)).notifications.some((n) => n.urgent));
+    assert.equal((await switchTo('embedded', name)).embedded, true);
     assert.equal((await update('/sources', { path: library })).status, 201);
     const waiting = await until(
       () => json('/status'),
@@ -113,7 +159,20 @@ test(
     const pending = (await json('/photos?scope=pending')).items[0];
     assert.equal((await request('/photos/' + pending.id + '/thumb')).status, 404);
     assert.equal((await request('/photos/' + pending.id + '/thumb?access=pending')).status, 200);
+    installed = false;
+    await probe('missing');
     assert.equal((await update('/control', { action: 'resume' })).status, 202);
+    const blocked = await probe('missing');
+    assert.equal(blocked.analyzed, 0);
+    assert.equal(blocked.errors, 0);
+    installed = true;
+    await probe(null);
+    await until(
+      () => json('/status'),
+      (s) => s.errors === 1,
+    );
+    assert.match((await json('/errors'))[0].error, /Повторите обработку/);
+    assert.equal((await update('/control', { action: 'retry' })).status, 202);
     const ready = await until(
       () => json('/status'),
       (status) => status.analyzed === 1,
@@ -133,6 +192,7 @@ test(
     assert.equal((await json('/photos?q=' + encodeURIComponent('ПЕРВЫЙ'))).count, 1);
 
     privacy = 'public';
+    assert.equal((await switchTo(alternative, alternative)).embedded, false);
     await copyFile(first, staged);
     await rename(staged, path.join(library, 'Копия.jpg'));
     await until(
@@ -144,6 +204,8 @@ test(
       ({ count }) => count === 1,
     );
     assert.equal(duplicate.items[0].duplicate_of, restricted.id);
+    assert.equal((await json('/photos/' + restricted.id)).analysis_model, name);
+    assert.equal((await json('/photos/' + duplicate.items[0].id)).analysis_model, alternative);
     assert.equal((await stat(first)).mtimeMs, original.mtimeMs);
     assert.equal((await stat(first)).size, original.size);
   },

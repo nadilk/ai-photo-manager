@@ -284,3 +284,14 @@ img {
     left: 8px;
   }
 }
+.analysis-info {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.analysis-info summary {
+  cursor: pointer;
+}
+.analysis-info p {
+  margin: 6px 0 0;
+}

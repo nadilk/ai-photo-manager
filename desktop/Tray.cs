@@ -11,7 +11,7 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("AI Photo Manager")]
 [assembly: System.Reflection.AssemblyProduct("AI Photo Manager")]
-[assembly: System.Reflection.AssemblyVersion("2.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("2.3.1.0")]
 
 namespace PhotoManager
 {
@@ -42,11 +42,29 @@ namespace PhotoManager
             public int analyzed {get;set;}
             public bool paused {get;set;}
             public string issue {get;set;}
+            public int errors {get;set;}
+            public int offline {get;set;}
+            public Notice[] notifications {get;set;}
+        }
+
+        sealed class Notice
+        {
+            public string id {get;set;}
+            public string title {get;set;}
+            public string message {get;set;}
+            public bool urgent {get;set;}
+            public bool read {get;set;}
+            public bool delivered {get;set;}
         }
 
         [STAThread]
         static int Main(string[] args)
         {
+            if (Array.IndexOf(args, "--setup-ai") >= 0) {
+                Application.EnableVisualStyles();
+                using (var runtime = new Runtime()) AiSetup.ShowSetup(runtime, true);
+                return 0;
+            }
             bool background = Array.IndexOf(args, "--background") >= 0;
             bool quit = Array.IndexOf(args, "--exit") >= 0;
             bool first;
@@ -93,6 +111,10 @@ namespace PhotoManager
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(progress);
             menu.Items.Add(pause);
+            menu.Items.Add("Настроить ИИ", null, (s,e) => {
+                AiSetup.ShowSetup(runtime, false);
+                nextPoll = DateTime.MinValue;
+            });
             pause.Click += async (s,e) => await ToggleAnalysis();
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(startup);
@@ -114,8 +136,10 @@ namespace PhotoManager
                 ContextMenuStrip = menu, Visible = true
             };
             icon.MouseClick += (s,e) => { if (e.Button == MouseButtons.Left) Open(""); };
+            icon.BalloonTipClicked += (s,e) => Open("");
             timer.Tick += async (s,e) => {
                 if (stop.WaitOne(0)) { ExitThread(); return; }
+                if (runtime.TakeSetupRequest()) { AiSetup.ShowSetup(runtime, false); return; }
                 if (show.WaitOne(0)) Open("");
                 if (busy || DateTime.UtcNow < nextPoll) return;
                 if (!runtime.Active) {
@@ -155,13 +179,21 @@ namespace PhotoManager
                 pause.Enabled = true;
                 pause.Text = paused ? "Продолжить анализ" : "Приостановить анализ";
                 string label = paused ? "Пауза" : state.issue != null ? "Ожидание модели" : "Обработано";
-                progress.Text = String.Format("{0} · {1:N0} / {2:N0}", label, state.analyzed, state.total);
+                progress.Text = String.Format("{0} · {1:N0} / {2:N0}", label, state.analyzed,
+                    Math.Max(state.analyzed, state.total - state.errors - state.offline));
                 icon.Text = Name + "\n" + progress.Text;
                 if (state.issue != null && DateTime.UtcNow > nextModelCheck) {
                     runtime.EnsureModel();
                     nextModelCheck = DateTime.UtcNow.AddMinutes(1);
                 }
                 if (opening) { opening = false; Open(""); }
+                foreach (var item in state.notifications ?? new Notice[0]) {
+                    if (!item.urgent || item.read || item.delivered) continue;
+                    icon.ShowBalloonTip(6000, item.title, item.message, ToolTipIcon.Warning);
+                    var ack = new JavaScriptSerializer().Serialize(new { action = "delivered", ids = new[]{item.id} });
+                    using (var body = new StringContent(ack, Encoding.UTF8, "application/json"))
+                    using (var response = await api.PostAsync("api/notifications", body)) response.EnsureSuccessStatusCode();
+                }
             } catch (Exception ex) {
                 if (closing) return;
                 if (ready) runtime.Log(ex.Message);

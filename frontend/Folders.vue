@@ -10,7 +10,7 @@ import {
   Trash2,
 } from 'lucide-vue-next';
 import Modal from './Modal.vue';
-import { api, count } from './library.js';
+import { api, fileCount } from './library.js';
 
 const props = defineProps({ sources: Array, sample: Boolean, initial: Boolean });
 const emit = defineEmits(['close', 'change']);
@@ -67,7 +67,7 @@ onMounted(() => {
           <Folder :size="18" />
           <div class="source-name">
             <strong>{{ source.path }}</strong
-            ><small>{{ source.warning || count(source.count) + ' файлов' }}</small>
+            ><small>{{ source.warning || fileCount(source.count) }}</small>
           </div>
           <button
             class="icon-button"

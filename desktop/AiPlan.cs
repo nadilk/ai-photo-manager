@@ -1,0 +1,220 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+
+namespace PhotoManager
+{
+    // A plan is read-only. Installation uses the exact sources shown in the consent dialog.
+    sealed class AiPlan
+    {
+        const string Archive = "https://github.com/ollama/ollama/releases/download/v0.40.24/ollama-windows-amd64.zip";
+        const string ArchiveHash = "facd06d85ff7375a14e8f32a0b32295357a8325500090b7768ab3d3b05dbda7d";
+        const string Manifest = @"manifests\registry.ollama.ai\library\qwen3.5\9b";
+        const long ModelBytes = 6600000000L;
+        const long ArchiveBytes = 1784363396;
+        readonly string home, engine, models, sourceEngine, sourceModels;
+        readonly Layer[] layers;
+        public readonly bool NeedEngine, NeedModel;
+        public readonly long Space, Download, Free;
+        public bool Pull { get { return NeedModel && layers == null; } }
+
+        sealed class Layer {
+            public string digest { get; set; }
+            public long size { get; set; }
+            public string mediaType { get; set; }
+        }
+        sealed class ModelFile {
+            public Layer[] layers { get; set; }
+            public Layer config { get; set; }
+        }
+
+        public static AiPlan Inspect(string home, bool downloadOnly)
+        {
+            return new AiPlan(home, downloadOnly ? null : AiChoice.SystemEngine(),
+                downloadOnly ? null : AiChoice.SystemModels());
+        }
+
+        public static bool EngineExists(string dir)
+        {
+            return !String.IsNullOrEmpty(dir) && File.Exists(Path.Combine(dir, "ollama.exe"))
+                && Directory.Exists(Path.Combine(dir, "lib", "ollama"));
+        }
+
+        static string Blob(string dir, Layer layer)
+        {
+            return Path.Combine(dir, "blobs", layer.digest.Replace(':', '-'));
+        }
+
+        public static bool Installed(string dir, string tag)
+        {
+            return ModelLayers(dir, Path.Combine(@"manifests\registry.ollama.ai\library", tag.Replace(':', '\\'))) != null;
+        }
+
+        static Layer[] ModelLayers(string dir, string manifest = Manifest)
+        {
+            if (String.IsNullOrEmpty(dir)) return null;
+            var file = Path.Combine(dir, manifest);
+            if (!File.Exists(file)) return null;
+            try {
+                var model = new JavaScriptSerializer().Deserialize<ModelFile>(File.ReadAllText(file));
+                if (model == null || model.config == null || model.layers == null ||
+                    !model.layers.Any(x => x != null && x.mediaType == "application/vnd.ollama.image.model") ||
+                    !model.layers.Any(x => x != null && x.mediaType == "application/vnd.ollama.image.projector")) return null;
+                var all = model.layers.Concat(new[]{model.config}).ToArray();
+                foreach (var layer in all) {
+                    if (layer == null || !Regex.IsMatch(layer.digest ?? "", @"\Asha256:[a-f0-9]{64}\z") ||
+                        layer.size < 0 || new FileInfo(Blob(dir, layer)).Length != layer.size) return null;
+                }
+                return all;
+            } catch (IOException) { return null; }
+              catch (ArgumentException) { return null; }
+              catch (InvalidOperationException) { return null; }
+        }
+
+        public AiPlan(string root, string systemEngine, string systemModels)
+        {
+            home = root;
+            engine = Path.Combine(home, "engine");
+            models = Path.Combine(home, "models");
+            NeedEngine = !EngineExists(engine);
+            NeedModel = ModelLayers(models) == null;
+            if (NeedEngine && EngineExists(systemEngine)) sourceEngine = systemEngine;
+            if (NeedModel) {
+                sourceModels = systemModels;
+                layers = ModelLayers(sourceModels);
+            }
+            long unpacked = !NeedEngine ? 0 : sourceEngine == null ? 4500000000L :
+                EngineFiles(sourceEngine).Sum(f => new FileInfo(f).Length);
+            long archive = NeedEngine && sourceEngine == null ? ArchiveBytes : 0;
+            long weights = !NeedModel ? 0 : Pull ? ModelBytes : layers.Sum(x => x.size);
+            Download = archive + (Pull ? weights : 0);
+            Space = unpacked + Math.Max(archive, weights) + 500000000L;
+            Free = new DriveInfo(Path.GetPathRoot(home)).AvailableFreeSpace;
+        }
+
+        public string Summary {
+            get {
+                string a = !NeedEngine ? "готов" : sourceEngine != null ? "скопируем с компьютера" : "скачаем с GitHub";
+                string b = !NeedModel ? "готова" : Pull ? "скачаем из Ollama" : "скопируем с компьютера";
+                return "Движок Ollama  ·  " + a + "\nQwen 3.5 9B  ·  " + b + "\n\n" +
+                    (Download == 0 ? "Без скачивания" : String.Format("Загрузка ≈ {0:F1} ГБ", Download / 1e9)) +
+                    String.Format("   ·   Нужно ≈ {0:F1} ГБ   ·   Свободно {1:F1} ГБ", Space / 1e9, Free / 1e9);
+            }
+        }
+
+        static IEnumerable<string> EngineFiles(string dir)
+        {
+            yield return Path.Combine(dir, "ollama.exe");
+            foreach (var file in LibraryFiles(Path.Combine(dir, "lib", "ollama"))) yield return file;
+        }
+
+        static IEnumerable<string> LibraryFiles(string dir)
+        {
+            if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Нельзя копировать ссылку на папку Ollama.");
+            foreach (var file in Directory.GetFiles(dir))
+                if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) == 0) yield return file;
+            foreach (var sub in Directory.GetDirectories(dir))
+                foreach (var file in LibraryFiles(sub)) yield return file;
+        }
+
+        static void Transfer(Stream input, string dest, string hash, CancellationToken token, Action<int> advance)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(dest));
+            using (var output = new FileStream(dest, FileMode.CreateNew, FileAccess.Write))
+            using (var sha = hash == null ? null : SHA256.Create()) {
+                var buffer = new byte[256 * 1024];
+                int n;
+                while ((n = input.Read(buffer, 0, buffer.Length)) > 0) {
+                    token.ThrowIfCancellationRequested();
+                    output.Write(buffer, 0, n);
+                    if (sha != null) sha.TransformBlock(buffer, 0, n, null, 0);
+                    advance(n);
+                }
+                if (sha != null) {
+                    sha.TransformFinalBlock(buffer, 0, 0);
+                    if (!BitConverter.ToString(sha.Hash).Replace("-", "").Equals(hash, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Файл не прошёл проверку SHA-256.");
+                }
+            }
+        }
+
+        // Publish the executable and manifest only after their dependencies are complete.
+        public void Prepare(CancellationToken token, Action<string,int> report)
+        {
+            if (!NeedEngine && !NeedModel) return;
+            if (Free < Space) throw new IOException("Недостаточно места для локального ИИ.");
+            var temp = Path.Combine(home, ".setup-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(temp);
+            try {
+                if (NeedEngine) {
+                    string stage = Path.Combine(temp, "engine");
+                    if (sourceEngine != null) {
+                        var root = sourceEngine.TrimEnd('\\') + "\\";
+                        var files = EngineFiles(root).ToArray();
+                        long total = files.Sum(f => new FileInfo(f).Length), done = 0;
+                        foreach (var file in files) {
+                            token.ThrowIfCancellationRequested();
+                            string dest = Path.Combine(stage, file.Substring(root.Length));
+                            Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                            File.Copy(file, dest);
+                            done += new FileInfo(dest).Length;
+                            report("Копируем движок Ollama", (int)(done * 100 / total));
+                        }
+                    } else {
+                        var zip = Path.Combine(temp, "engine.zip");
+                        long done = 0;
+                        report("Загружаем движок Ollama", 0);
+                        System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.Tls12;
+                        using (var web = new HttpClient())
+                        using (var response = web.GetAsync(Archive, HttpCompletionOption.ResponseHeadersRead, token).GetAwaiter().GetResult())
+                        using (token.Register(response.Dispose))
+                        using (var input = response.EnsureSuccessStatusCode().Content.ReadAsStreamAsync().GetAwaiter().GetResult()) {
+                            Transfer(input, zip, ArchiveHash, token, n => {
+                                done += n;
+                                report("Загружаем движок Ollama", (int)(done * 100 / ArchiveBytes));
+                            });
+                        }
+                        report("Распаковываем движок", -1);
+                        ZipFile.ExtractToDirectory(zip, stage);
+                        File.Delete(zip);
+                    }
+                    token.ThrowIfCancellationRequested();
+                    if (!EngineExists(stage)) throw new IOException("В установочном пакете нет движка Ollama.");
+                    if (Directory.Exists(engine)) Directory.Move(engine, engine + ".old-" + Guid.NewGuid().ToString("N"));
+                    Directory.Move(stage, engine);
+                }
+                if (layers != null) {
+                    long done = 0, total = layers.Sum(x => x.size);
+                    Directory.CreateDirectory(Path.Combine(models, "blobs"));
+                    foreach (var layer in layers) {
+                        var dest = Blob(models, layer);
+                        var tmp = Path.Combine(temp, "layer");
+                        using (var input = File.OpenRead(Blob(sourceModels, layer)))
+                            Transfer(input, tmp, layer.digest.Substring(7), token, n => {
+                                done += n;
+                                report("Копируем и проверяем Qwen 3.5 9B", (int)(done * 100 / total));
+                            });
+                        if (File.Exists(dest)) File.Replace(tmp, dest, null);
+                        else File.Move(tmp, dest);
+                    }
+                    token.ThrowIfCancellationRequested();
+                    string manifest = Path.Combine(models, Manifest);
+                    Directory.CreateDirectory(Path.GetDirectoryName(manifest));
+                    File.Copy(Path.Combine(sourceModels, Manifest), manifest, true);
+                    if (ModelLayers(models) == null) throw new IOException("Не удалось проверить локальную копию Qwen.");
+                }
+            } finally {
+                if (Directory.Exists(temp)) Directory.Delete(temp, true);
+            }
+        }
+    }
+}

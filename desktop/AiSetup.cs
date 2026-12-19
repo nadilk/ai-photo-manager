@@ -1,0 +1,227 @@
+using System;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+namespace PhotoManager
+{
+    sealed class AiSetup : Form
+    {
+        static AiSetup current;
+        readonly Runtime runtime;
+        readonly bool installer;
+        readonly Label title = new Label { AutoSize = false };
+        readonly Label detail = new Label { AutoSize = false };
+        readonly ComboBox choices = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+        readonly Button proceed = new Button { Text = "Подключить ИИ" };
+        readonly Button skip = new Button { Text = "Позже" };
+        readonly ProgressBar bar = new ProgressBar();
+        readonly CancellationTokenSource cancel = new CancellationTokenSource();
+        AiPlan plan;
+        bool busy, retry, downloadOnly;
+        int lastPercent = -2;
+        string lastStage;
+
+        public static void ShowSetup(Runtime runtime, bool installer)
+        {
+            if (current != null) { current.Activate(); return; }
+            using (var gate = new Mutex(false, @"Local\AIPhotoManager-AiSetup")) {
+                bool acquired;
+                try { acquired = gate.WaitOne(0); }
+                catch (AbandonedMutexException) { acquired = true; }
+                if (!acquired) return;
+                try { using (var form = new AiSetup(runtime, installer)) { current = form; form.ShowDialog(); } }
+                finally { current = null; gate.ReleaseMutex(); }
+            }
+        }
+
+        AiSetup(Runtime runtime, bool installer)
+        {
+            this.runtime = runtime;
+            this.installer = installer;
+            Text = "AI Photo Manager  ·  Настройки ИИ";
+            Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            Font = new Font("Segoe UI", 10);
+            BackColor = Color.White;
+            ForeColor = Color.FromArgb(30, 40, 56);
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            StartPosition = FormStartPosition.CenterScreen;
+            MaximizeBox = MinimizeBox = false;
+            ClientSize = new Size(580, 370);
+            title.Font = new Font("Segoe UI", 15, FontStyle.Bold);
+            title.SetBounds(24, 22, 532, 37);
+            choices.SetBounds(26, 68, 528, 32);
+            detail.SetBounds(26, 113, 528, 156);
+            bar.SetBounds(26, 276, 528, 7);
+            skip.SetBounds(218, 305, 128, 40);
+            proceed.SetBounds(356, 305, 198, 40);
+            proceed.FlatStyle = FlatStyle.Flat;
+            proceed.FlatAppearance.BorderSize = 0;
+            proceed.ForeColor = Color.White;
+            proceed.BackColor = Color.FromArgb(42, 77, 186);
+            Controls.AddRange(new Control[]{ title, choices, detail, bar, skip, proceed });
+            choices.SelectedIndexChanged += (s,e) => { if (!busy && choices.SelectedItem != null) Describe(); };
+            skip.Click += (s,e) => Close();
+            proceed.Click += async (s,e) => await Run(!retry);
+            Shown += async (s,e) => { TopMost = true; Activate(); TopMost = false; await Run(false); };
+            FormClosing += (s,e) => {
+                if (!busy) return;
+                e.Cancel = true;
+                skip.Enabled = false;
+                cancel.Cancel();
+                title.Text = "Останавливаем настройку…";
+            };
+            FormClosed += (s,e) => cancel.Dispose();
+        }
+
+        void Progress(string stage, int value)
+        {
+            if (stage == lastStage && value == lastPercent) return;
+            lastStage = stage;
+            lastPercent = value;
+            BeginInvoke((Action)(() => {
+                if (!busy || cancel.IsCancellationRequested) return;
+                title.Text = stage;
+                detail.Text = (value < 0 ? "" : value + " %\n\n") +
+                    "Фотографии остаются на этом компьютере. Настройку можно отменить и повторить из трея.";
+                bar.Style = value < 0 ? ProgressBarStyle.Marquee : ProgressBarStyle.Continuous;
+                bar.Value = Math.Min(100, Math.Max(0, value));
+            }));
+        }
+
+        void Describe()
+        {
+            var selected = (AiChoice)choices.SelectedItem;
+            bool setup = selected.Embedded && (plan.NeedEngine || plan.NeedModel);
+            retry = setup && plan.Space > plan.Free;
+            title.Text = retry ? "Недостаточно места на диске" :
+                choices.Items.Count > 1 ? "Выберите модель для анализа" : "Анализ фото и видео";
+            detail.Text = setup ? plan.Summary + "\n\n" + (retry ?
+                "Освободите место или выберите другую модель." :
+                (choices.Items.Count == 1 ? "Совместимых моделей в системе нет. " : "") +
+                "У приложения будет своя копия. Настроить анализ можно и позже.") :
+                (selected.Embedded ? "Движок и модель находятся в папке приложения. Системная Ollama не требуется." :
+                 "Используем установленную Ollama и её модель без копирования. Для работы они должны оставаться на компьютере.") +
+                "\n\nФото и видео обрабатываются локально. Смена модели влияет только на следующие файлы. Готовые оценки сохраняются.";
+            proceed.Text = retry ? "Проверить снова" : !setup ? "Использовать" :
+                plan.Download > 0 ? "Скачать и настроить" : "Скопировать";
+            proceed.Visible = true;
+            skip.Text = installer ? "Позже" : "Отмена";
+        }
+
+        async Task Run(bool approved)
+        {
+            if (busy) return;
+            busy = true;
+            choices.Enabled = false;
+            proceed.Visible = false;
+            skip.Text = "Отменить";
+            bar.Visible = true;
+            bar.Style = ProgressBarStyle.Marquee;
+            title.Text = "Проверяем локальный ИИ…";
+            detail.Text = "";
+            try {
+                if (!approved) {
+                    var previous = (AiChoice)choices.SelectedItem ?? runtime.Choice;
+                    plan = await Task.Run(() => AiPlan.Inspect(runtime.AiFolder, downloadOnly));
+                    var options = await Task.Run(() => AiChoice.Available(runtime.AiFolder));
+                    choices.Items.Clear();
+                    choices.Items.AddRange(options);
+                    choices.SelectedItem = options.FirstOrDefault(x => x.Id == previous.Id) ?? options[0];
+                    Describe();
+                    return;
+                }
+                var choice = (AiChoice)choices.SelectedItem;
+                if (choice.Embedded) await Task.Run(() => plan.Prepare(cancel.Token, Progress));
+                cancel.Token.ThrowIfCancellationRequested();
+                await runtime.Activate(choice, choice.Embedded && plan.Pull, cancel.Token, Progress);
+                title.Text = "Локальный ИИ готов";
+                detail.Text = choice.Name + " доступна для анализа фото и видео.";
+            } catch (Exception e) {
+                if (!cancel.IsCancellationRequested) {
+                    runtime.Log(e.ToString());
+                    retry = true;
+                    downloadOnly = approved && ((AiChoice)choices.SelectedItem).Embedded;
+                    title.Text = "Не удалось настроить ИИ";
+                    detail.Text = e.Message + "\n\nПовторите проверку или продолжите без ИИ. Настройка доступна из трея.";
+                    proceed.Text = "Проверить снова";
+                    proceed.Visible = true;
+                }
+            } finally {
+                busy = false;
+                bar.Visible = false;
+                choices.Enabled = plan != null && proceed.Visible;
+                if (!proceed.Visible) skip.Text = "Готово";
+                if (cancel.IsCancellationRequested || !proceed.Visible) Close();
+            }
+        }
+
+        sealed class Status {
+            public string status { get; set; }
+            public string error { get; set; }
+            public string remote_model { get; set; }
+            public string remote_host { get; set; }
+            public string[] capabilities { get; set; }
+            public long completed { get; set; }
+            public long total { get; set; }
+        }
+
+        static async Task<HttpResponseMessage> Post(HttpClient client, string route, string model, CancellationToken token)
+        {
+            using (var body = new StringContent(new JavaScriptSerializer().Serialize(new { model }), Encoding.UTF8, "application/json"))
+            using (var request = new HttpRequestMessage(HttpMethod.Post, route) { Content = body })
+                return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        }
+
+        public static async Task Verify(string host, string model, bool pull, CancellationToken token, Action<string,int> report)
+        {
+            var json = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
+            using (var client = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })) {
+                client.BaseAddress = new Uri("http://" + host + "/");
+                client.Timeout = TimeSpan.FromSeconds(30);
+                report("Проверяем движок Ollama", -1);
+                for (int i = 0; ; ++i) {
+                    token.ThrowIfCancellationRequested();
+                    try {
+                        using (var response = await client.GetAsync("api/version", token))
+                            if (response.IsSuccessStatusCode) break;
+                    } catch (HttpRequestException) {}
+                    if (i >= 24) throw new IOException("Движок Ollama не запустился.");
+                    await Task.Delay(400, token);
+                }
+                if (pull) {
+                    report("Загружаем Qwen 3.5 9B", -1);
+                    using (var response = await Post(client, "api/pull", model, token))
+                    using (token.Register(response.Dispose))
+                    using (var input = new StreamReader(await response.EnsureSuccessStatusCode().Content.ReadAsStreamAsync())) {
+                        string line;
+                        bool success = false;
+                        while ((line = await input.ReadLineAsync()) != null) {
+                            token.ThrowIfCancellationRequested();
+                            var state = json.Deserialize<Status>(line);
+                            if (!String.IsNullOrEmpty(state.error)) throw new IOException(state.error);
+                            if (state.status == "success") { success = true; break; }
+                            report("Загружаем Qwen 3.5 9B", state.total <= 0 ? -1 : (int)(state.completed * 100 / state.total));
+                        }
+                        if (!success) throw new IOException("Загрузка модели прервалась.");
+                    }
+                }
+                report("Проверяем поддержку изображений", -1);
+                using (var response = await Post(client, "api/show", model, token))
+                using (token.Register(response.Dispose)) {
+                    var result = json.Deserialize<Status>(await response.EnsureSuccessStatusCode().Content.ReadAsStringAsync());
+                    if (result.capabilities == null || !result.capabilities.Contains("vision") ||
+                        !String.IsNullOrEmpty(result.remote_model) || !String.IsNullOrEmpty(result.remote_host))
+                        throw new IOException("Нужна локальная модель Qwen с поддержкой изображений.");
+                }
+            }
+        }
+    }
+}

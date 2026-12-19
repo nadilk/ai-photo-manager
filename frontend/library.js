@@ -1,4 +1,12 @@
-export const count = (number) => new Intl.NumberFormat('ru').format(number ?? 0);
+const numbers = new Intl.NumberFormat('ru');
+const plurals = new Intl.PluralRules('ru');
+export const count = (number) => numbers.format(number ?? 0);
+export function fileCount(n, folder = false) {
+  const forms = folder
+    ? { one: 'папка', few: 'папки', many: 'папок' }
+    : { one: 'файл', few: 'файла', many: 'файлов' };
+  return count(n) + ' ' + forms[plurals.select(n ?? 0)];
+}
 export const formatBytes = (n) =>
   n >= 1073741824 ? score(n / 1073741824) + ' ГБ' : count(Math.round(n / 1048576)) + ' МБ';
 export function duration(seconds) {

@@ -1,11 +1,11 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
 import { ChevronRight, MapPin } from 'lucide-vue-next';
 import { count, image } from './library.js';
 
 const props = defineProps({ albums: Array });
 const emit = defineEmits(['open']);
-const filter = ref('all');
+const filter = defineModel('filter', { default: 'all' });
 const dateFormat = new Intl.DateTimeFormat('ru', {
   day: 'numeric',
   month: 'long',
@@ -46,6 +46,7 @@ const ordered = computed(() =>
     <button
       v-for="(story, index) in ordered"
       :key="story.key"
+      :data-album="story.key"
       class="story"
       :class="{ featured: index === 0, single: story.covers.length === 1 }"
       @click="emit('open', 'story', story.key, story.title)"

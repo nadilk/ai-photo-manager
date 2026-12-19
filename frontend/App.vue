@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   Aperture,
   Archive,
@@ -7,7 +7,6 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  CircleAlert,
   Folder,
   FolderPlus,
   Grid2X2,
@@ -19,14 +18,12 @@ import {
   ListChecks,
   MapPin,
   Menu,
-  Monitor,
-  Pause,
+  Settings,
   Play,
   Plus,
   RefreshCw,
   Search,
   Shield,
-  Sparkles,
   Star,
   Tag,
   X,
@@ -35,12 +32,25 @@ import {
   Film,
 } from 'lucide-vue-next';
 import { categories, reviewReason } from '../shared/library.js';
+import AnalysisMenu from './AnalysisMenu.vue';
+import NotificationMenu from './NotificationMenu.vue';
+import PeopleGrid from './PeopleGrid.vue';
 import Stories from './Stories.vue';
 import ReviewBar from './ReviewBar.vue';
 import Folders from './Folders.vue';
 import PhotoDetail from './PhotoDetail.vue';
 import Modal from './Modal.vue';
-import { api, count, dateLabel, image, readRoute, reuseRows, score, duration } from './library.js';
+import {
+  api,
+  count,
+  fileCount,
+  dateLabel,
+  image,
+  readRoute,
+  reuseRows,
+  score,
+  duration,
+} from './library.js';
 
 const nav = [
   {
@@ -84,22 +94,20 @@ const back = {
   pending: ['all', 'Все снимки'],
 };
 const descriptions = {
-  favourites: 'Снимки, к которым хочется вернуться.',
   review: 'Временные снимки, случайные кадры, технические дефекты и дубли.',
   'private-review': 'Предложения по приватным снимкам видны только здесь.',
   discarded: 'Файлы, которые вы отложили на удаление. Оригиналы остаются в папках.',
   private: 'Снимки, скрытые из общей ленты и коллекций.',
   pending: 'Эти файлы ещё ждут проверки приватности.',
-  categories: 'Снимки по тому, что на них происходит.',
   places: 'Страны и города по координатам из снимков.',
   'series-list':
     'Один сюжет с разных ракурсов. В длинных сериях отмечено до четырёх удачных вариантов.',
-  people:
-    'Лица, которые встречаются на нескольких снимках. Подпишите человека, чтобы искать его по имени.',
-  videos: 'Описание и оценка по кадрам из разных частей ролика.',
+  people: 'Подпишите портрет, чтобы искать снимки по имени.',
 };
 
 const route = ref(readRoute());
+const storyFilter = ref('all');
+let restorePoint;
 const stats = ref({ sources: [] });
 const photos = ref([]);
 const albums = ref([]);
@@ -111,8 +119,8 @@ const year = ref('');
 const best = ref(false);
 const reason = ref('');
 const selection = ref([]);
-const people = ref([]);
-const mergeTo = ref('');
+const hiddenPeople = ref(false);
+const mergeFrom = ref(null);
 const privateViews = ['private', 'private-review', 'private-discarded'];
 const grid = ref(localStorage.getItem('fototeka-grid') || 'normal');
 const exposed = ref('');
@@ -122,9 +130,15 @@ const loading = ref(true);
 const folderDialog = ref(null);
 const queue = ref();
 const search = ref();
-const models = ref(null);
+const modelName = computed(
+  () =>
+    ({
+      'qwen3.5:9b': 'Qwen 3.5 9B',
+      'qwen3-vl:8b-instruct': 'Qwen3-VL 8B',
+      'qwen3-vl:4b-instruct': 'Qwen3-VL 4B',
+    })[stats.value.selectedModel] || 'Локальная модель',
+);
 const errors = ref(null);
-const modelValue = ref('');
 const detail = ref(null);
 const sidebarOpen = ref(false);
 const rename = ref(false);
@@ -152,6 +166,7 @@ const title = computed(
     route.value.title ||
     nav.flatMap((group) => group.items).find(({ id }) => id === view.value)?.label ||
     {
+      person: 'Фото с этим человеком',
       pending: 'На проверке',
       discarded: 'Отложенные',
       'private-discarded': 'Приватное · отложенные',
@@ -161,43 +176,6 @@ const title = computed(
 );
 const activeNav = computed(() => back[view.value]?.[0] || view.value);
 const titleNote = computed(() => descriptions[view.value] || '');
-const active = computed(
-  () => stats.value.indexActive || (!stats.value.paused && stats.value.running),
-);
-const stateText = computed(() =>
-  stats.value.paused
-    ? 'Пауза'
-    : stats.value.naming
-      ? 'Названия событий'
-      : stats.value.running
-        ? 'Анализ медиа'
-        : stats.value.indexActive
-          ? 'Индексация'
-          : stats.value.issue
-            ? 'Очередь ожидает'
-            : 'Задачи',
-);
-const remaining = computed(() => {
-  const s = stats.value;
-  if (!s.secondsPhoto || (s.videos > s.videosDone && !s.secondsVideo) || s.paused || !s.running)
-    return '';
-  const videos = s.videos - s.videosDone;
-  const seconds = (s.total - s.analyzed - videos) * s.secondsPhoto + videos * (s.secondsVideo || 0);
-  return seconds > 5400
-    ? 'около ' + Math.round(seconds / 3600) + ' ч'
-    : 'около ' + Math.max(1, Math.round(seconds / 60)) + ' мин';
-});
-const progress = computed(() =>
-  stats.value.total
-    ? Math.min(
-        100,
-        Math.round(
-          (100 * (stats.value.analyzed + stats.value.errors + stats.value.offline)) /
-            stats.value.total,
-        ),
-      )
-    : 0,
-);
 const detailIndex = computed(() => photos.value.findIndex(({ id }) => id === detail.value?.id));
 watch(detailIndex, (i) => {
   if (i >= 0 && i >= photos.value.length - 4 && photos.value.length < total.value) void more();
@@ -223,7 +201,7 @@ const collectionIcon = computed(
 );
 const sourceLabel = computed(() =>
   stats.value.sources.length
-    ? count(stats.value.sources.length) + ' пап. · ' + count(stats.value.total) + ' файлов'
+    ? fileCount(stats.value.sources.length, true) + ' · ' + fileCount(stats.value.total)
     : 'Подключите папку',
 );
 
@@ -241,12 +219,42 @@ function go(next, key, name, city) {
   if (name) hash.set('title', name);
   if (city) hash.set('city', city);
   sidebarOpen.value = false;
-  if (queue.value) queue.value.open = false;
-  if (location.hash.slice(1) !== String(hash)) location.hash = String(hash);
+  queue.value?.close();
+  if (location.hash.slice(1) === String(hash)) return;
+  if (history.state?.parent === next && back[view.value]?.[0] === next) {
+    history.back();
+    return;
+  }
+  const parent = collection.value === next ? view.value : null;
+  if (parent) {
+    const anchor = document.activeElement.closest('[data-album]');
+    const point = {
+      y: window.scrollY,
+      anchor: anchor?.dataset.album,
+      top: anchor?.getBoundingClientRect().top,
+      filter: storyFilter.value,
+    };
+    history.replaceState({ ...history.state, point }, '');
+  }
+  if (
+    next === view.value &&
+    key != null &&
+    String(key) === route.value.key &&
+    (city || '') === route.value.city
+  )
+    history.replaceState(history.state, '', '#' + hash);
+  else history.pushState({ parent }, '', '#' + hash);
+  navigation();
 }
 
 function navigation() {
   const next = readRoute();
+  if (next.view !== 'people') {
+    hiddenPeople.value = false;
+    mergeFrom.value = null;
+  }
+  restorePoint = collectionTypes[next.view] ? history.state?.point : null;
+  storyFilter.value = restorePoint?.filter || 'all';
   if (route.value.view !== next.view && !(privateView.value && privateViews.includes(next.view)))
     exposed.value = '';
   detail.value = null;
@@ -257,9 +265,23 @@ function navigation() {
   best.value = false;
   reason.value = '';
   selection.value = [];
+  loading.value = true;
   pageLimit.value = 72;
   route.value = next;
   window.scrollTo(0, 0);
+}
+
+async function restoreCollection() {
+  const point = restorePoint;
+  if (!point) return;
+  await nextTick();
+  if (restorePoint !== point) return;
+  restorePoint = null;
+  const card =
+    point.anchor && document.querySelector('[data-album="' + CSS.escape(point.anchor) + '"]');
+  const y = card ? window.scrollY + card.getBoundingClientRect().top - point.top : point.y;
+  window.scrollTo(0, y);
+  if (card) card.focus({ preventScroll: true });
 }
 
 function filters() {
@@ -294,12 +316,13 @@ async function refresh({ background = false } = {}) {
       requiredReveal.value
         ? null
         : collection.value
-          ? api('/collections/' + collection.value)
+          ? api('/collections/' + collection.value + (hiddenPeople.value ? '?hidden=1' : ''))
           : api('/photos?' + params),
     ]);
     if (serial !== refreshSerial) return;
     if (Array.isArray(result)) {
       albums.value = reuseRows(albums.value, result, (row) => JSON.stringify([row.key, row.city]));
+      void restoreCollection();
     } else if (result) {
       let items = result.items;
       if (photos.value.length > 720 && pageLimit.value >= 720) {
@@ -341,7 +364,7 @@ function scheduleRefresh() {
   }, 2000);
 }
 
-watch([route, exposed, pageLimit], () => void refresh());
+watch([route, exposed, pageLimit, hiddenPeople], () => void refresh());
 watch([sortOrder, year, reason, best], () => {
   selection.value = [];
   photos.value = [];
@@ -388,13 +411,9 @@ async function more() {
   }
 }
 
-async function control(action, model) {
+async function control(action) {
   try {
-    await api('/control', { method: 'POST', body: { action, model } });
-    if (action === 'model') {
-      models.value = null;
-      notify('Настройка модели сохранена');
-    }
+    await api('/control', { method: 'POST', body: { action } });
     if (action === 'scan') notify('Проверка папок запланирована');
     if (action === 'retry') {
       errors.value = null;
@@ -407,23 +426,26 @@ async function control(action, model) {
 }
 
 async function openModels() {
-  queue.value.open = false;
-  modelValue.value = stats.value.selectedModel || '';
-  models.value = { available: [], recommended: [] };
+  queue.value?.close();
+  sidebarOpen.value = false;
   try {
-    models.value = await api('/models');
+    await api('/control', { method: 'POST', body: { action: 'setup-ai' } });
   } catch (failure) {
     notify(failure.message);
   }
 }
 
 async function openErrors() {
-  queue.value.open = false;
+  queue.value?.close();
   try {
     errors.value = await api('/errors');
   } catch (failure) {
     notify(failure.message);
   }
+}
+
+function markRead(ids) {
+  for (const item of stats.value.notifications ?? []) if (ids.includes(item.id)) item.read = true;
 }
 
 function updatePhoto(photo, previousVisibility) {
@@ -460,30 +482,30 @@ async function personEdit(body) {
     detail.value = null;
     rename.value = false;
     if (body.name) go('person', route.value.key, body.name);
-    else if (body.merge) go('people');
+    else if (body.hidden) go('people');
     else await refresh();
   } catch (e) {
     rename.value = false;
     notify(e.message);
   }
 }
-async function editPerson() {
-  try {
-    people.value = (await api('/collections/person')).filter(
-      (p) => String(p.key) !== route.value.key,
-    );
-    titleInput.value = title.value.startsWith('Человек ') ? '' : title.value;
-    mergeTo.value = '';
-    rename.value = true;
-  } catch (e) {
-    notify(e.message);
-  }
+function editPerson() {
+  titleInput.value = route.value.title || '';
+  rename.value = true;
+}
+function startMerge() {
+  mergeFrom.value = Number(route.value.key);
+  rename.value = false;
+  go('people');
+}
+function showHidden(value) {
+  hiddenPeople.value = value;
+  albums.value = [];
+  loading.value = true;
+  window.scrollTo(0, 0);
 }
 async function nameEvent() {
-  if (view.value === 'person')
-    return personEdit(
-      mergeTo.value ? { merge: Number(mergeTo.value) } : { name: titleInput.value.trim() },
-    );
+  if (view.value === 'person') return personEdit({ name: titleInput.value.trim() });
   try {
     const endpoint = view.value === 'story' ? '/stories/' : '/events/';
     const { title: name } = await api(endpoint + route.value.key, {
@@ -502,17 +524,12 @@ function keyboard(event) {
     event.preventDefault();
     search.value?.focus();
   }
-  if (event.key === 'Escape' && queue.value?.open) queue.value.open = false;
-}
-
-function dismissQueue(event) {
-  if (queue.value?.open && !queue.value.contains(event.target)) queue.value.open = false;
 }
 
 onMounted(() => {
+  history.scrollRestoration = 'manual';
   window.addEventListener('hashchange', navigation);
   window.addEventListener('keydown', keyboard);
-  document.addEventListener('pointerdown', dismissQueue);
   stream = new EventSource('/api/events');
   stream.onmessage = scheduleRefresh;
   void refresh();
@@ -520,7 +537,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('hashchange', navigation);
   window.removeEventListener('keydown', keyboard);
-  document.removeEventListener('pointerdown', dismissQueue);
   stream?.close();
   clearTimeout(refreshTimer);
   clearTimeout(queryTimer);
@@ -567,7 +583,14 @@ onBeforeUnmount(() => {
           >
           <ChevronRight :size="15" />
         </button>
-        <div class="local-label"><Monitor :size="13" /> На этом устройстве</div>
+        <button v-if="stats.desktop" class="nav-item ai-settings" @click="openModels">
+          <Settings :size="18" :stroke-width="1.75" />
+          <span
+            >Настройки ИИ<small
+              >{{ stats.embedded ? 'Встроенная' : 'Ollama' }} · {{ modelName }}</small
+            ></span
+          >
+        </button>
       </div>
     </aside>
 
@@ -598,77 +621,22 @@ onBeforeUnmount(() => {
           <span>Коллекции</span><ChevronRight :size="13" /><strong>{{ title }}</strong>
         </div>
         <div class="top-actions">
-          <details ref="queue" class="task-menu">
-            <summary class="status-button" aria-label="Фоновые задачи">
-              <span
-                class="status-dot"
-                :class="{ active, waiting: stats.issue || stats.paused }"
-              ></span>
-              <span class="status-title">{{ stateText }}</span
-              ><ChevronDown :size="14" />
-            </summary>
-            <div class="task-popover">
-              <div class="task-heading">
-                <Sparkles :size="19" />
-                <div>
-                  <strong>Фоновые задачи</strong
-                  ><small>{{ stats.model || stats.selectedModel || 'Локальная модель' }}</small>
-                </div>
-              </div>
-              <div class="task-progress">
-                <span>Готово</span><b>{{ count(stats.analyzed) }} / {{ count(stats.total) }}</b>
-              </div>
-              <progress :value="progress" max="100" aria-label="Ход анализа" />
-              <p v-if="remaining" class="modal-note">
-                При текущей скорости осталось {{ remaining }}
-              </p>
-              <dl class="task-stats">
-                <div>
-                  <dt>Видео с оценкой</dt>
-                  <dd>{{ count(stats.videosDone) }} / {{ count(stats.videos) }}</dd>
-                </div>
-                <div>
-                  <dt>Превью готовы</dt>
-                  <dd>{{ count(stats.prepared) }}</dd>
-                </div>
-                <div>
-                  <dt>Ожидают анализа</dt>
-                  <dd>{{ count(stats.queued) }}</dd>
-                </div>
-                <div>
-                  <dt>Сравнено фото</dt>
-                  <dd>{{ count(stats.indexed) }}</dd>
-                </div>
-                <div>
-                  <dt>Проверено на лица</dt>
-                  <dd>{{ count(stats.facesDone) }}</dd>
-                </div>
-                <div v-if="stats.offline">
-                  <dt>Файлы в облаке</dt>
-                  <dd>{{ count(stats.offline) }}</dd>
-                </div>
-                <div v-if="stats.errors">
-                  <dt><button class="text-button" @click="openErrors">Файлы с ошибками</button></dt>
-                  <dd>{{ count(stats.errors) }}</dd>
-                </div>
-              </dl>
-              <p v-if="stats.visionIssue || stats.visionErrors" class="task-warning">
-                {{ stats.visionIssue || 'Ошибки сравнения · ' + stats.visionErrors }}
-              </p>
-              <p v-if="stats.issue" class="task-warning">
-                <CircleAlert :size="16" />{{ stats.issue }}
-              </p>
-              <div class="task-actions">
-                <button class="subtle-button" @click="control(stats.paused ? 'resume' : 'pause')">
-                  <component :is="stats.paused ? Play : Pause" :size="15" />
-                  {{ stats.paused ? 'Продолжить' : 'Пауза' }}
-                </button>
-                <button class="subtle-button" @click="openModels">
-                  <Sparkles :size="15" /> Модель
-                </button>
-              </div>
-            </div>
-          </details>
+          <NotificationMenu
+            :items="stats.notifications"
+            @model="openModels"
+            @folders="folderDialog = 'manage'"
+            @errors="openErrors"
+            @error="notify"
+            @read="markRead"
+          />
+          <AnalysisMenu
+            ref="queue"
+            :stats="stats"
+            @control="control"
+            @review="go('review')"
+            @errors="openErrors"
+            @model="openModels"
+          />
           <button class="primary-button top-add" @click="folderDialog = 'add'">
             <Plus :size="19" /><span>Добавить папку</span>
           </button>
@@ -684,13 +652,17 @@ onBeforeUnmount(() => {
             <h1>{{ title }}</h1>
             <p v-if="titleNote">{{ titleNote }}</p>
             <p v-else-if="view === 'all'">
-              {{ count(stats.total) }} файлов <span>·</span>
-              {{ count(stats.analyzed) }} проанализировано
+              {{ fileCount(stats.total) }}
+              <template v-if="stats.pending">
+                <span>·</span>
+                <button class="text-button" @click="go('pending')">
+                  На проверке ({{ count(stats.pending) }})
+                </button>
+              </template>
             </p>
-            <p v-else-if="!collection && !requiredReveal">{{ count(total) }} файлов</p>
           </div>
           <button v-if="view === 'person'" class="subtle-button" @click="editPerson">
-            Имя и группы
+            Изменить
           </button>
           <button
             v-if="view === 'event' || view === 'story'"
@@ -709,26 +681,6 @@ onBeforeUnmount(() => {
         </p>
 
         <div
-          v-if="view === 'all' && stats.total && (stats.pending || stats.indexActive)"
-          class="index-banner"
-        >
-          <span class="banner-icon"><Sparkles :size="19" /></span>
-          <div>
-            <strong>{{
-              stats.paused
-                ? 'Анализ на паузе'
-                : stats.issue
-                  ? 'Очередь ожидает модель'
-                  : 'Библиотека обновляется'
-            }}</strong>
-            <small>{{ count(stats.pending) }} файлов ждут проверки приватности</small>
-          </div>
-          <button v-if="stats.pending" class="text-button" @click="go('pending')">
-            На проверке <ChevronRight :size="15" />
-          </button>
-        </div>
-
-        <div
           v-if="
             ['all', 'person', 'videos', 'story', 'place', 'category', 'favourites'].includes(view)
           "
@@ -736,9 +688,7 @@ onBeforeUnmount(() => {
         >
           <div v-if="view !== 'videos'" class="switch-filter">
             <button :aria-pressed="!best" @click="best = false">Все кадры</button>
-            <button :aria-pressed="best" @click="best = true">
-              <Sparkles :size="14" /> Лучшие моменты
-            </button>
+            <button :aria-pressed="best" @click="best = true"><Star :size="14" /> Лучшие</button>
           </div>
           <select v-if="view !== 'story'" v-model="year" class="sort-order" aria-label="Год съёмки">
             <option value="">Все годы</option>
@@ -803,18 +753,28 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <Stories v-else-if="view === 'events' && albums.length" :albums="albums" @open="go" />
-        <div v-else-if="view === 'people' && albums.length" class="people-grid">
-          <button
-            v-for="person in albums"
-            :key="person.key"
-            @click="go('person', person.key, person.title)"
-          >
-            <img :src="'/api/faces/' + person.face" alt="" loading="lazy" draggable="false" />
-            <strong>{{ person.title }}</strong
-            ><small>{{ count(person.count) }} фото</small>
-          </button>
-        </div>
+        <Stories
+          v-else-if="view === 'events' && albums.length"
+          v-model:filter="storyFilter"
+          :albums="albums"
+          @open="go"
+        />
+        <PeopleGrid
+          v-else-if="view === 'people'"
+          :albums="albums"
+          :hidden="hiddenPeople"
+          :initial="mergeFrom"
+          :loading="loading"
+          @clear="mergeFrom = null"
+          @open="go"
+          @hidden="showHidden"
+          @saved="
+            (message) => {
+              notify(message);
+              refresh();
+            }
+          "
+        />
         <template v-else-if="collection && albums.length">
           <section
             v-if="view === 'places'"
@@ -824,7 +784,11 @@ onBeforeUnmount(() => {
           >
             <div class="section-heading">
               <h2><MapPin :size="19" /> {{ country }}</h2>
-              <button class="text-button" @click="go('place', country, country)">
+              <button
+                class="text-button"
+                :data-album="country"
+                @click="go('place', country, country)"
+              >
                 Вся страна <ChevronRight :size="15" />
               </button>
             </div>
@@ -832,6 +796,7 @@ onBeforeUnmount(() => {
               <button
                 v-for="album in cities"
                 :key="album.city || country"
+                :data-album="JSON.stringify([album.key, album.city])"
                 class="album-card"
                 @click="
                   go(
@@ -845,7 +810,7 @@ onBeforeUnmount(() => {
                 <img :src="image({ id: album.cover })" alt="" loading="lazy" />
                 <span class="album-label"
                   ><strong>{{ album.city || 'Регион без города' }}</strong
-                  ><small>{{ count(album.count) }} файлов</small></span
+                  ><small>{{ fileCount(album.count) }}</small></span
                 >
               </button>
             </div>
@@ -854,6 +819,7 @@ onBeforeUnmount(() => {
             <button
               v-for="album in albums"
               :key="album.key"
+              :data-album="album.key"
               class="album-card"
               @click="go(collection, album.key, album.title)"
             >
@@ -866,7 +832,7 @@ onBeforeUnmount(() => {
                   view === 'series-list' ? album.city || dateLabel(album.latest) : album.title
                 }}</strong
                 ><small
-                  >{{ count(album.count) }} файлов
+                  >{{ fileCount(album.count) }}
                   <template v-if="album.picks"> · Выбрано {{ album.picks }}</template>
                   <template v-if="album.latest && album.city"
                     >· {{ dateLabel(album.latest) }}</template
@@ -879,9 +845,7 @@ onBeforeUnmount(() => {
 
         <template v-else-if="!collection && photos.length">
           <div class="gallery-toolbar">
-            <span
-              >{{ query ? 'Результаты поиска' : 'Снимки' }} <b>{{ count(total) }}</b></span
-            >
+            <span>{{ query ? 'Найдено · ' : '' }}{{ fileCount(total) }}</span>
             <div class="view-controls">
               <select
                 v-if="view !== 'series'"
@@ -1059,35 +1023,11 @@ onBeforeUnmount(() => {
     @updated="updatePhoto"
     @browse="go"
   />
-  <Modal v-if="models" title="Локальная модель" @close="models = null">
-    <div class="modal-body">
-      <p class="modal-note">
-        Модель используется для новых и ожидающих файлов. Готовые оценки сохраняются.
-      </p>
-      <p v-if="models.issue" class="error-box">{{ models.issue }}</p>
-      <label class="detail-select"
-        >Модель Ollama
-        <select v-model="modelValue">
-          <option value="">Автоматический выбор</option>
-          <option v-for="model in models.available" :key="model.name" :value="model.name">
-            {{ model.name }} · {{ score(model.size / 1e9) }} ГБ
-          </option>
-        </select>
-      </label>
-      <p v-if="models.recommended.length" class="modal-note">
-        Для 12 ГБ VRAM: {{ models.recommended.join(' или ') }}.
-      </p>
-    </div>
-    <footer class="modal-footer">
-      <button class="primary-button" @click="control('model', modelValue)">Сохранить</button>
-    </footer>
-  </Modal>
   <Modal v-if="errors" title="Файлы с ошибками" @close="errors = null">
     <div class="modal-body">
       <ul class="errors-list">
         <li v-for="(item, i) in errors" :key="i">
-          <strong>{{ item.name }}</strong
-          ><small>{{ item.error }}</small>
+          <strong>{{ item.name }}</strong><small>{{ item.error }}</small>
         </li>
       </ul>
     </div>
@@ -1099,7 +1039,7 @@ onBeforeUnmount(() => {
   </Modal>
   <Modal
     v-if="rename"
-    :title="view === 'person' ? 'Имя и группы' : 'Название события'"
+    :title="view === 'person' ? 'Портрет' : 'Название события'"
     @close="rename = false"
   >
     <form @submit.prevent="nameEvent">
@@ -1109,27 +1049,20 @@ onBeforeUnmount(() => {
           class="full-input"
           aria-label="Название"
           :maxlength="view === 'person' ? 60 : 90"
-          :disabled="!!mergeTo && view === 'person'"
           :placeholder="view === 'person' ? 'Как зовут человека?' : ''"
           autofocus
         />
-        <label v-if="view === 'person'" class="detail-select"
-          >Если этот человек есть в другой группе
-          <select v-model="mergeTo">
-            <option value="">Не объединять</option>
-            <option v-for="p in people" :key="p.key" :value="p.key">
-              Объединить с «{{ p.title }}» · {{ p.count }} фото
-            </option>
-          </select></label
-        >
+        <template v-if="view === 'person'">
+          <button type="button" class="text-button" @click="startMerge">
+            Объединить с другими портретами
+          </button>
+          <button type="button" class="text-button" @click="personEdit({ hidden: true })">
+            Скрыть из списка людей
+          </button>
+        </template>
       </div>
       <footer class="modal-footer">
-        <button
-          class="primary-button"
-          :disabled="!titleInput.trim() && !(view === 'person' && mergeTo)"
-        >
-          {{ view === 'person' && mergeTo ? 'Объединить группы' : 'Сохранить' }}
-        </button>
+        <button class="primary-button" :disabled="!titleInput.trim()">Сохранить</button>
       </footer>
     </form>
   </Modal>
