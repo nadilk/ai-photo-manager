@@ -49,11 +49,29 @@ function together(label) {
   );
 }
 const performance = /концерт|лазерн\S+ шоу|на сцене|сцена с /iu;
+// An event held outside does not imply natural scenery.
+const venue =
+  /автодром|гоночн\S+ (?:трек|трасс)|гонк\S* на (?:треке|трассе)|(?:ледов\S+|спортивн\S+) арен|на (?:открытом )?катке|стадион|аттракцион|парк\S* развлечений|мероприяти\S* на (?:открытой )?площадке/iu;
+
+// Only shortlist ambiguous captions. An unmentioned second person can
+// still be clearly visible and must be checked against the image.
+const humanRole =
+  /(?:^|\s)(?:младен[а-яё]*|реб[её]н[а-яё]*|малыш[а-яё]*|мальчик[а-яё]*|девочк[а-яё]*|мужчин[а-яё]*|женщин[а-яё]*|парень|парня|парнем|девушк[а-яё]*|взросл[а-яё]*|человек[а-яё]*|мать|отец|мам[а-яё]*|пап[а-яё]*)(?![а-яё])/giu;
+
+export function needsGroupCheck(label) {
+  return (
+    !together(label) &&
+    !pluralPeople.test(label) &&
+    !/двое|трое|четверо/iu.test(label) &&
+    label.match(humanRole)?.length === 1
+  );
+}
 
 export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
   const topics = inferTopics(category, label, extra, pose).filter(
     (topic) =>
       !(topic === 'animals' && checks.animals === 'none') &&
+      !(topic === 'together' && checks.together === 'solo') &&
       !(topic === 'screens' && checks.screens === 'physical') &&
       !(topic === 'celebrations' && checks.celebrations === 'ordinary') &&
       !(topic === 'food' && ['cleaning', 'flowers'].includes(checks.food)) &&
@@ -121,9 +139,14 @@ function inferTopics(category, label, extra, pose) {
   // Limit secondary tags to visible subjects, not incidental props or inferred intentions.
   for (const tag of ['food', 'tech', 'screens', 'documents']) tags.delete(tag);
   if (!party.test(label)) tags.delete('celebrations');
-  if (!landscape.test(label)) {
+  const scenery = landscape.test(label.replace(/парк[аеу]? развлечений/giu, ''));
+  if (!scenery) {
     tags.delete('outdoors');
-    if (main === 'outdoors' && (performance.test(label) || interior.test(label))) main = 'everyday';
+    if (
+      main === 'outdoors' &&
+      (performance.test(label) || interior.test(label) || venue.test(label))
+    )
+      main = 'everyday';
   }
   if (/пруд|дельфин|бассейн/iu.test(label) && !/дворец|храм|город|здани/iu.test(label))
     tags.delete('travel');

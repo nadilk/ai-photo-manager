@@ -76,6 +76,14 @@ function swipe(e) {
 }
 const entry = computed(() => detail.value || props.photo);
 const playable = computed(() => entry.value.kind === 'video');
+function describeIssue(issue) {
+  const moments = entry.value.facts?.lensCheck?.blockedAt;
+  if (issue === 'obstruction' && moments?.length) {
+    const times = moments.map((t) => t.toLocaleString('ru', { maximumFractionDigits: 1 }) + ' с');
+    return 'Палец закрывает часть кадра на ' + times.join(' и ');
+  }
+  return defects[issue];
+}
 const reasons = computed(() => [
   ...(entry.value.personal === 'review'
     ? ['Предложено по вашему правилу']
@@ -86,7 +94,7 @@ const reasons = computed(() => [
     ? [selectionReasons[entry.value.purpose]]
     : []),
   ...(entry.value.duplicate_of ? [defects.duplicate] : []),
-  ...(entry.value.facts?.issues || []).map((issue) => defects[issue]),
+  ...(entry.value.facts?.issues || []).map(describeIssue),
 ]);
 
 watch(

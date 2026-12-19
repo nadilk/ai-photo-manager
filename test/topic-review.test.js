@@ -288,6 +288,52 @@ test('an interactive attraction needs visual confirmation before dropping a scre
   assert.equal(await refineTopics(software, assert.fail), software);
 });
 
+test('an outdoor event is not scenery, but an actual landscape can share the frame', () => {
+  for (const label of [
+    'Ночная гонка на трассе',
+    'Гонщики на автодроме',
+    'Шоу на ледовой арене',
+    'Мероприятие на открытой площадке',
+    'Аттракцион в парке развлечений',
+  ]) {
+    assert.deepEqual(topicsFor('outdoors', label), ['everyday']);
+  }
+  assert.deepEqual(topicsFor('outdoors', 'Две девушки на открытом катке'), ['together']);
+  assert.deepEqual(topicsFor('outdoors', 'Автодром на фоне гор'), ['outdoors']);
+  assert.deepEqual(topicsFor('outdoors', 'Катание по заснеженному склону'), ['outdoors']);
+  assert.deepEqual(topicsFor('travel', 'Парк развлечений у моря', ['outdoors']), [
+    'travel',
+    'outdoors',
+  ]);
+  assert.deepEqual(topicsFor('travel', 'Парк развлечений', ['outdoors']), ['travel']);
+});
+
+test('only independent visual evidence removes a group label from a single-subject photo', async () => {
+  const row = {
+    ...card('Малыш играет на полу с куклой', 'everyday', 'together'),
+    kind: 'photo',
+    private: 0,
+  };
+  const solo = await refineTopics(row, (key) => {
+    assert.equal(key, 'together');
+    return 'solo';
+  });
+  assert.deepEqual(topics(solo), ['everyday']);
+  assert.deepEqual(JSON.parse(solo.facts).observedTopics, ['everyday', 'together']);
+  assert.equal(await refineTopics(solo, assert.fail), solo);
+  for (const answer of ['group', 'uncertain'])
+    assert.deepEqual(topics(await refineTopics(row, () => answer)), ['together']);
+  for (const variant of [
+    { manual_private: 1 },
+    { label: 'Мужчина держит ребёнка на руках' },
+    { label: 'Два человека на лодке' },
+    { label: 'Девушка с подругой на улице' },
+  ]) {
+    const clear = { ...row, ...variant };
+    assert.equal(await refineTopics(clear, assert.fail), clear);
+  }
+});
+
 test('joint portraits use both subjects regardless of word order or case', () => {
   for (const label of [
     'Девушка и парень на прогулке',

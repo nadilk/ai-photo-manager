@@ -26,6 +26,7 @@ import {
 import { upgradeObservations } from './upgrade-observations.js';
 import { commitTopicReview, refineTopics, videoGroup } from './topic-review.js';
 import { reviewGlare } from './photo-quality.js';
+import { reviewLens } from './video-quality.js';
 import { preferenceQueue } from './personal.js';
 import { nameStories, storiesFor } from './stories.js';
 
@@ -553,7 +554,7 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
       .get(photo.digest, photo.kind, name);
     if (exact) return exact;
   }
-  // On replay, a failed optional face check must not invalidate a ready clip.
+  // On replay, a failed optional check must not invalidate a ready clip.
   // All checks share the same decoded samples during a normal analysis.
   let frames, images;
   async function loadImages() {
@@ -572,15 +573,34 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
   const base = await refineTopics(
     { ...initial, kind: photo.kind, manual_private: photo.manual_private },
     async (topic) => {
-      if (topic === 'together' || topic === 'portraits')
+      if (photo.kind === 'video' && (topic === 'together' || topic === 'portraits'))
         return checkVideoGroup(loadImages, signal, topic);
       await loadImages();
       return withRetry(() => modelService.checkTopic(name, images, signal, topic), signal);
     },
   );
   const thumbnail = path.join(previews, previewKey(photo) + '.webp');
-  if (topicsOnly) return reviewGlare(photo, base, thumbnail);
-  const thumb = frames ? null : await readFile(thumbnail);
+  const thumb = topicsOnly || frames ? null : await readFile(thumbnail);
+  async function reviewQuality(result) {
+    if (photo.kind === 'photo') return reviewGlare(photo, result, thumb ?? thumbnail);
+    try {
+      return await reviewLens(
+        photo,
+        result,
+        async () => {
+          await loadImages();
+          return frames;
+        },
+        (samples) => withRetry(() => modelService.checkLens(name, samples, signal), signal),
+      );
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof ModelUnavailable) throw error;
+      console.warn('Проверка объектива', photo.id, error.message);
+      return result;
+    }
+  }
+  if (topicsOnly) return reviewQuality(base);
   const samples = frames ? images : [thumb.toString('base64')];
   const observation = await withRetry(
     () => modelService.inspect(name, samples, signal, photo.kind),
@@ -623,16 +643,12 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
   }
   if (frames)
     selected.facts = JSON.stringify({ ...JSON.parse(selected.facts), sampleTimes: frames.times });
-  return reviewGlare(
-    photo,
-    {
-      label: base.label,
-      category: base.category,
-      analysis_model: photo.analysis_model ?? name,
-      ...selected,
-    },
-    thumb,
-  );
+  return reviewQuality({
+    label: base.label,
+    category: base.category,
+    analysis_model: photo.analysis_model ?? name,
+    ...selected,
+  });
 }
 
 async function withRetry(action, signal) {

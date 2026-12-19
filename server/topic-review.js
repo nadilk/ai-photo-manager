@@ -1,5 +1,6 @@
-import { ambiguousTopics, topicsFor } from './topics.js';
+import { ambiguousTopics, needsGroupCheck, topicsFor } from './topics.js';
 import { needsGlareCheck } from './photo-quality.js';
+import { needsLensCheck } from './video-quality.js';
 
 // Count simultaneous foreground faces in separate samples. Alternating
 // close-ups, distant spectators or a single passer-by are insufficient.
@@ -38,6 +39,14 @@ function observation(row, facts) {
   const topics = topicsFor(primary, row.label, extras, pose, facts.topicChecks);
   const isPublic = (row.manual_private ?? row.private) === 0;
   const pending = ambiguousTopics(topics, row.label, facts.topicChecks, isPublic);
+  if (
+    row.kind === 'photo' &&
+    isPublic &&
+    topics.includes('together') &&
+    !facts.topicChecks?.together &&
+    needsGroupCheck(row.label)
+  )
+    pending.push('together');
   if (
     row.kind === 'video' &&
     isPublic &&
@@ -88,7 +97,8 @@ export function refreshTopics(db) {
       facts.extraTopics = topics.slice(1);
       save.run(topics[0], withDynamicTopics(row, previous, topics), JSON.stringify(facts), row.id);
     }
-    if (pending.length || needsGlareCheck({ ...row, category: topics[0] }, facts))
+    const updated = { ...row, category: topics[0] };
+    if (pending.length || needsGlareCheck(updated, facts) || needsLensCheck(updated, facts))
       queue.run(row.id);
   }
 }
