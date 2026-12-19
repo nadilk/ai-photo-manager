@@ -1,6 +1,7 @@
 import { categories, criteria, defects } from '../shared/library.js';
 import { selectionPrompt, selectionSchema, validateSelection } from './selection.js';
 import { adjustPortrait } from './portrait-quality.js';
+import { weightedScore } from './photo-quality.js';
 import { topicsFor } from './topics.js';
 import { matchPreferences } from './personal.js';
 
@@ -75,9 +76,8 @@ export function modelResult(raw, kind) {
   if (!valid) throw new Error('Модель вернула неполную карточку.');
 
   const scores = Object.fromEntries(scoreIds.map((id) => [id, raw.scores[id]]));
-  const { sharpness, lighting, composition, moment } = scores;
-  const score =
-    Math.round((sharpness * 0.3 + lighting * 0.25 + composition * 0.2 + moment * 0.25) * 10) / 10;
+  const { sharpness, lighting, moment } = scores;
+  const score = weightedScore(scores);
   // A generic eye flag can describe a downward gaze. Don't penalize it
   // when the dedicated pose check explicitly found no posed portrait.
   const issues = [...new Set(raw.issues)].filter(

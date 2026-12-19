@@ -25,6 +25,7 @@ import {
 } from './selection.js';
 import { upgradeObservations } from './upgrade-observations.js';
 import { commitTopicReview, refineTopics, videoGroup } from './topic-review.js';
+import { reviewGlare } from './photo-quality.js';
 import { preferenceQueue } from './personal.js';
 import { nameStories, storiesFor } from './stories.js';
 
@@ -526,13 +527,13 @@ async function analyze() {
 }
 
 let faceDetector;
-async function checkVideoGroup(loadImages, signal) {
+async function checkVideoGroup(loadImages, signal, target) {
   try {
     if (!faceDetector) {
       const { openFaceDetector } = await import('./vision.js');
       faceDetector = await openFaceDetector(workerData.tools);
     }
-    return await videoGroup(await loadImages(), faceDetector, signal);
+    return await videoGroup(await loadImages(), faceDetector, signal, target);
   } catch (error) {
     signal.throwIfAborted();
     console.warn('Проверка лиц на видео:', error.message);
@@ -571,16 +572,16 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
   const base = await refineTopics(
     { ...initial, kind: photo.kind, manual_private: photo.manual_private },
     async (topic) => {
-      if (topic === 'together') return checkVideoGroup(loadImages, signal);
+      if (topic === 'together' || topic === 'portraits')
+        return checkVideoGroup(loadImages, signal, topic);
       await loadImages();
       return withRetry(() => modelService.checkTopic(name, images, signal, topic), signal);
     },
   );
-  if (topicsOnly) return base;
-  const samples =
-    photo.kind === 'video'
-      ? images
-      : [(await readFile(path.join(previews, previewKey(photo) + '.webp'))).toString('base64')];
+  const thumbnail = path.join(previews, previewKey(photo) + '.webp');
+  if (topicsOnly) return reviewGlare(photo, base, thumbnail);
+  const thumb = frames ? null : await readFile(thumbnail);
+  const samples = frames ? images : [thumb.toString('base64')];
   const observation = await withRetry(
     () => modelService.inspect(name, samples, signal, photo.kind),
     signal,
@@ -622,12 +623,16 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
   }
   if (frames)
     selected.facts = JSON.stringify({ ...JSON.parse(selected.facts), sampleTimes: frames.times });
-  return {
-    label: base.label,
-    category: base.category,
-    analysis_model: photo.analysis_model ?? name,
-    ...selected,
-  };
+  return reviewGlare(
+    photo,
+    {
+      label: base.label,
+      category: base.category,
+      analysis_model: photo.analysis_model ?? name,
+      ...selected,
+    },
+    thumb,
+  );
 }
 
 async function withRetry(action, signal) {

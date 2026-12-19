@@ -1,13 +1,29 @@
 import { ambiguousTopics, topicsFor } from './topics.js';
+import { needsGlareCheck } from './photo-quality.js';
 
 // Count simultaneous foreground faces in separate samples. Alternating
 // close-ups, distant spectators or a single passer-by are insufficient.
-export async function videoGroup(images, detect, signal) {
+export async function videoGroup(images, detect, signal, target = 'together') {
   let matches = 0;
   for (const image of images) {
     signal.throwIfAborted();
     const faces = await detect(Buffer.from(image, 'base64'));
-    const [first, second] = faces.map((f) => f.w * f.h).sort((a, b) => b - a);
+    const [a, b] = faces.toSorted((a, b) => b.w * b.h - a.w * a.h);
+    if (!b) continue;
+    const first = a.w * a.h,
+      second = b.w * b.h;
+    // When a group is already established, one clear joint close-up
+    // is sufficient for a portrait, even in a clip that pans away.
+    if (target === 'portraits') {
+      if (
+        first + second >= 0.1 &&
+        second >= Math.max(0.04, first * 0.5) &&
+        Math.abs(a.y - b.y) <= 0.18 &&
+        Math.abs(a.x - b.x) >= 0.15
+      )
+        return 'closePair';
+      continue;
+    }
     if (first >= 0.03 && second >= Math.max(0.015, first * 0.2)) matches++;
     if (matches === 2) return 'group';
   }
@@ -30,6 +46,14 @@ function observation(row, facts) {
     !facts.topicChecks?.together
   )
     pending.push('together');
+  if (
+    row.kind === 'video' &&
+    isPublic &&
+    topics.includes('together') &&
+    !topics.includes('portraits') &&
+    !facts.topicChecks?.portraits
+  )
+    pending.push('portraits');
   return {
     primary,
     extras,
@@ -37,6 +61,15 @@ function observation(row, facts) {
     topics,
     pending,
   };
+}
+
+// Keep topics supplied by face detection and sequence grouping across
+// both immediate changes and deferred visual checks.
+function withDynamicTopics(row, previous, topics) {
+  const dynamic = (JSON.parse(row.topics ?? 'null') ?? []).filter(
+    (topic) => !previous.includes(topic) && !topics.includes(topic),
+  );
+  return JSON.stringify([...topics, ...dynamic]);
 }
 
 export function refreshTopics(db) {
@@ -51,15 +84,12 @@ export function refreshTopics(db) {
     const { primary, extras, topics, pending } = observation(row, facts);
     const previous = [row.category, ...(facts.extraTopics ?? [])];
     if (JSON.stringify(previous) !== JSON.stringify(topics)) {
-      // Keep tags added independently by face detection and series grouping.
-      const dynamic = (JSON.parse(row.topics) ?? []).filter(
-        (topic) => !previous.includes(topic) && !topics.includes(topic),
-      );
       facts.observedTopics = [primary, ...extras];
       facts.extraTopics = topics.slice(1);
-      save.run(topics[0], JSON.stringify([...topics, ...dynamic]), JSON.stringify(facts), row.id);
+      save.run(topics[0], withDynamicTopics(row, previous, topics), JSON.stringify(facts), row.id);
     }
-    if (pending.length) queue.run(row.id);
+    if (pending.length || needsGlareCheck({ ...row, category: topics[0] }, facts))
+      queue.run(row.id);
   }
 }
 
@@ -81,14 +111,15 @@ export async function refineTopics(row, check) {
   return { ...row, label, category, facts: JSON.stringify(facts) };
 }
 
-// Keep privacy, scores and manual decisions intact. Invalidate a prompt
+// Keep privacy and manual decisions intact. Invalidate a prompt
 // match only when its input changed. Reject stale GPU responses.
 export function commitTopicReview(db, before, result) {
   const topics = [result.category, ...JSON.parse(result.facts).extraTopics];
+  const previous = [before.category, ...(JSON.parse(before.facts).extraTopics ?? [])];
   return db
     .prepare(
       `UPDATE photos SET analysis_state='ready',analysis_error=NULL,
-    personal=CASE WHEN label=? THEN personal END,label=?,category=?,topics=?,facts=?
+    personal=CASE WHEN label=? THEN personal END,label=?,category=?,topics=?,facts=?,score=?
     WHERE id=? AND modified=? AND size=? AND facts=?
     AND analysis_state='retry' AND present AND available`,
     )
@@ -96,8 +127,9 @@ export function commitTopicReview(db, before, result) {
       result.label,
       result.label,
       result.category,
-      JSON.stringify(topics),
+      withDynamicTopics(before, previous, topics),
       result.facts,
+      result.score,
       before.id,
       before.modified,
       before.size,

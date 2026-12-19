@@ -114,6 +114,39 @@ test('video groups require repeated co-presence and ignore background faces', as
   await assert.rejects(videoGroup([''], assert.fail, AbortSignal.abort()), { name: 'AbortError' });
 });
 
+test('one joint close-up in a group clip is a portrait even when the camera pans away', async () => {
+  const left = { x: 0.28, y: 0.45, w: 0.28, h: 0.25 };
+  const right = { ...left, x: 0.67, y: 0.4 };
+  const clip = {
+    ...card('Два человека у моря', 'outdoors', 'together'),
+    kind: 'video',
+    private: 0,
+  };
+  const verify = async (frames) =>
+    refineTopics(clip, (target) => {
+      assert.equal(target, 'portraits');
+      return videoGroup(
+        frames.map(() => ''),
+        () => frames.shift(),
+        new AbortController().signal,
+        target,
+      );
+    });
+  const joint = await verify([[left, right], [], []]);
+  assert.deepEqual(topics(joint), ['outdoors', 'together', 'portraits']);
+  assert.equal(await refineTopics(joint, assert.fail), joint);
+  for (const frames of [
+    [[left], [right]],
+    [[left, { ...right, w: 0.09 }]],
+    [[left, { ...right, y: 0.9 }]],
+    [[left, left]],
+  ]) {
+    const result = await verify(frames);
+    assert.deepEqual(topics(result), ['outdoors', 'together']);
+    assert.equal(await refineTopics(result, assert.fail), result);
+  }
+});
+
 test('only public portrait videos need a group check and the result survives replay', async (t) => {
   const db = openDatabase(':memory:');
   t.after(() => db.close());
@@ -160,6 +193,39 @@ test('self-portraits described by actions are independent of the pose flag', () 
   ]);
   assert.deepEqual(topicsFor('everyday', 'Пассажир фотографирует улицу через окно'), ['everyday']);
   assert.deepEqual(topicsFor('screens', 'Снимок экрана, человек фотографирует себя'), ['screens']);
+});
+
+test('inflected landscape words preserve supported scenery without matching city names or props', () => {
+  for (const label of [
+    'Дорога между горами',
+    'Вид с гор',
+    'Озеро в горах',
+    'Портрет на фоне тропической растительности',
+  ]) {
+    assert.ok(topicsFor('travel', label, ['outdoors']).includes('outdoors'), label);
+  }
+  for (const label of ['Улица города', 'Курорт с горками', 'Тропический коктейль', 'Горит лампа']) {
+    assert.deepEqual(topicsFor('travel', label, ['outdoors']), ['travel']);
+  }
+  assert.deepEqual(
+    topicsFor('portraits', 'Портрет с горами на заднике', ['outdoors'], null, {
+      outdoors: 'backdrop',
+    }),
+    ['portraits'],
+  );
+});
+
+test('artificial scenery with landscape words still requires a visual outdoors check', async () => {
+  const row = {
+    ...card('Два человека на фоне декорации с горой', 'together', 'outdoors'),
+    private: 0,
+  };
+  const result = await refineTopics(row, (topic) => {
+    assert.equal(topic, 'outdoors');
+    return 'backdrop';
+  });
+  assert.deepEqual(topics(result), ['together']);
+  assert.equal(await refineTopics(result, assert.fail), result);
 });
 
 test('ordinary office interiors are not landmarks, unlike city views and architecture', () => {

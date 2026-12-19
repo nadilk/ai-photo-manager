@@ -12,7 +12,7 @@ const screen =
   /скриншот|снимок экрана|(?:экран|дисплей|табло) тренаж[её]ра|экран[ае]? (?:ноутбука|компьютера|телефона|монитора|смартфона|телевизора)|интерфейс|(?:настройк[аи]|меню|экран|параметры) (?:bios|uefi)\b|рабочий стол windows|окно программы|результаты матча в игре/iu;
 const record = /прейскурант|меню (?:ресторана|кафе|с ценами)|меню .*цен|кассовый чек|квитанци/iu;
 const landscape =
-  /(?:^|[^а-яё])(?:лес[ауе]?|лесн\S+|пруд\S*|рек[аиуе]|озер\S*|озёр\S*|мор[еяю]|побереж\S*|пляж\S*|гор[ауы]|горн\S+|водопад\S*|вулкан\S*|пейзаж\S*|пол[ея]|долин\S+|скал\S*|роща|парк[аеу]?|деревь\S+|океан\S*|природ\S*|закат\S*|рассвет\S*|пальм\S*|снежн\S+ склон\S*)(?![а-яё])/iu;
+  /(?:^|[^а-яё])(?:лес[ауе]?|лесн\S+|пруд\S*|рек[аиуе]|озер\S*|озёр\S*|мор[еяю]|побереж\S*|пляж\S*|гор(?:[ауы]|ой|ам|ами|ах)?|горн\S+|водопад\S*|вулкан\S*|пейзаж\S*|пол[ея]|долин\S+|скал\S*|роща|парк[аеу]?|деревь\S+|океан\S*|природ\S*|закат\S*|рассвет\S*|пальм\S*|тропическ\S+ растительност\S*|снежн\S+ склон\S*)(?![а-яё])/iu;
 const interior =
   /(?:^|\s)(?:в (?:комнате|квартире|офисе|спальне|ванной|помещении|гостиной|коридоре)|на кухне|за (?:рабочим столом|компьютером)|интерьер\S*|на (?:диване|кровати))(?![а-яё])/iu;
 const workplace =
@@ -61,6 +61,12 @@ export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
   );
   if (checks.together === 'group' && topics.includes('portraits') && !topics.includes('together'))
     topics.push('together');
+  if (
+    checks.portraits === 'closePair' &&
+    topics.includes('together') &&
+    !topics.includes('portraits')
+  )
+    topics.push('portraits');
   return topics.length ? topics : ['everyday'];
 }
 
@@ -90,7 +96,10 @@ export function ambiguousTopics(topics, label, checks = {}, isPublic = false) {
   if (
     topics.includes('outdoors') &&
     !checks.outdoors &&
-    (topics.includes('celebrations') || interior.test(label) || performance.test(label))
+    (topics.includes('celebrations') ||
+      interior.test(label) ||
+      performance.test(label) ||
+      (isPublic && /декораци|задник|фотозон/iu.test(label)))
   )
     pending.push('outdoors');
   return pending;

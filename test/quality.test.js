@@ -8,6 +8,8 @@ import { checkSeriesFocus, eyeDetail, visiblyBlurred } from '../server/portrait-
 import { upgradeObservations } from '../server/upgrade-observations.js';
 import { needsFramingCheck } from '../server/selection.js';
 import { modelResult } from '../server/model.js';
+import { reviewGlare, veilingGlare } from '../server/photo-quality.js';
+import { commitTopicReview, refineTopics } from '../server/topic-review.js';
 import { rebuildGroups } from '../server/groups.js';
 
 test('a downward gaze without a pose does not cancel a good frame or hide confirmed blur', (t) => {
@@ -144,6 +146,62 @@ test('a strong blur signal is independent of pose and series; a sharp kiss stays
   );
   assert.deepEqual(JSON.parse(cards[0].facts).issues, ['blur']);
   assert.equal(JSON.parse(cards[0].facts).scores.moment, 9);
+});
+
+async function lightingSample(shadows, highlightWidth) {
+  const pixels = Buffer.alloc(120 * 120);
+  for (let y = 0; y < 120; y++)
+    for (let x = 0; x < 120; x++) {
+      pixels[y * 120 + x] =
+        x < highlightWidth && y < highlightWidth ? 255 : shadows + ((x + y) % 48);
+    }
+  return sharp(pixels, { raw: { width: 120, height: 120, channels: 1 } })
+    .png()
+    .toBuffer();
+}
+
+test('veiling glare requires lifted shadows with localized clipping, not a bright sky or high key', async () => {
+  assert.equal(await veilingGlare(await lightingSample(85, 17)), true);
+  for (const sample of [
+    [12, 17],
+    [85, 0],
+    [85, 6],
+    [85, 50],
+    [186, 17],
+  ]) {
+    assert.equal(await veilingGlare(await lightingSample(...sample)), false);
+  }
+});
+
+test('lighting replay flags a washed-out portrait once and preserves the original observation and decisions', async (t) => {
+  const db = makeDatabase(t);
+  db.exec(`INSERT INTO settings(key,value) VALUES('catalogRules','8') ON CONFLICT(key) DO UPDATE SET value='8';
+    INSERT INTO photos(source_id,path,name,kind,size,modified,category,private,media_state,analysis_state,score,suggested,decision,personal,label,topics,facts)
+    SELECT 1,key,key,'photo',1,1,'outdoors',key,'ready','ready',7,0,'keep','keep','Портрет в лесу','["outdoors","portraits","animals"]',
+      '{"scores":{"sharpness":7,"lighting":6,"composition":7,"moment":8},"issues":[],"observedIssues":[],"extraTopics":["portraits"],"selection":{"purpose":"memory","original":{"score":7}}}' FROM json_each('[1,2]')`);
+  upgradeObservations(db);
+  const queued = db.prepare("SELECT * FROM photos WHERE analysis_state='retry'").all();
+  assert.deepEqual(
+    queued.map((p) => p.id),
+    [1],
+  );
+  const [row] = queued;
+  const reviewed = await refineTopics(row, assert.fail);
+  const result = await reviewGlare(row, reviewed, await lightingSample(85, 17));
+  assert.equal(commitTopicReview(db, row, result), 1);
+  const current = db.prepare('SELECT * FROM photos WHERE id=1').get();
+  const facts = JSON.parse(current.facts);
+  assert.equal(current.score, 6.8);
+  assert.deepEqual(JSON.parse(current.topics), ['outdoors', 'portraits', 'animals']);
+  assert.deepEqual(facts.extraTopics, ['portraits']);
+  assert.equal(current.suggested, 0);
+  assert.equal(current.decision, 'keep');
+  assert.equal(current.personal, 'keep');
+  assert.equal(facts.scores.lighting, 5);
+  assert.equal(facts.glareCheck.originalLighting, 6);
+  assert.deepEqual(facts.observedIssues, []);
+  assert.deepEqual(facts.issues, ['exposure']);
+  assert.equal(await reviewGlare(current, current, null), current);
 });
 
 test('poor composition needs a single displaced face and independent framing evidence', (t) => {

@@ -36,12 +36,12 @@ function replayPortrait(row, facts, selection) {
 export function upgradeObservations(db) {
   const key = 'catalogRules';
   const version = getSetting(db, key);
-  if (Number(version) >= 8) return;
+  if (Number(version) >= 9) return;
   if (!version || Number(version) < 2) upgradeSelection(db, version);
   transaction(db, () => {
     refreshTopics(db);
-    revisitReadouts(db);
-    setSetting(db, key, '8');
+    if (Number(version) < 8) revisitReadouts(db);
+    setSetting(db, key, '9');
   });
 }
 
