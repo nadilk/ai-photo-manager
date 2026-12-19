@@ -8,6 +8,7 @@ import {
   preferenceQueue,
   preferenceRequest,
   matchPreferences,
+  revisitReadouts,
 } from '../server/personal.js';
 import { reviewReason } from '../shared/library.js';
 
@@ -34,6 +35,76 @@ test('only direct evidence from an individual caption can activate a personal ru
   await assert.rejects(matchPreferences('local', batch, async () => ({ matches: [0] })));
   const empty = await matchPreferences('local', batch, async () => ({ matches: [] }));
   assert.ok(Object.values(empty).every((action) => action === 'default'));
+});
+
+test('a measured readout can reach confirmation despite a shortlist miss, never bypass it', async () => {
+  const rows = [
+    'Табло тренажёра показывает 380 ккал',
+    'Спидометр показывает 40 км/ч',
+    'Дисплей велосипеда показывает 15 км/ч',
+    'Часы серии 500 с кабелем',
+    'Ячейка номер 60',
+    'Бегун рядом с тренажёром',
+    'Экран тренажёра с логотипом',
+    'Безопасная скорость 40 км/ч на знаке',
+  ].map((label) => ({ kind: 'photo', label }));
+  const prompt = 'Показания приборов на разбор, результаты тренировок сохраняй';
+  const answers = [
+    { matches: [2] },
+    { action: 'keep', evidence: 'Табло тренажёра' },
+    { action: 'review', evidence: 'Спидометр' },
+    { action: 'review', evidence: 'Спидометр' },
+  ];
+  const result = await matchPreferences('local', { rows, prompt }, async () => answers.shift());
+  assert.equal(answers.length, 0);
+  assert.deepEqual(Object.values(result), ['keep', 'review', ...Array(6).fill('default')]);
+  const unrelated = await matchPreferences(
+    'local',
+    { rows, prompt: 'Показания только водяных счётчиков' },
+    async (body) => {
+      assert.ok(body.format.properties.matches);
+      return { matches: [] };
+    },
+  );
+  assert.ok(Object.values(unrelated).every((value) => value === 'default'));
+});
+
+test('a watch model is not a numeric reading, even when shortlisted', async () => {
+  const rows = [{ kind: 'photo', label: 'Часы серии 500 с кабелем' }];
+  const ask = async (body) => {
+    if (body.format.properties.matches) return { matches: [1] };
+    assert.match(body.messages[0].content, /номер модели/);
+    return { action: 'default', evidence: '' };
+  };
+  const result = await matchPreferences(
+    'local',
+    { rows, prompt: 'Сохраняй показания приборов' },
+    ask,
+  );
+  assert.equal(result.item0, 'default');
+});
+
+test('readout migration only requeues missed public matches under a relevant preference', (t) => {
+  const db = library(t);
+  db.exec("UPDATE photos SET label='Спидометр показывает 15 км/ч' WHERE id<>2");
+  const prepare = () =>
+    db.exec(
+      "UPDATE photos SET personal=CASE id WHEN 3 THEN 'keep' WHEN 4 THEN 'review' ELSE 'default' END",
+    );
+  const actions = () =>
+    db
+      .prepare('SELECT personal FROM photos ORDER BY id')
+      .all()
+      .map((r) => r.personal);
+  savePrompt(db, 'Сохраняй поездки');
+  prepare();
+  revisitReadouts(db);
+  assert.deepEqual(actions(), ['default', 'default', 'keep', 'review', 'default']);
+  savePrompt(db, 'Сохраняй фото измерительных приборов');
+  prepare();
+  revisitReadouts(db);
+  assert.deepEqual(actions(), [null, 'default', 'keep', 'review', 'default']);
+  assert.equal(details(db, 3).decision, 'keep');
 });
 
 function library(t) {

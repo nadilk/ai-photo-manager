@@ -3,6 +3,7 @@ import { topicsFor } from './topics.js';
 import { applySelection, needsFramingCheck, resolvePurpose } from './selection.js';
 import { modelResult } from './model.js';
 import { refreshTopics } from './topic-review.js';
+import { revisitReadouts } from './personal.js';
 
 function replayPortrait(row, facts, selection) {
   const [category, ...extraTopics] = facts.observedTopics;
@@ -35,11 +36,12 @@ function replayPortrait(row, facts, selection) {
 export function upgradeObservations(db) {
   const key = 'catalogRules';
   const version = getSetting(db, key);
-  if (Number(version) >= 6) return;
+  if (Number(version) >= 7) return;
   if (!version || Number(version) < 2) upgradeSelection(db, version);
   transaction(db, () => {
     refreshTopics(db);
-    setSetting(db, key, '6');
+    revisitReadouts(db);
+    setSetting(db, key, '7');
   });
 }
 

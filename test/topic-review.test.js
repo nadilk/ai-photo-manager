@@ -150,6 +150,39 @@ test('only public portrait videos need a group check and the result survives rep
   assert.equal(row.decision, 'keep');
 });
 
+test('self-portraits described by actions are independent of the pose flag', () => {
+  for (const label of ['Женщина фотографирует себя', 'Мужчина снимает себя в зеркале']) {
+    assert.deepEqual(topicsFor('everyday', label, [], 'not_posed'), ['portraits']);
+  }
+  assert.deepEqual(topicsFor('everyday', 'Три девушки фотографируют себя в зеркале'), [
+    'portraits',
+    'together',
+  ]);
+  assert.deepEqual(topicsFor('everyday', 'Пассажир фотографирует улицу через окно'), ['everyday']);
+  assert.deepEqual(topicsFor('screens', 'Снимок экрана, человек фотографирует себя'), ['screens']);
+});
+
+test('ordinary office interiors are not landmarks, unlike city views and architecture', () => {
+  for (const label of [
+    'Стеклянная перегородка в офисе',
+    'Офисное пространство с креслами',
+    'Современный офис с зоной отдыха',
+  ]) {
+    assert.deepEqual(topicsFor('travel', label), ['everyday']);
+    assert.deepEqual(topicsFor('portraits', label, ['travel']), ['portraits']);
+  }
+  for (const label of [
+    'Здание офиса в центре города',
+    'Фасад офиса',
+    'Вид из окна офиса на город',
+    'Офисный центр на закате',
+  ]) {
+    assert.deepEqual(topicsFor('travel', label), ['travel']);
+  }
+  assert.deepEqual(topicsFor('tech', 'Экран тренажёра с результатами забега'), ['screens']);
+  assert.deepEqual(topicsFor('tech', 'Новый тренажёр на складе'), ['tech']);
+});
+
 test('joint portraits use both subjects regardless of word order or case', () => {
   for (const label of [
     'Девушка и парень на прогулке',
