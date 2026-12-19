@@ -1,4 +1,5 @@
 import { getSetting, setSetting, transaction } from './db.js';
+import { dashboard, hasReadout, instrument } from './instruments.js';
 
 export const promptKey = 'personalPrompt';
 const actions = ['default', 'keep', 'review'];
@@ -68,11 +69,6 @@ export function preferenceRequest(model, prompt, rows) {
 // A display or a bare model number alone is not a measurement. These
 // candidates still require the same individual decision and literal quote.
 const instrumentRule = /измерительн\S*\s+прибор|показани\S*\s+(?:\S+\s+)?прибор/iu;
-const instrument =
-  /велокомпьютер|(?:экран|дисплей|табло) (?:\S+ ){0,2}(?:тренаж[её]р|беговой дорожк|(?:электро)?(?:велосипед|самокат))/iu;
-const dashboard = /приборн\S* панел|панел\S* приборов|спидометр|одометр|манометр|тахометр/iu;
-const reading =
-  /\d\s*(?:км|миль|мили|милю|к?калори[йяию]|ккал|мин\/км|уд\/мин|ватт|вт)(?![а-яё])/iu;
 const verifiedReadoutHint =
   ' Независимая проверка снимка подтвердила, что основной объект — показания измерительного прибора. Считай это видимым признаком кадра. Учитывай все ограничения и исключения правила. Для evidence процитируй только название устройства из описания, например «Приборная панель», без дополнительных слов.';
 const deviceOnlyHint =
@@ -80,20 +76,19 @@ const deviceOnlyHint =
 const instrumentHint =
   ' Числовые замеры на табло тренажёров, спидометрах и дисплеях транспорта тоже относятся к показаниям измерительных приборов. Соблюдай все ограничения и исключения правила. Цитируй только название прибора из описания, например «Экран тренажёра» или «Спидометр», без чисел и подробностей.';
 
-function hasReadout(row) {
-  return (instrument.test(row.label) || dashboard.test(row.label)) && reading.test(row.label);
-}
-
 // Captions often mention warning lamps but omit the position of analog
 // needles. Only a public still can be checked from a single preview.
 function needsGaugeCheck(row) {
   return (
-    row.kind === 'photo' && row.visibility === 0 && dashboard.test(row.label) && !hasReadout(row)
+    row.kind === 'photo' &&
+    row.visibility === 0 &&
+    dashboard.test(row.label) &&
+    !hasReadout(row.label)
   );
 }
 
 function readoutHint(row) {
-  if (hasReadout(row)) return instrumentHint;
+  if (hasReadout(row.label)) return instrumentHint;
   if (
     instrument.test(row.label) ||
     dashboard.test(row.label) ||
@@ -109,7 +104,8 @@ export function revisitReadouts(db) {
     "SELECT id,label,kind,coalesce(manual_private,private) AS visibility FROM photos WHERE personal='default' AND label IS NOT NULL AND coalesce(manual_private,private)=0",
   );
   const reset = db.prepare('UPDATE photos SET personal=NULL WHERE id=?');
-  for (const row of rows.all()) if (hasReadout(row) || needsGaugeCheck(row)) reset.run(row.id);
+  for (const row of rows.all())
+    if (hasReadout(row.label) || needsGaugeCheck(row)) reset.run(row.id);
 }
 
 function confirmRequest(model, prompt, row, hint) {
@@ -152,7 +148,8 @@ export async function matchPreferences(model, { prompt, rows }, ask, verifyGauge
   const checkInstruments = instrumentRule.test(prompt);
   for (const [i, row] of rows.entries()) {
     const verified = checkInstruments && needsGaugeCheck(row) && (await verifyGauge?.(row));
-    if (!verified && !candidates.has(i + 1) && !(checkInstruments && hasReadout(row))) continue;
+    if (!verified && !candidates.has(i + 1) && !(checkInstruments && hasReadout(row.label)))
+      continue;
     const hint = verified ? verifiedReadoutHint : checkInstruments ? readoutHint(row) : '';
     const result = await ask(confirmRequest(model, prompt, row, hint));
     decisions['item' + i] = confirmed(row, result);

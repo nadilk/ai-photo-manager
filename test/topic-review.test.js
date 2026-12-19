@@ -249,6 +249,48 @@ test('ordinary office interiors are not landmarks, unlike city views and archite
   assert.deepEqual(topicsFor('tech', 'Новый тренажёр на складе'), ['tech']);
 });
 
+test('play venues do not imply scenery or promote an incidental city tag', () => {
+  for (const label of [
+    'Ребёнок на канате в центре развлечений',
+    'Прыжки в батутном парке',
+    'Качели в парке аттракционов',
+    'Дети в игровом центре',
+  ]) {
+    assert.deepEqual(topicsFor('outdoors', label), ['everyday']);
+    assert.deepEqual(topicsFor('together', label, ['outdoors']), ['together']);
+  }
+  assert.deepEqual(topicsFor('outdoors', 'Горка на детской площадке', ['travel']), ['everyday']);
+  assert.deepEqual(topicsFor('outdoors', 'В верёвочном парке среди деревьев'), ['outdoors']);
+  assert.deepEqual(topicsFor('travel', 'Вид на город с колеса в парке развлечений'), ['travel']);
+  assert.deepEqual(topicsFor('outdoors', 'Пруд в городском парке'), ['outdoors']);
+});
+
+test('home scenes lose incidental travel tags while architecture and sights survive', () => {
+  assert.deepEqual(topicsFor('outdoors', 'Ливень у дома', ['travel']), ['outdoors']);
+  assert.deepEqual(topicsFor('travel', 'Крыльцо частного дома'), ['everyday']);
+  assert.deepEqual(topicsFor('travel', 'Селфи на даче'), ['portraits']);
+  for (const label of [
+    'Скульптура у дома-музея',
+    'Старинный фасад частного дома',
+    'Панорама города с террасы на даче',
+    'Памятник возле дома',
+  ])
+    assert.deepEqual(topicsFor('travel', label), ['travel']);
+});
+
+test('physical readings can be found as both display content and equipment', () => {
+  for (const label of ['Экран тренажёра показывает 6 км', 'Табло тренажера: 200 ккал']) {
+    assert.deepEqual(topicsFor('tech', label), ['screens', 'tech']);
+    assert.deepEqual(topicsFor('screens', label, ['tech', 'outdoors']), ['screens', 'tech']);
+  }
+  for (const label of [
+    'Экран тренажёра с названием модели X300',
+    'Приложение со статистикой за 8 км',
+    'Скриншот: спидометр в игре показывает 120 км/ч',
+  ])
+    assert.deepEqual(topicsFor('screens', label, ['tech']), ['screens']);
+});
+
 test('a shared meal or pose establishes a group but an incidental crowd does not', () => {
   for (const label of [
     'Дети едят суп за столом',

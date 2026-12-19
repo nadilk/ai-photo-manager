@@ -1,4 +1,5 @@
 import { categories } from '../shared/library.js';
+import { hasReadout } from './instruments.js';
 
 // Backfill existing observations locally. Keep the first topic as the card label.
 const previousNames = { family: 'together', friends: 'together', pets: 'animals', work: 'tech' };
@@ -19,6 +20,10 @@ const workplace =
   /(?:^|\s)(?:офис(?:а|е|ом)?(?![а-яё])|офисн\S* (?:пространств|холл|комнат|помещени)|коворкинг|переговорн\S* комнат)/iu;
 const cityView =
   /(?:^|[^а-яё])(?:фасад|архитектур|небоскр[её]б|здани|башн|город|улиц|площадь|панорама|вид из окна)/iu;
+const residential =
+  /(?:^|\s)(?:у дома|возле дома|во дворе дома|на даче|(?:частн|дачн)(?:ый дом|ого дома|ом доме))(?![-а-яё])/iu;
+const landmark =
+  /музе[йяе]|памятник|достопримечательност|историческ|дворец|храм|собор|замок|крепост/iu;
 const selfie = /селфи|фотографиру(?:ет|ют) себя|снима(?:ет|ют) себя в зеркале/iu;
 const gathering =
   /(?:^|\s)(?:пара|вдво[её]м|группа (?:друзей|людей|детей|взрослых)|(?:два|три|четыре) (?:человека|мужчины|парня|мальчика|реб[её]нка)|(?:две|три|четыре) (?:девушки|женщины|девочки)|семья)(?![а-яё])/iu;
@@ -50,8 +55,12 @@ function together(label) {
 }
 const performance = /концерт|лазерн\S+ шоу|на сцене|сцена с /iu;
 // An event held outside does not imply natural scenery.
+const playArea =
+  /(?:^|\s)(?:(?:батутн|вер[её]вочн|игров)[а-яё]+ (?:парк|центр)[аеу]?|(?:игровой|детской) площадке)(?![а-яё])/giu;
+const amusementVenue =
+  /(?:^|\s)(?:(?:парк|центр)[аеу]? (?:развлечений|аттракционов)|развлекательн[а-яё]+ (?:парк|центр)[аеу]?)(?![а-яё])/giu;
 const venue =
-  /автодром|гоночн\S+ (?:трек|трасс)|гонк\S* на (?:треке|трассе)|(?:ледов\S+|спортивн\S+) арен|на (?:открытом )?катке|стадион|аттракцион|парк\S* развлечений|мероприяти\S* на (?:открытой )?площадке/iu;
+  /автодром|гоночн\S+ (?:трек|трасс)|гонк\S* на (?:треке|трассе)|(?:ледов\S+|спортивн\S+) арен|на (?:открытом )?катке|стадион|аттракцион|мероприяти\S* на (?:открытой )?площадке/iu;
 
 // Only shortlist ambiguous captions. An unmentioned second person can
 // still be clearly visible and must be checked against the image.
@@ -129,6 +138,9 @@ function inferTopics(category, label, extra, pose) {
   // Distinguish the medium from the scene it depicts. A photographed photo
   // can retain a clearly identified animal, but film characters are not portraits.
   if (main === 'screens' || screen.test(label)) {
+    // A measured result on a physical device is also useful under hardware.
+    if (hasReadout(label) && !/скриншот|снимок экрана|в игре|приложени|симулятор/iu.test(label))
+      return ['screens', 'tech'];
     const wildlife =
       animal.test(label) &&
       !imitation.test(label) &&
@@ -139,19 +151,29 @@ function inferTopics(category, label, extra, pose) {
   // Limit secondary tags to visible subjects, not incidental props or inferred intentions.
   for (const tag of ['food', 'tech', 'screens', 'documents']) tags.delete(tag);
   if (!party.test(label)) tags.delete('celebrations');
-  const scenery = landscape.test(label.replace(/парк[аеу]? развлечений/giu, ''));
+  // Strip the entire venue name so that "парк" within it cannot count as
+  // scenery. A separate forest, lake or urban park remains valid evidence.
+  const withoutPlayArea = label.replace(playArea, ' ');
+  const surroundings = withoutPlayArea.replace(amusementVenue, ' ');
+  const scenery = landscape.test(surroundings);
   if (!scenery) {
     tags.delete('outdoors');
     if (
       main === 'outdoors' &&
-      (performance.test(label) || interior.test(label) || venue.test(label))
+      (surroundings !== label ||
+        performance.test(label) ||
+        interior.test(label) ||
+        venue.test(label))
     )
       main = 'everyday';
   }
   if (/пруд|дельфин|бассейн/iu.test(label) && !/дворец|храм|город|здани/iu.test(label))
     tags.delete('travel');
-  // Interior design alone does not establish a city sight.
-  if (workplace.test(label) && !cityView.test(label)) {
+  // A routine setting can otherwise promote a weak secondary travel tag
+  // to the primary category when an unsupported landscape tag is removed.
+  const routineSetting =
+    withoutPlayArea !== label || workplace.test(label) || residential.test(label);
+  if (routineSetting && !cityView.test(label) && !landmark.test(label)) {
     tags.delete('travel');
     if (main === 'travel') main = 'everyday';
   }
