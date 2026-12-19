@@ -39,7 +39,7 @@ namespace PhotoManager
         {
             data = (string)Registry.GetValue(@"HKEY_CURRENT_USER\Software\AI Photo Manager", "DataDir", null);
             if (String.IsNullOrWhiteSpace(data))
-                data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AI Photo Manager", "data");
+                data = Path.Combine(home, "data");
             Directory.CreateDirectory(data);
             job = CreateJobObject(IntPtr.Zero, null);
             // JOBOBJECT_EXTENDED_LIMIT_INFORMATION, x64. LimitFlags follows the two Int64 times.

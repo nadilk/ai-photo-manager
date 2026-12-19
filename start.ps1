@@ -4,9 +4,8 @@ $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
 $installed = Join-Path $env:LOCALAPPDATA 'Programs\AI Photo Manager\AI Photo Manager.exe'
-$library = Get-ItemPropertyValue -Path 'HKCU:\Software\AI Photo Manager' -Name DataDir -ErrorAction SilentlyContinue
-if ((Test-Path -LiteralPath $installed) -and $library -eq (Join-Path $PSScriptRoot 'data')) {
-  $launch = @{ FilePath = $installed; WindowStyle = 'Hidden' }
+if (Test-Path -LiteralPath $installed -PathType Leaf) {
+  $launch = @{ FilePath = $installed; WorkingDirectory = (Split-Path $installed); WindowStyle = 'Hidden' }
   if ($NoBrowser) { $launch.ArgumentList = '--background' }
   Start-Process @launch
   return

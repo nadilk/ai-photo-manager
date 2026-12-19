@@ -68,9 +68,10 @@ end;
 function LibraryDir(Param: String): String;
 begin
   Result := ExpandConstant('{param:LibraryDir|}');
-  if Result = '' then
-    if not RegQueryStringValue(HKCU, 'Software\{#Product}', 'DataDir', Result) then
-      Result := ExpandConstant('{localappdata}\{#Product}\data');
+  if Trim(Result) = '' then
+    RegQueryStringValue(HKCU, 'Software\{#Product}', 'DataDir', Result);
+  if Trim(Result) = '' then
+    Result := ExpandConstant('{app}\data');
 end;
 
 function ShouldStartAtLogin: Boolean;
