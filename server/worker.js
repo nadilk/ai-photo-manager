@@ -1,0 +1,494 @@
+import { parentPort, workerData } from 'node:worker_threads';
+import { readFile, unlink } from 'node:fs/promises';
+import path from 'node:path';
+import { assertSource, inventory, mediaKind, watchFolder } from './files.js';
+import { getSetting, openDatabase, previewKey, transaction } from './db.js';
+import { loadGeography } from './geography.js';
+import { geoFields, prepareMedia, readGps, modelImages, sampleVideo } from './media.js';
+import { ollama, ModelUnavailable, preferredModels } from './model.js';
+import { rebuildGroups } from './groups.js';
+import { applySelection, needsAttireCheck, needsPurposeCheck } from './selection.js';
+import { nameStories, storiesFor } from './stories.js';
+
+const { database, previews, geography, ffmpeg, ollamaUrl, defaultModel } = workerData;
+const data = path.dirname(database);
+const db = openDatabase(database);
+// Earlier versions only decoded the first two seconds and had no codec metadata.
+db.exec(`UPDATE photos SET media_state='pending',analysis_state='pending',facts=NULL,private=NULL,label=NULL,
+  score=NULL,suggested=0,analysis_model=NULL WHERE kind='video' AND media_state='ready' AND codec IS NULL`);
+const modelService = ollama(ollamaUrl);
+const geographicLookup = loadGeography(geography).catch(() => null);
+const watchers = new Map();
+let currentScan;
+let scanAgain;
+let preparing = false;
+let analyzing = false;
+let controller;
+let grouping;
+let titlesPending = false;
+let waitUntil = 0;
+let lastConfirmedModel;
+let status = { scanning: false, preparing: false, running: false, model: null, issue: null };
+
+function publish(update = {}) {
+  status = { ...status, ...update };
+  parentPort.postMessage(status);
+}
+
+function queueGroups() {
+  if (grouping) return;
+  grouping = setTimeout(
+    () => {
+      grouping = null;
+      try {
+        rebuildGroups(db);
+        titlesPending = true;
+        publish();
+      } catch (error) {
+        console.error('Группировка:', error.message);
+      }
+    },
+    db.prepare('SELECT count(*) AS n FROM photos').get().n <= 3000
+      ? 3500
+      : preparing
+        ? 25000
+        : 15000,
+  );
+}
+
+const scanSource = db.prepare('SELECT * FROM sources WHERE id = ?');
+const selectPhotos = db.prepare(
+  'SELECT id,path,size,modified,available,present FROM photos WHERE source_id = ?',
+);
+const addPhoto = db.prepare(`
+  INSERT INTO photos(source_id,path,name,size,modified,kind,available) VALUES (?, ?, ?, ?, ?, ?, ?)
+`);
+const replace = db.prepare(`
+  UPDATE photos SET size=?, modified=?, available=?, present=1, media_state='pending', analysis_state='pending',
+    media_error=NULL, analysis_error=NULL, width=NULL, height=NULL, taken=NULL, taken_ms=NULL, lat=NULL, lon=NULL,
+    country=NULL, city=NULL, geo_state=0, digest=NULL, signature=NULL, focus=NULL, facts=NULL, label=NULL, category=NULL, analysis_model=NULL,
+    private=NULL, score=NULL, suggested=0, duplicate_of=NULL, series_id=NULL, series_pick=0, event_id=NULL,
+    manual_private=NULL, manual_category=NULL, decision=NULL, favourite=0
+  WHERE id=?
+`);
+
+function clearPreview(photo) {
+  const key = path.join(previews, previewKey(photo));
+  for (const extension of ['.jpg', '.webp', '-2.jpg', '-browser.mp4']) {
+    void unlink(key + extension).catch(() => {});
+  }
+}
+
+async function scan() {
+  if (currentScan) {
+    scanAgain = true;
+    return;
+  }
+  currentScan = true;
+  publish({ scanning: true });
+  try {
+    const sources = db.prepare('SELECT * FROM sources').all();
+    for (const [id, watcher] of watchers) {
+      if (!sources.some((source) => source.id === id)) {
+        watcher.close();
+        watchers.delete(id);
+      }
+    }
+    for (const source of sources) {
+      if (!watchers.has(source.id)) {
+        const watcher = watchFolder(source.path, () => requestScan(preparing ? 25000 : 1400), data);
+        if (watcher) {
+          watchers.set(source.id, watcher);
+          watcher.on('close', () => watchers.delete(source.id));
+        }
+      }
+      try {
+        const { files, complete } = await inventory(source.path, data);
+        if (!scanSource.get(source.id)) continue;
+        const old = new Map(selectPhotos.all(source.id).map((photo) => [photo.path, photo]));
+        const outdated = [];
+        transaction(db, () => {
+          for (const file of files) {
+            const kind = mediaKind(file.path);
+            if (!kind) continue;
+            const previous = old.get(file.path);
+            const available = Number(file.available);
+            old.delete(file.path);
+            if (!previous) {
+              addPhoto.run(
+                source.id,
+                file.path,
+                path.basename(file.path),
+                file.size,
+                file.modified,
+                kind,
+                available,
+              );
+            } else if (previous.size !== file.size || previous.modified !== file.modified) {
+              replace.run(file.size, file.modified, available, previous.id);
+              outdated.push(previous);
+            } else if (previous.available !== available || !previous.present) {
+              db.prepare('UPDATE photos SET available = ?, present = 1 WHERE id = ?').run(
+                available,
+                previous.id,
+              );
+            }
+          }
+          if (complete) {
+            const missing = db.prepare(
+              'UPDATE photos SET present = 0 WHERE id = ? AND present = 1',
+            );
+            for (const { id } of old.values()) missing.run(id);
+          }
+          db.prepare('UPDATE sources SET scanned_at=?, warning=? WHERE id=?').run(
+            Date.now(),
+            complete ? null : 'Некоторые подпапки недоступны.',
+            source.id,
+          );
+        });
+        for (const photo of outdated) clearPreview(photo);
+      } catch {
+        db.prepare('UPDATE sources SET warning=? WHERE id=?').run(
+          'Папка сейчас недоступна.',
+          source.id,
+        );
+      }
+      publish();
+      void prepare();
+    }
+  } finally {
+    currentScan = false;
+    publish({ scanning: false });
+    queueGroups();
+    if (scanAgain) {
+      scanAgain = false;
+      requestScan();
+    }
+  }
+}
+
+let debounce;
+function requestScan(wait = 1400) {
+  if (debounce) return;
+  debounce = setTimeout(() => {
+    debounce = null;
+    void scan();
+  }, wait);
+}
+
+const toPrepare = db.prepare(`
+  SELECT p.*, s.path AS root FROM photos p JOIN sources s ON s.id = p.source_id
+  WHERE p.present=1 AND p.available=1 AND p.media_state='pending'
+  AND p.kind=? ORDER BY p.modified DESC,p.id DESC LIMIT ?
+`);
+const saveMedia = db.prepare(`
+  UPDATE photos SET media_state='ready', media_error=NULL,truncated=$truncated,
+    taken=$taken, taken_ms=$taken_ms, lat=$lat, lon=$lon, width=$width, height=$height,
+    country=$country, city=$city, geo_state=$geo_state, digest=$digest, signature=$signature, focus=$focus,duration=$duration,codec=$codec
+  WHERE id=$id AND modified=$modified AND size=$size AND present=1 AND available=1
+`);
+const mediaError = db.prepare(`
+  UPDATE photos SET media_state='error', media_error=?
+  WHERE id=? AND modified=? AND size=? AND present=1 AND available=1
+`);
+
+const inProgress = new Set();
+async function prepare(kind) {
+  if (!kind) return Promise.all(['photo', 'video'].map(prepare));
+  if (inProgress.has(kind)) return;
+  inProgress.add(kind);
+  preparing = true;
+  try {
+    const locate = await geographicLookup;
+    let batch;
+    while ((batch = toPrepare.all(kind, kind === 'video' ? 1 : 4)).length) {
+      publish({ preparing: true });
+      await Promise.all(
+        batch.map(async (photo) => {
+          try {
+            const info = await prepareMedia(photo, { previews, ffmpeg, locate });
+            if (
+              !saveMedia.run({ ...info, id: photo.id, modified: photo.modified, size: photo.size })
+                .changes
+            ) {
+              clearPreview(photo);
+            }
+          } catch (error) {
+            const message =
+              error.code === 'ENOENT'
+                ? 'Файл или FFmpeg недоступен.'
+                : error.message.split('\n')[0];
+            mediaError.run(message.slice(0, 200), photo.id, photo.modified, photo.size);
+          }
+        }),
+      );
+      queueGroups();
+      void analyze();
+    }
+    if (kind === 'photo') await repairGeography(locate);
+  } finally {
+    inProgress.delete(kind);
+    preparing = !!inProgress.size;
+    publish({ preparing });
+    if (toPrepare.get(kind, 1)) queueMicrotask(() => void prepare(kind));
+  }
+}
+
+async function repairGeography(locate) {
+  const next = db.prepare(`
+    SELECT p.*,s.path AS root FROM photos p JOIN sources s ON s.id=p.source_id
+    WHERE p.present=1 AND p.available=1 AND p.media_state='ready' AND p.geo_state < ?
+    ORDER BY p.id LIMIT 12
+  `);
+  const save = db.prepare(`
+    UPDATE photos SET lat=$lat, lon=$lon, country=$country, city=$city, geo_state=$geo_state
+    WHERE id=$id AND modified=$modified AND size=$size AND present=1 AND available=1
+  `);
+  let batch;
+  while ((batch = next.all(locate ? 2 : 1)).length) {
+    publish({ preparing: true });
+    await Promise.all(
+      batch.map(async (photo) => {
+        let gps = { latitude: photo.lat, longitude: photo.lon };
+        if (!photo.geo_state) {
+          gps = await assertSource(photo).then(
+            () => readGps(photo),
+            () => null,
+          );
+        }
+        save.run({
+          ...geoFields(gps, locate),
+          id: photo.id,
+          modified: photo.modified,
+          size: photo.size,
+        });
+      }),
+    );
+    queueGroups();
+  }
+}
+
+const nextByDate = (order) =>
+  db.prepare(`
+  SELECT p.*,s.path AS root FROM photos p JOIN sources s ON s.id=p.source_id
+  WHERE media_state='ready' AND analysis_state='pending' AND available=1 AND present=1 AND kind=?
+  ORDER BY taken ${order},p.id ${order} LIMIT 1
+`);
+const newest = nextByDate('DESC'),
+  oldest = nextByDate('ASC');
+const costs = { photo: [], video: [] };
+function recordTime(kind, start) {
+  const entries = costs[kind];
+  entries.push((Date.now() - start) / 1000);
+  if (entries.length > 60) entries.shift();
+  const mean = (arr) => arr.reduce((a, b) => a + b, 0) / arr.length;
+  if (costs.photo.length >= 10)
+    publish({
+      secondsPhoto: mean(costs.photo),
+      secondsVideo: costs.video.length ? mean(costs.video) : null,
+    });
+}
+const pendingSelection = db.prepare(`
+  SELECT * FROM photos WHERE media_state='ready' AND analysis_state='ready'
+    AND available=1 AND present=1 AND facts IS NOT NULL AND json_type(facts,'$.selection') IS NULL
+  ORDER BY event_id IN (SELECT event_id FROM photos WHERE private=1 AND event_id IS NOT NULL) DESC,
+    taken DESC,id DESC LIMIT 1
+`);
+let sinceVideo = 7;
+let completed = 0;
+function nextPhoto() {
+  const pendingPhoto = completed % 5 === 0 ? oldest : newest;
+  return (
+    (sinceVideo >= 7 && pendingPhoto.get('video')) ||
+    pendingPhoto.get('photo') ||
+    pendingPhoto.get('video') ||
+    pendingSelection.get()
+  );
+}
+const saveAnalysis = db.prepare(`
+  UPDATE photos SET analysis_state='ready', analysis_error=NULL,
+    label=$label, category=$category, private=$private, score=$score, suggested=$suggested, facts=$facts,
+    analysis_model=$analysis_model
+  WHERE id=$id AND modified=$modified AND size=$size AND present=1 AND available=1
+`);
+const analysisError = db.prepare(`
+  UPDATE photos SET analysis_state='error', analysis_error=?
+  WHERE id=? AND modified=? AND size=? AND present=1 AND available=1
+`);
+
+async function analyze() {
+  if (analyzing || Date.now() < waitUntil || getSetting(db, 'paused', '0') === '1') return;
+  const first = nextPhoto();
+  if (!first) {
+    if (!titlesPending || grouping || preparing) return;
+    titlesPending = false;
+    if (!storiesFor(db).some((story) => story.needsTitle)) return;
+  }
+  analyzing = true;
+  try {
+    const available = await modelService.list();
+    const desired = getSetting(db, 'model', defaultModel ?? '');
+    const name =
+      desired || preferredModels.find((item) => available.some((model) => model.name === item));
+    if (!name || !available.some((model) => model.name === name)) {
+      throw new ModelUnavailable(`Локальная модель ${name || preferredModels[0]} не установлена.`);
+    }
+    if (lastConfirmedModel !== name) {
+      await modelService.confirmVision(name);
+      lastConfirmedModel = name;
+    }
+    if (!first) {
+      controller = new AbortController();
+      publish({ naming: true, running: true, model: name, issue: null });
+      await nameStories(
+        db,
+        (samples, signal) => modelService.nameStory(name, samples, signal),
+        controller.signal,
+      );
+      return;
+    }
+    let photo;
+    while (
+      getSetting(db, 'paused', '0') !== '1' &&
+      getSetting(db, 'model', defaultModel ?? '') === desired &&
+      (photo = nextPhoto())
+    ) {
+      publish({ running: true, model: name, issue: null });
+      controller = new AbortController();
+      try {
+        const start = Date.now();
+        const result = await assessPhoto(photo, name, controller.signal);
+        recordTime(photo.kind, start);
+        completed++;
+        sinceVideo = photo.kind === 'video' ? 0 : sinceVideo + 1;
+        controller.signal.throwIfAborted();
+        saveAnalysis.run({
+          ...result,
+          id: photo.id,
+          modified: photo.modified,
+          size: photo.size,
+        });
+        queueGroups();
+        if (completed % 40 === 0 && titlesPending) {
+          publish({ naming: true });
+          try {
+            await nameStories(
+              db,
+              (samples, signal) => modelService.nameStory(name, samples, signal),
+              controller.signal,
+              3,
+            );
+          } catch (error) {
+            if (!controller.signal.aborted) console.error('Название события:', error.message);
+          } finally {
+            publish({ naming: false });
+          }
+        }
+      } catch (error) {
+        if (controller.signal.aborted) break;
+        if (error instanceof ModelUnavailable) throw error;
+        analysisError.run(error.message.slice(0, 200), photo.id, photo.modified, photo.size);
+      } finally {
+        controller = null;
+      }
+    }
+  } catch (error) {
+    if (!first) titlesPending = true;
+    if (controller?.signal.aborted) return;
+    waitUntil = Date.now() + 15000;
+    lastConfirmedModel = null;
+    publish({ issue: error.message });
+  } finally {
+    analyzing = false;
+    controller = null;
+    publish({ running: false, naming: false });
+  }
+}
+
+async function assessPhoto(photo, name, signal) {
+  if (!photo.facts && photo.digest) {
+    const exact = db
+      .prepare(
+        `SELECT label,category,analysis_model,private,score,suggested,facts
+      FROM photos WHERE digest=? AND kind=? AND analysis_state='ready' AND analysis_model=?
+      AND present=1 AND manual_private IS NULL AND manual_category IS NULL
+      AND json_type(facts,'$.selection') IS NOT NULL LIMIT 1`,
+      )
+      .get(photo.digest, photo.kind, name);
+    if (exact) return exact;
+  }
+  const frames = photo.kind === 'video' ? await sampleVideo(photo, ffmpeg, signal) : null;
+  const images = frames?.images ?? (!photo.facts ? await modelImages(photo, previews) : null);
+  const base = photo.facts
+    ? photo
+    : await withRetry(() => modelService.analyze(name, images, photo.kind, signal), signal);
+  const samples =
+    photo.kind === 'video'
+      ? images
+      : [(await readFile(path.join(previews, previewKey(photo) + '.webp'))).toString('base64')];
+  const observation = await withRetry(
+    () => modelService.inspect(name, samples, signal, photo.kind),
+    signal,
+  );
+  let verification;
+  const checkPurpose =
+    needsPurposeCheck(base.category, observation) ||
+    (frames && ['inspection', 'fragment', 'accidental'].includes(observation.purpose));
+  if (needsAttireCheck(observation) || checkPurpose) {
+    const full = images ?? (await modelImages(photo, previews));
+    if (needsAttireCheck(observation)) {
+      verification = await withRetry(() => modelService.checkAttire(name, full, signal), signal);
+    }
+    if (
+      checkPurpose &&
+      (await withRetry(() => modelService.checkPurpose(name, full, signal, photo.kind), signal)) ===
+        'memory'
+    ) {
+      observation.purpose = 'memory';
+    }
+  }
+  const selected = applySelection({ ...base, kind: photo.kind }, observation, name, verification);
+  if (photo.truncated) {
+    const facts = JSON.parse(selected.facts);
+    facts.issues = ['truncated', ...facts.issues];
+    selected.suggested = 1;
+    selected.facts = JSON.stringify(facts);
+  }
+  if (frames)
+    selected.facts = JSON.stringify({ ...JSON.parse(selected.facts), sampleTimes: frames.times });
+  return {
+    label: base.label,
+    category: base.category,
+    analysis_model: photo.analysis_model ?? name,
+    ...selected,
+  };
+}
+
+async function withRetry(action, signal) {
+  try {
+    return await action();
+  } catch (error) {
+    if (signal.aborted || error instanceof ModelUnavailable) throw error;
+    return action();
+  }
+}
+
+parentPort.on('message', ({ type, removed = [] }) => {
+  if (type === 'scan') {
+    for (const photo of removed) clearPreview(photo);
+    requestScan();
+  }
+  if (type === 'groups') queueGroups();
+  if (type === 'control') {
+    controller?.abort();
+    waitUntil = 0;
+    publish({ issue: null });
+    void prepare();
+    void analyze();
+  }
+});
+
+setInterval(requestScan, 120000);
+setInterval(() => void analyze(), 5000);
+void scan();
+void prepare();

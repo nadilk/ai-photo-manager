@@ -1,0 +1,363 @@
+<script setup>
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  EyeOff,
+  Heart,
+  MapPin,
+  Maximize,
+  Minimize,
+  Play,
+  Shield,
+  Star,
+} from 'lucide-vue-next';
+import { categories, criteria, defects, selectionReasons } from '../shared/library.js';
+import Modal from './Modal.vue';
+import { access, api, dateLabel, image, score, formatBytes } from './library.js';
+
+const props = defineProps({
+  photo: Object,
+  previous: Boolean,
+  next: Boolean,
+  series: Boolean,
+  person: Boolean,
+  review: Boolean,
+});
+const emit = defineEmits(['close', 'move', 'updated', 'browse', 'exclude']);
+const detail = ref(null);
+const error = ref('');
+const busy = ref(false);
+const playing = ref(false);
+const stage = ref();
+const full = ref(false);
+const convert = ref(false);
+const waiting = ref(false);
+let startX;
+function onFullscreen() {
+  full.value = document.fullscreenElement === stage.value;
+}
+async function toggleFullscreen() {
+  if (document.fullscreenElement) await document.exitFullscreen();
+  else if (full.value) full.value = false;
+  else
+    try {
+      await stage.value.requestFullscreen();
+    } catch {
+      full.value = true;
+    }
+}
+function playVideo() {
+  convert.value = !/\.(mp4|m4v|webm)$/i.test(entry.value.name);
+  waiting.value = true;
+  playing.value = true;
+}
+function playError() {
+  if (!convert.value) {
+    convert.value = true;
+    waiting.value = true;
+    return;
+  }
+  playing.value = false;
+  waiting.value = false;
+  error.value = 'Не удалось подготовить видео для браузера.';
+}
+function swipe(e) {
+  if (playing.value || startX === undefined) return;
+  const dx = e.changedTouches[0].clientX - startX;
+  if (dx > 65 && props.previous) emit('move', -1);
+  if (dx < -65 && props.next) emit('move', 1);
+  startX = undefined;
+}
+const entry = computed(() => detail.value || props.photo);
+const playable = computed(() => entry.value.kind === 'video');
+const reasons = computed(() => [
+  ...(entry.value.suggested && selectionReasons[entry.value.purpose]
+    ? [selectionReasons[entry.value.purpose]]
+    : []),
+  ...(entry.value.duplicate_of ? [defects.duplicate] : []),
+  ...(entry.value.facts?.issues || []).map((issue) => defects[issue]),
+]);
+
+watch(
+  [
+    () => props.photo.id,
+    () => props.photo.visibility,
+    () => props.photo.modified,
+    () => props.photo.purpose,
+  ],
+  async ([id, visibility, modified], previous, onCleanup) => {
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    if (id !== previous[0] || visibility !== previous[1] || modified !== previous[2]) {
+      detail.value = null;
+      playing.value = false;
+      convert.value = false;
+      waiting.value = false;
+    }
+    error.value = '';
+    try {
+      const result = await api('/photos/' + id + access({ visibility }), {
+        signal: controller.signal,
+      });
+      if (
+        !controller.signal.aborted &&
+        id === props.photo.id &&
+        visibility === props.photo.visibility &&
+        modified === props.photo.modified
+      ) {
+        detail.value = result;
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) error.value = failure.message;
+    }
+  },
+  { immediate: true },
+);
+
+async function edit(values) {
+  const photo = entry.value;
+  busy.value = true;
+  error.value = '';
+  try {
+    const result = await api('/photos/' + photo.id + access(photo), {
+      method: 'PATCH',
+      body: values,
+    });
+    if (photo.id === props.photo.id) detail.value = result;
+    emit('updated', result, photo.visibility);
+  } catch (failure) {
+    error.value = failure.message;
+  } finally {
+    busy.value = false;
+  }
+}
+
+function keyboard(event) {
+  if (event.target.closest('select,input,textarea')) return;
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.code === 'KeyF') {
+    event.preventDefault();
+    void toggleFullscreen();
+    return;
+  }
+  if (event.key === 'Escape' && full.value) {
+    event.preventDefault();
+    void toggleFullscreen();
+    return;
+  }
+  if (event.target.closest('video')) return;
+  if (event.code === 'Space' && playable.value && !playing.value) {
+    event.preventDefault();
+    playVideo();
+    return;
+  }
+  if (props.review && !busy.value && !event.repeat) {
+    if (event.code === 'KeyK') void edit({ decision: 'keep' });
+    if (event.code === 'KeyD' && !entry.value.favourite) void edit({ decision: 'discard' });
+  }
+  if (event.key === 'ArrowLeft' && props.previous) emit('move', -1);
+  if (event.key === 'ArrowRight' && props.next) emit('move', 1);
+}
+
+onMounted(() => window.addEventListener('keydown', keyboard));
+onBeforeUnmount(() => window.removeEventListener('keydown', keyboard));
+onMounted(() => document.addEventListener('fullscreenchange', onFullscreen));
+onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscreen));
+</script>
+
+<template>
+  <Modal :title="entry.name" wide @close="emit('close')">
+    <div class="lightbox">
+      <div
+        ref="stage"
+        class="lightbox-stage"
+        :class="{ expanded: full }"
+        @dragstart.prevent
+        @selectstart.prevent
+        @touchstart.passive="startX = $event.touches[0].clientX"
+        @touchend.passive="swipe"
+      >
+        <video
+          v-if="playing"
+          :key="entry.id + '-' + convert"
+          :src="image(entry, 'video') + (convert ? '&convert=1' : '')"
+          playsinline
+          controls
+          autoplay
+          @loadeddata="waiting = false"
+          @error="playError"
+        />
+        <img
+          v-else
+          :key="entry.id"
+          :src="image(entry, 'preview')"
+          :alt="entry.label || entry.name"
+          draggable="false"
+          @mousedown.prevent
+          @dblclick="toggleFullscreen"
+        />
+        <button
+          class="stage-full"
+          :aria-label="full ? 'Выйти из полноэкранного режима' : 'На весь экран'"
+          title="Во весь экран · F"
+          @click="toggleFullscreen"
+        >
+          <component :is="full ? Minimize : Maximize" :size="19" />
+        </button>
+        <span v-if="playing && waiting && convert" class="video-wait"
+          >Готовим копию для браузера…</span
+        >
+        <button v-if="playable && !playing" class="stage-tag" @click="playVideo">
+          <Play :size="14" /> Воспроизвести видео
+        </button>
+        <button
+          v-if="previous"
+          class="stage-arrow stage-left"
+          aria-label="Предыдущий снимок"
+          @click="emit('move', -1)"
+        >
+          <ChevronLeft />
+        </button>
+        <button
+          v-if="next"
+          class="stage-arrow stage-right"
+          aria-label="Следующий снимок"
+          @click="emit('move', 1)"
+        >
+          <ChevronRight />
+        </button>
+      </div>
+      <aside class="lightbox-info">
+        <p class="image-date">
+          {{ dateLabel(entry.taken) }}
+          <span v-if="entry.width">· {{ entry.width }} × {{ entry.height }}</span>
+          <span v-if="entry.size"> · {{ formatBytes(entry.size) }}</span>
+        </p>
+        <p v-if="entry.label" class="image-caption">{{ entry.label }}</p>
+        <p v-else class="modal-note">Описание появится после анализа.</p>
+        <p v-if="entry.facts?.sampleTimes" class="modal-note">
+          Анализ без звука · {{ entry.facts.sampleTimes.length }} кадров<br />
+          {{ entry.facts.sampleTimes.map((t) => Math.round(t * 10) / 10 + ' с').join(' · ') }}
+        </p>
+        <button v-if="person" class="text-button" @click="emit('exclude', entry.id)">
+          Здесь другой человек
+        </button>
+        <p v-if="review" class="modal-note">K — оставить · D — отложить</p>
+        <p v-if="entry.duplicate_of" class="modal-note">
+          Такая же копия в библиотеке
+          <img
+            class="duplicate-preview"
+            :src="image({ id: entry.duplicate_of, visibility: entry.visibility })"
+            alt="Совпадающий файл"
+          />
+        </p>
+        <div v-if="entry.score" class="score-heading">
+          <Star :size="17" /><strong>{{ score(entry.score) }}</strong
+          ><span>/ 10 · для альбома</span>
+        </div>
+        <p v-if="entry.facts?.selection?.original.score > entry.score" class="modal-note">
+          До отбора по сюжету — {{ score(entry.facts.selection.original.score) }} из 10.
+        </p>
+        <div v-for="(value, key) in entry.facts?.scores" :key="key" class="score-row">
+          <span>{{ criteria[key] }}</span
+          ><progress :value="value" max="10" /><b>{{ value }}</b>
+        </div>
+        <p v-if="entry.analysis_model" class="image-date">
+          {{ entry.analysis_model }}
+          <template
+            v-if="
+              entry.facts?.selection?.model && entry.facts.selection.model !== entry.analysis_model
+            "
+          >
+            · Отбор {{ entry.facts.selection.model }}
+          </template>
+        </p>
+        <p v-if="entry.country" class="detail-line">
+          <MapPin :size="16" /> {{ [entry.city, entry.country].filter(Boolean).join(', ') }}
+        </p>
+        <button
+          v-if="entry.event_id && entry.visibility === 0"
+          class="text-button"
+          @click="emit('browse', 'event', entry.event_id, entry.event_title)"
+        >
+          {{ entry.event_title || 'Открыть событие' }} <ChevronRight :size="15" />
+        </button>
+        <button
+          v-if="entry.series_id && !series && entry.visibility === 0"
+          class="text-button"
+          @click="emit('browse', 'series', entry.series_id, 'Похожие кадры')"
+        >
+          Смотреть серию <ChevronRight :size="15" />
+        </button>
+        <label class="detail-select" v-if="detail">
+          Тема
+          <select
+            :value="entry.category || ''"
+            :disabled="busy"
+            @change="edit({ manual_category: $event.target.value || null })"
+          >
+            <option value="">Автоопределение</option>
+            <option v-for="(label, value) in categories" :key="value" :value="value">
+              {{ label }}
+            </option>
+          </select>
+        </label>
+        <ul v-if="reasons.length" class="reason-list">
+          <li v-for="reason in reasons" :key="reason">{{ reason }}</li>
+        </ul>
+        <p
+          v-if="entry.visibility === 1 && entry.facts?.selection?.verification === 'underwear'"
+          class="modal-note"
+        >
+          Приватное · модель распознала нижнее бельё.
+        </p>
+        <p
+          v-else-if="entry.facts?.privacy === 'uncertain' && entry.visibility === 1"
+          class="modal-note"
+        >
+          Модель не уверена, что кадр можно показывать в общей ленте.
+        </p>
+        <p v-if="entry.decision === 'discard'" class="modal-note">
+          Отложено на удаление. Оригинал на диске.
+        </p>
+        <div class="detail-actions">
+          <button
+            class="subtle-button"
+            :disabled="busy"
+            @click="edit({ favourite: !entry.favourite })"
+          >
+            <Heart :size="16" :fill="entry.favourite ? 'currentColor' : 'none'" />
+            {{ entry.favourite ? 'В избранном' : 'В избранное' }}
+          </button>
+          <button
+            class="subtle-button"
+            :disabled="busy"
+            @click="edit({ manual_private: entry.visibility !== 1 })"
+          >
+            <component :is="entry.visibility === 1 ? Shield : EyeOff" :size="16" />
+            {{ entry.visibility === 1 ? 'В общую ленту' : 'В приватное' }}
+          </button>
+          <button
+            v-if="entry.suggested || entry.duplicate_of || entry.decision"
+            class="subtle-button"
+            :disabled="busy"
+            @click="edit({ decision: entry.decision === 'keep' ? null : 'keep' })"
+          >
+            <Check :size="16" /> {{ entry.decision === 'keep' ? 'Вернуть в разбор' : 'Оставить' }}
+          </button>
+          <button
+            v-if="entry.visibility !== -1 && (!entry.favourite || entry.decision === 'discard')"
+            class="subtle-button caution"
+            :disabled="busy"
+            @click="edit({ decision: entry.decision === 'discard' ? null : 'discard' })"
+          >
+            {{ entry.decision === 'discard' ? 'Вернуть в ленту' : 'Отложить на удаление' }}
+          </button>
+        </div>
+        <p v-if="error" role="alert" class="error-box">{{ error }}</p>
+      </aside>
+    </div>
+  </Modal>
+</template>

@@ -1,0 +1,280 @@
+import { categories } from '../shared/library.js';
+import { visibility } from './db.js';
+
+const visible = 'p.present=1 AND p.available=1';
+const publicPhotos = `${visible} AND ${visibility}=0`;
+const category = 'coalesce(p.manual_category, p.category)';
+const review =
+  '(p.suggested=1 OR p.duplicate_of IS NOT NULL) AND p.decision IS NULL AND p.favourite=0';
+const reason = `CASE WHEN p.duplicate_of IS NOT NULL THEN 'copies'
+  WHEN json_extract(p.facts,'$.selection.purpose') IN ('inspection','fragment','accidental') THEN 'utility' ELSE 'quality' END`;
+const selected = `
+  p.id,p.name,p.kind,p.taken,p.modified,p.width,p.height,p.country,p.city,p.score,p.favourite,p.decision,
+  p.label,p.series_id,p.series_pick,p.event_id,p.media_state,p.analysis_state,p.duplicate_of,p.suggested,p.size,p.duration,p.codec,
+  json_extract(p.facts,'$.selection.purpose') AS purpose,json_extract(p.facts,'$.issues[0]') AS issue,
+  ${category} AS category,${visibility} AS visibility
+`;
+const ranking = 'coalesce(p.score, 0) DESC, coalesce(p.focus, 0) DESC, p.id ASC';
+
+export function libraryStatus(db) {
+  const photos = db
+    .prepare(
+      `
+    SELECT count(*) AS total,
+      count(*) FILTER (WHERE p.kind='video') AS videos,
+      count(*) FILTER (WHERE p.kind='video' AND p.analysis_state='ready' AND p.available=1) AS videosDone,
+      count(*) FILTER (WHERE p.available=0) AS offline,
+      count(*) FILTER (WHERE p.media_state='ready' AND p.available=1) AS prepared,
+      count(*) FILTER (WHERE p.media_state='pending' AND p.available=1) AS toPrepare,
+      count(*) FILTER (WHERE p.analysis_state='ready' AND p.available=1 AND json_type(p.facts,'$.selection') IS NOT NULL) AS analyzed,
+      count(*) FILTER (WHERE p.analysis_state!='error' AND p.media_state='ready' AND p.available=1 AND json_type(p.facts,'$.selection') IS NULL) AS queued,
+      count(*) FILTER (WHERE (p.analysis_state='error' OR p.media_state='error') AND p.available=1) AS errors,
+      count(*) FILTER (WHERE ${publicPhotos} AND coalesce(p.decision,'') != 'discard') AS public,
+      count(*) FILTER (WHERE ${visible} AND p.media_state='ready' AND ${visibility}=-1) AS pending,
+      count(*) FILTER (WHERE ${visible} AND ${visibility}=1) AS private,
+      count(*) FILTER (WHERE ${visible} AND ${visibility}=1 AND ${review}) AS privateReview,
+      count(*) FILTER (WHERE ${publicPhotos} AND p.favourite=1 AND coalesce(p.decision,'') != 'discard') AS favourites,
+      count(*) FILTER (WHERE ${publicPhotos} AND ${review}) AS review
+    FROM photos p WHERE p.present=1
+  `,
+    )
+    .get();
+  const sources = db
+    .prepare(
+      `
+    SELECT s.*, (SELECT count(*) FROM photos p WHERE p.source_id=s.id AND p.present=1) AS count
+    FROM sources s ORDER BY s.id
+  `,
+    )
+    .all();
+  const vision = db
+    .prepare(
+      `SELECT count(v.embedding) AS indexed,sum(v.faces_done) AS facesDone,count(v.error) AS visionErrors FROM vision v JOIN photos p ON p.id=v.photo WHERE p.present AND p.available`,
+    )
+    .get();
+  const years = db
+    .prepare(
+      `SELECT DISTINCT substr(p.taken,1,4) y FROM photos p WHERE ${publicPhotos} AND p.taken IS NOT NULL ORDER BY y DESC`,
+    )
+    .all()
+    .map((r) => r.y);
+  const breakdown = db
+    .prepare(
+      `SELECT ${reason} reason,count(*) n,sum(p.size) bytes FROM photos p WHERE ${publicPhotos} AND ${review} GROUP BY 1`,
+    )
+    .all();
+  return { ...photos, ...vision, years, breakdown, sources };
+}
+
+export function listPhotos(db, query) {
+  const conditions = [visible];
+  const values = {};
+  const scopes = { private: 1, 'private-review': 1, 'private-discarded': 1, pending: -1 };
+  const scope = typeof query.scope === 'string' ? query.scope : 'all';
+  values.visibility = Object.hasOwn(scopes, scope) ? scopes[scope] : 0;
+  conditions.push(`${visibility}=$visibility`);
+  if (scope === 'pending') conditions.push("p.media_state='ready'");
+  if (scope === 'favourites') conditions.push('p.favourite=1');
+  if (scope === 'review' || scope === 'private-review') conditions.push(review);
+  if (scope === 'discarded' || scope === 'private-discarded')
+    conditions.push("p.decision='discard'");
+  if (scope === 'review' && ['copies', 'utility', 'quality'].includes(query.reason)) {
+    conditions.push(reason + '=$reason');
+    values.reason = query.reason;
+  }
+  if (scope === 'person') {
+    conditions.push('p.id IN (SELECT photo FROM faces WHERE person=$person)');
+    values.person = Number(query.key) || 0;
+  }
+  if (query.kind === 'video' || query.kind === 'photo') {
+    conditions.push('p.kind=$kind');
+    values.kind = query.kind;
+  }
+  if (/^\d{4}$/.test(query.year)) {
+    conditions.push('substr(p.taken,1,4)=$year');
+    values.year = query.year;
+  }
+  if (query.best === '1')
+    conditions.push(eventEligible, '(p.series_id IS NULL OR p.series_pick=1 OR p.favourite=1)');
+  if (scope === 'story') {
+    const keys = String(query.key || '')
+      .split(',')
+      .map(Number)
+      .filter(Number.isSafeInteger);
+    conditions.push('p.event_id IN (SELECT value FROM json_each($keys))', eventEligible);
+    values.keys = JSON.stringify(keys);
+  }
+  if (['category', 'series', 'event', 'place'].includes(scope)) {
+    if (scope === 'category') {
+      conditions.push(`${category}=$category`);
+      values.category = String(query.key ?? '');
+    } else if (scope === 'place') {
+      conditions.push('p.country=$country');
+      values.country = String(query.key ?? '');
+      if (typeof query.city === 'string' && query.city) {
+        conditions.push(query.city === 'unknown' ? 'p.city IS NULL' : 'p.city=$city');
+        if (query.city !== 'unknown') values.city = query.city;
+      }
+    } else {
+      conditions.push(`p.${scope}_id=$group`);
+      values.group = Number(query.key) || 0;
+    }
+  }
+  if (scope !== 'review' && scope !== 'discarded' && scope !== 'private-discarded') {
+    conditions.push("coalesce(p.decision,'') != 'discard'");
+  }
+  if (typeof query.q === 'string' && query.q.trim()) {
+    const words = query.q.normalize('NFKC').trim().slice(0, 120).split(/\s+/).slice(0, 8);
+    // SQLite lower() only handles ASCII. JS handles Cyrillic and accented names.
+    words.forEach((word, index) => {
+      values['q' + index] = word.toLocaleLowerCase('ru');
+      conditions.push(`(instr(fold(p.name || ' ' || coalesce(p.label,'') || ' ' ||
+        coalesce(p.city,'') || ' ' || coalesce(p.country,'')), $q${index}) > 0 OR p.id IN
+        (SELECT f.photo FROM faces f JOIN people pe ON pe.id=f.person WHERE pe.name IS NOT NULL AND instr(fold(pe.name),$q${index})>0))`);
+    });
+  }
+  const filter = conditions.join(' AND ');
+  const count = db
+    .prepare(`SELECT count(*) AS count FROM photos p WHERE ${filter}`)
+    .get(values).count;
+  const order =
+    scope === 'series'
+      ? '(p.series_pick=0),p.series_pick,' + ranking
+      : query.sort === 'size'
+        ? 'p.size DESC,p.id DESC'
+        : query.sort === 'low'
+          ? 'p.score ASC,p.id DESC'
+          : query.sort === 'score'
+            ? ranking
+            : query.sort === 'old'
+              ? "coalesce(p.taken,'') ASC,p.id ASC"
+              : "coalesce(p.taken,'') DESC,p.id DESC";
+  const limit = Math.min(720, Math.max(1, Number.parseInt(query.limit, 10) || 72));
+  const offset = Math.min(
+    Number.MAX_SAFE_INTEGER,
+    Math.max(0, Number.parseInt(query.offset, 10) || 0),
+  );
+  const items = db
+    .prepare(
+      `SELECT ${selected} FROM photos p WHERE ${filter} ORDER BY ${order} LIMIT $limit OFFSET $offset`,
+    )
+    .all({ ...values, limit, offset });
+  return { items, count };
+}
+
+export function details(db, id) {
+  const row = db
+    .prepare(
+      `
+    SELECT ${selected},p.path,p.facts,p.lat,p.lon,p.media_error,p.analysis_error,p.analysis_model,
+      (SELECT coalesce(custom_title,title) FROM groups WHERE kind='event' AND groups.id=p.event_id) AS event_title
+    FROM photos p WHERE ${visible} AND p.id=?
+  `,
+    )
+    .get(id);
+  if (!row) return null;
+  const facts = row.facts ? JSON.parse(row.facts) : null;
+  return { ...row, facts, category_label: categories[row.category] ?? null };
+}
+
+// Technical shots stay reachable through the original episode and the review queue.
+const eventEligible = `(p.favourite=1 OR p.decision='keep' OR
+  (p.suggested=0 AND p.duplicate_of IS NULL
+  AND coalesce(json_extract(p.facts,'$.selection.purpose'),'memory') != 'record'
+  AND coalesce(${category},'') != 'documents'))`;
+
+export function collections(db, kind) {
+  const base = `${publicPhotos} AND p.media_state='ready' AND coalesce(p.decision,'') != 'discard'`;
+  if (kind === 'person') {
+    return db
+      .prepare(
+        `WITH ranked AS (
+      SELECT f.person AS key,pe.name,p.id cover,f.id face,
+      count(*) OVER(PARTITION BY f.person) count,
+      row_number() OVER(PARTITION BY f.person ORDER BY f.quality DESC,p.id) pos
+      FROM faces f JOIN photos p ON p.id=f.photo JOIN people pe ON pe.id=f.person
+      WHERE ${base} AND p.duplicate_of IS NULL)
+      SELECT key,cover,face,count,coalesce(name,'Человек '||key) title FROM ranked
+      WHERE pos=1 AND (count>=2 OR name IS NOT NULL) ORDER BY name IS NULL,count DESC,key`,
+      )
+      .all();
+  }
+  if (kind === 'category') {
+    const rows = db
+      .prepare(
+        `
+      WITH ranked AS (
+        SELECT ${category} AS key,p.id,
+          count(*) OVER (PARTITION BY ${category}) AS count,
+          row_number() OVER (PARTITION BY ${category} ORDER BY ${ranking}) AS position
+        FROM photos p WHERE ${base} AND ${category} IS NOT NULL
+      )
+      SELECT key,count,id AS cover FROM ranked WHERE position=1 ORDER BY count DESC
+    `,
+      )
+      .all();
+    return rows.map((row) => ({ ...row, title: categories[row.key] }));
+  }
+  if (kind === 'place') {
+    return db
+      .prepare(
+        `
+      SELECT p.country AS key, p.city, coalesce(p.city,p.country) AS title, count(*) AS count, min(p.id) AS cover
+      FROM photos p WHERE ${base} AND p.country IS NOT NULL
+      GROUP BY p.country,p.city ORDER BY p.country, count DESC, p.city
+    `,
+      )
+      .all();
+  }
+  if (kind === 'event') {
+    return db
+      .prepare(
+        `
+      WITH eligible AS (
+        SELECT p.id,p.event_id,p.series_id,p.favourite,p.taken,p.city,p.country,p.lat,p.lon,
+          p.score,p.focus,p.label, ${category} AS theme, json_extract(p.facts,'$.event') AS activity
+        FROM photos p WHERE ${base} AND p.event_id IS NOT NULL AND ${eventEligible}
+      ), ranked AS (
+        SELECT p.*,
+          row_number() OVER (PARTITION BY event_id ORDER BY favourite DESC, ${ranking}) AS position,
+          row_number() OVER (PARTITION BY event_id,coalesce(series_id,-id) ORDER BY favourite DESC, ${ranking}) AS in_series
+        FROM eligible p
+      )
+      SELECT r.event_id AS key, count(*) AS count, min(taken) AS first, max(taken) AS latest,
+        max(CASE WHEN position=1 THEN r.id END) AS cover, max(score) AS score,
+        max(CASE WHEN position=1 THEN city END) AS city, max(country) AS country,
+        avg(lat) AS lat, avg(lon) AS lon,
+        count(*) FILTER (WHERE theme IN ('travel','outdoors')) AS scenic,
+        count(*) FILTER (WHERE theme IN ('friends','family','celebrations','pets')) AS social,
+        count(*) FILTER (WHERE activity != '') AS named,
+        max(favourite) AS favourite,
+        coalesce(g.custom_title,g.title) AS title,g.custom_title AS custom,
+        json_group_array(substr(r.label,1,140) ORDER BY position)
+          FILTER (WHERE in_series=1 AND position<=12 AND r.label IS NOT NULL) AS samples,
+        group_concat(r.id ORDER BY position) FILTER (WHERE in_series=1 AND position<=24) AS picks
+      FROM ranked r JOIN groups g ON g.kind='event' AND g.id=r.event_id
+      GROUP BY r.event_id ORDER BY latest DESC,r.event_id DESC
+    `,
+      )
+      .all();
+  }
+  const field = kind + '_id';
+  return db
+    .prepare(
+      `
+    WITH ranked AS (
+      SELECT p.${field} AS key,p.id,p.taken,p.score,p.city,p.country,
+        row_number() OVER (PARTITION BY p.${field} ORDER BY (p.series_pick=0),p.series_pick,${ranking}) AS position,
+        sum(p.series_pick>0) OVER (PARTITION BY p.${field}) AS picks,
+        count(*) OVER (PARTITION BY p.${field}) AS count,
+        max(p.taken) OVER (PARTITION BY p.${field}) AS latest
+      FROM photos p WHERE ${base} AND p.${field} IS NOT NULL
+    )
+    SELECT r.key,r.count,r.id AS cover,r.score,r.city,r.country,r.latest,r.picks,
+      coalesce(g.custom_title,g.title) AS title
+    FROM ranked r JOIN groups g ON g.kind=? AND g.id=r.key
+    WHERE r.position=1 AND r.count>=? ORDER BY r.latest DESC, r.key DESC
+  `,
+    )
+    .all(kind, 2);
+}

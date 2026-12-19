@@ -1,0 +1,260 @@
+import { distance } from './geography.js';
+import { transaction, visibility } from './db.js';
+
+const minute = 60000;
+
+function hashDistance(left, right) {
+  let bits = left ^ right;
+  let count = 0;
+  while (bits && count <= 13) {
+    bits &= bits - 1n;
+    count++;
+  }
+  return count;
+}
+
+function nearby(left, right) {
+  if (left.lat !== null && right.lat !== null) {
+    return distance(left.lat, left.lon, right.lat, right.lon) <= 12;
+  }
+  return !left.city || !right.city || (left.country === right.country && left.city === right.city);
+}
+
+function similarity(a, b) {
+  if (!a.embedding || !b.embedding) return null;
+  let dot = 0;
+  for (let i = 0; i < a.embedding.length; i++) dot += a.embedding[i] * b.embedding[i];
+  return dot;
+}
+
+function affinity(burst, photo) {
+  const first = burst[0],
+    last = burst.at(-1);
+  const gap = (photo.taken_ms - last.taken_ms) / 1000;
+  if (gap > 120 || photo.taken_ms - first.taken_ms > 6 * minute || !nearby(first, photo)) return 0;
+  if (
+    first.lat != null &&
+    photo.lat != null &&
+    distance(first.lat, first.lon, photo.lat, photo.lon) > 0.35
+  )
+    return 0;
+  const initial = similarity(first, photo);
+  const recent = similarity(last, photo);
+  if (initial !== null && recent !== null) {
+    // Retain a link to the original scene so a slow pan cannot join unrelated subjects.
+    const threshold = gap <= 12 ? 0.78 : gap <= 45 ? 0.83 : 0.89;
+    const best = Math.max(initial, recent);
+    return initial >= 0.7 && best >= threshold ? best * 0.8 + initial * 0.2 - gap / 2000 : 0;
+  }
+  if (
+    gap > 45 ||
+    Math.abs(Math.log(photo.width / photo.height / (last.width / last.height))) > 0.25
+  )
+    return 0;
+  const diff = hashDistance(photo.hash, last.hash);
+  return diff <= 13 && hashDistance(photo.hash, first.hash) <= 13 ? 1 - diff / 64 : 0;
+}
+
+export function choosePicks(rows) {
+  const ranked = rows
+    .filter((p) => !p.duplicate_of && p.decision !== 'discard')
+    .sort(
+      (a, b) =>
+        b.favourite - a.favourite ||
+        a.suggested - b.suggested ||
+        b.score - a.score ||
+        b.focus - a.focus ||
+        a.id - b.id,
+    );
+  if (!ranked.length) return [];
+  const picks = [ranked[0]];
+  const n = Math.min(4, Math.ceil(ranked.length / 5));
+  while (picks.length < n) {
+    let best,
+      top = -Infinity;
+    for (const p of ranked) {
+      if (picks.includes(p) || p.suggested || p.score < Math.max(5.5, ranked[0].score - 1.6))
+        continue;
+      const closest = Math.max(
+        ...picks.map((q) => similarity(p, q) ?? 1 - hashDistance(p.hash, q.hash) / 64),
+      );
+      if (closest >= 0.973) continue;
+      const utility = p.score + Math.min(1.6, (1 - closest) * 9);
+      if (utility > top) {
+        best = p;
+        top = utility;
+      }
+    }
+    if (!best) break;
+    picks.push(best);
+  }
+  return picks;
+}
+
+export function partition(photos) {
+  const duplicates = new Map();
+  for (const photo of photos.toSorted(
+    (a, b) =>
+      Number(a.decision === 'discard') - Number(b.decision === 'discard') ||
+      b.favourite - a.favourite ||
+      a.id - b.id,
+  )) {
+    if (!photo.digest) continue;
+    const key = photo.visible + ':' + photo.digest;
+    const original = duplicates.get(key);
+    if (original) photo.duplicate_of = original.id;
+    else duplicates.set(key, photo);
+  }
+
+  const bursts = [];
+  const events = [];
+  const timed = photos
+    .filter((photo) => photo.taken_ms != null)
+    .toSorted((a, b) => a.taken_ms - b.taken_ms || a.id - b.id);
+  let candidates = [];
+  let event = [];
+  let located;
+  for (const photo of timed) {
+    if (
+      photo.kind === 'photo' &&
+      photo.signature &&
+      photo.decision !== 'discard' &&
+      !photo.duplicate_of &&
+      (photo.visible ?? 0) === 0
+    ) {
+      photo.hash = BigInt('0x' + photo.signature);
+      candidates = candidates.filter((b) => photo.taken_ms - b.at(-1).taken_ms <= 2 * minute);
+      let match,
+        high = 0;
+      for (const burst of candidates) {
+        const value = affinity(burst, photo);
+        if (value > high) {
+          match = burst;
+          high = value;
+        }
+      }
+      if (match) {
+        match.push(photo);
+      } else {
+        const burst = [photo];
+        candidates.push(burst);
+        bursts.push(burst);
+      }
+    }
+
+    const previous = event.at(-1);
+    if (
+      previous &&
+      (photo.taken_ms - previous.taken_ms > 90 * minute ||
+        photo.taken_ms - event[0].taken_ms > 8 * 60 * minute ||
+        (located && !nearby(located, photo)))
+    ) {
+      if (event.length >= 3) events.push(event);
+      event = [];
+      located = null;
+    }
+    event.push(photo);
+    if (!located && (photo.lat !== null || photo.city)) located = photo;
+  }
+  if (event.length >= 3) events.push(event);
+  return { series: bursts.filter((burst) => burst.length >= 2), event: events };
+}
+
+function eventTitle(rows) {
+  const votes = new Map();
+  for (const row of rows) {
+    if (row.visible !== 0 || !row.facts) continue;
+    const title = JSON.parse(row.facts).event;
+    if (!title) continue;
+    const key = title.toLocaleLowerCase('ru').replace(/[.!?]+$/, '');
+    const vote = votes.get(key) ?? { title, weight: 0 };
+    vote.weight += 1 + (row.score ?? 0) / 10;
+    votes.set(key, vote);
+  }
+  const common = [...votes.values()].sort((a, b) => b.weight - a.weight)[0]?.title;
+  const city = rows.find((row) => row.visible === 0 && row.city)?.city;
+  const date = rows.find((row) => row.visible === 0)?.taken?.slice(0, 10);
+  return (
+    common ||
+    [
+      city,
+      date &&
+        new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(
+          new Date(date + 'T00:00:00Z'),
+        ),
+    ]
+      .filter(Boolean)
+      .join(' · ') ||
+    'Событие'
+  );
+}
+
+export function rebuildGroups(db) {
+  const photos = db
+    .prepare(
+      `
+    SELECT p.id, p.kind, p.digest, p.signature, p.width, p.height, p.taken, p.taken_ms,
+      p.lat, p.lon, p.city, p.country, p.series_id, p.event_id,
+      p.facts, p.score,p.focus,p.favourite,p.suggested,p.decision,p.series_pick,p.duplicate_of as old_duplicate,
+      v.embedding, ${visibility} AS visible
+    FROM photos p LEFT JOIN vision v ON v.photo=p.id AND ${visibility}=0
+    WHERE p.present = 1 AND p.available = 1 AND p.media_state = 'ready'
+  `,
+    )
+    .all();
+  for (const p of photos)
+    if (p.embedding)
+      p.embedding = new Float32Array(
+        p.embedding.buffer,
+        p.embedding.byteOffset,
+        p.embedding.byteLength / 4,
+      );
+  const grouped = partition(photos);
+  const picks = new Map();
+  for (const series of grouped.series)
+    choosePicks(series).forEach((p, i) => picks.set(p.id, i + 1));
+  const changed = [];
+  transaction(db, () => {
+    const save = db.prepare(`
+      INSERT INTO groups(kind, id, title) VALUES (?, ?, ?)
+      ON CONFLICT(kind,id) DO UPDATE SET title=excluded.title WHERE groups.title != excluded.title
+    `);
+    for (const [kind, lists] of Object.entries(grouped)) {
+      const field = kind + '_id';
+      const used = new Set();
+      const assigned = new Map();
+      let nextId =
+        db.prepare('SELECT coalesce(max(id), 0) AS id FROM groups WHERE kind = ?').get(kind).id + 1;
+      for (const rows of lists) {
+        const votes = new Map();
+        for (const row of rows) {
+          if (row[field]) votes.set(row[field], (votes.get(row[field]) ?? 0) + 1);
+        }
+        const existing = [...votes].sort((a, b) => b[1] - a[1]).find(([id]) => !used.has(id))?.[0];
+        const id = existing ?? nextId++;
+        used.add(id);
+        save.run(kind, id, kind === 'event' ? eventTitle(rows) : 'Похожие кадры');
+        for (const row of rows) assigned.set(row.id, id);
+      }
+      const update = db.prepare(`UPDATE photos SET ${field} = ? WHERE id = ?`);
+      for (const row of photos) {
+        const id = assigned.get(row.id) ?? null;
+        if (id !== row[field]) {
+          update.run(id, row.id);
+          changed.push(row.id);
+        }
+      }
+    }
+    const updateDuplicate = db.prepare(
+      'UPDATE photos SET duplicate_of = ? WHERE id = ? AND duplicate_of IS NOT ?',
+    );
+    const updatePick = db.prepare('UPDATE photos SET series_pick=? WHERE id=?');
+    for (const row of photos) {
+      const rank = picks.get(row.id) ?? 0;
+      if (row.series_pick !== rank) updatePick.run(rank, row.id);
+      const id = row.duplicate_of ?? null;
+      if (row.old_duplicate !== id) updateDuplicate.run(id, row.id, id);
+    }
+  });
+  return changed.length;
+}

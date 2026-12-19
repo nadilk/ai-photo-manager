@@ -1,0 +1,238 @@
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import exifr from 'exifr';
+import sharp from 'sharp';
+import { previewKey } from './db.js';
+import { assertSource } from './files.js';
+
+const execute = promisify(execFile);
+
+export async function sha256(file) {
+  const hash = createHash('sha256');
+  for await (const bytes of createReadStream(file, { highWaterMark: 2 * 1024 * 1024 }))
+    hash.update(bytes);
+  return hash.digest('hex');
+}
+
+export function captureTime(exif, modified, name = '') {
+  let date = exif?.DateTimeOriginal ?? exif?.CreateDate;
+  if (!(date instanceof Date && Number.isFinite(date.valueOf()))) {
+    const stamp =
+      /^(?:IMG[_-]|VID[_-])?(20\d{2})(\d{2})(\d{2})[_-](\d{2})(\d{2})(\d{2})(?!\d)/i.exec(name);
+    if (stamp) {
+      const [, y, m, d, h, min, s] = stamp.map(Number);
+      const parsed = new Date(y, m - 1, d, h, min, s);
+      if (parsed.getMonth() === m - 1 && parsed.getDate() === d && h < 24 && min < 60 && s < 60)
+        date = parsed;
+    }
+  }
+  const valid = date instanceof Date && Number.isFinite(date.valueOf());
+  if (!valid) return { taken: new Date(modified).toISOString().slice(0, 19), taken_ms: null };
+  const local = new Date(date.valueOf() - date.getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 19);
+  const offset = exif?.OffsetTimeOriginal;
+  const offsetTime =
+    typeof offset === 'string' && /^[+-]\d{2}:\d{2}$/.test(offset)
+      ? Date.parse(local + offset)
+      : NaN;
+  return { taken: local, taken_ms: Number.isFinite(offsetTime) ? offsetTime : date.valueOf() };
+}
+
+export function geoFields(gps, locate) {
+  const lat = gps?.latitude ?? null;
+  const lon = gps?.longitude ?? null;
+  const { country = null, city = null } =
+    lat === null || lon === null ? {} : (locate?.(lat, lon) ?? {});
+  return { lat, lon, country, city, geo_state: lat === null || lon === null || locate ? 2 : 1 };
+}
+
+export async function readGps(photo) {
+  return photo.kind === 'photo' ? exifr.gps(photo.path).catch(() => null) : null;
+}
+
+// A small gradient fingerprint compares framing despite JPEG re-encoding.
+async function fingerprint(input) {
+  const pixels = await sharp(input).resize(9, 8, { fit: 'fill' }).greyscale().raw().toBuffer();
+  let hash = 0n;
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 8; x++) {
+      hash = (hash << 1n) | BigInt(pixels[y * 9 + x] > pixels[y * 9 + x + 1]);
+    }
+  }
+  return hash.toString(16).padStart(16, '0');
+}
+
+async function detailDensity(input) {
+  const { data, info } = await sharp(input)
+    .resize(224, 224, { fit: 'inside' })
+    .greyscale()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  let sum = 0;
+  for (let y = 1; y < info.height - 1; y++) {
+    for (let x = 1; x < info.width - 1; x++) {
+      const i = y * info.width + x;
+      const laplacian =
+        4 * data[i] - data[i - 1] - data[i + 1] - data[i - info.width] - data[i + info.width];
+      sum += laplacian ** 2;
+    }
+  }
+  return sum / Math.max(1, (info.width - 2) * (info.height - 2));
+}
+
+export function sampleTimes(duration) {
+  if (!duration) return [0, 2, 10, 30];
+  const count = duration < 1 ? 2 : duration < 8 ? 3 : duration < 30 ? 4 : duration < 90 ? 6 : 8;
+  return Array.from({ length: count }, (_, i) =>
+    Number((duration * (0.05 + (0.9 * i) / (count - 1))).toFixed(3)),
+  );
+}
+
+async function videoInfo(ffmpeg, file) {
+  const { stderr } = await execute(ffmpeg, ['-nostdin', '-hide_banner', '-i', file], {
+    windowsHide: true,
+    timeout: 15000,
+  }).catch((error) => {
+    if (!error.stderr) throw error;
+    return error;
+  });
+  const time = /Duration: (\d+):(\d+):([\d.]+)/.exec(stderr);
+  const duration = time ? Number(time[1]) * 3600 + Number(time[2]) * 60 + Number(time[3]) : null;
+  const created = /creation_time\s*:\s*(\S+)/.exec(stderr)?.[1];
+  const codec = /Video: (\w+)/.exec(stderr)?.[1] ?? null;
+  return { duration, created, codec };
+}
+
+async function videoFrame(ffmpeg, file, position, side = 1280) {
+  if (!ffmpeg) throw new Error('Для видео укажите путь к FFmpeg в FFMPEG_PATH.');
+  const { stdout } = await execute(
+    ffmpeg,
+    [
+      '-nostdin',
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-threads',
+      '2',
+      '-ss',
+      String(position),
+      '-i',
+      file,
+      '-map',
+      '0:v:0',
+      '-frames:v',
+      '1',
+      '-vf',
+      `scale='min(${side},iw)':'min(${side},ih)':force_original_aspect_ratio=decrease`,
+      '-f',
+      'image2pipe',
+      '-vcodec',
+      'mjpeg',
+      'pipe:1',
+    ],
+    { windowsHide: true, encoding: 'buffer', timeout: 30000, maxBuffer: 8 * 1024 * 1024 },
+  );
+  return stdout.length ? stdout : null;
+}
+
+async function writePreview(file, bytes) {
+  const temp = file + '.tmp';
+  try {
+    await writeFile(temp, bytes);
+    await rename(temp, file);
+  } finally {
+    await rm(temp, { force: true });
+  }
+}
+
+export async function prepareMedia(photo, { previews, ffmpeg, locate }) {
+  await assertSource(photo);
+  const video = photo.kind === 'video';
+  const infoVideo = video ? await videoInfo(ffmpeg, photo.path) : null;
+  const input = video
+    ? ((await videoFrame(ffmpeg, photo.path, sampleTimes(infoVideo.duration)[0])) ??
+      (await videoFrame(ffmpeg, photo.path, 0)))
+    : photo.path;
+  if (!input) throw new Error('В видео не найден кадр.');
+  const decode = (failOn) =>
+    sharp(input, { failOn })
+      .rotate()
+      .flatten({ background: '#121319' })
+      .toColourspace('srgb')
+      .resize(1440, 1440, { fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: 86 })
+      .toBuffer({ resolveWithObject: true });
+  let truncated = 0;
+  const { info, data: preview } = await decode('error').catch((error) => {
+    if (video || !error.message.includes('premature end of JPEG image')) throw error;
+    truncated = 1;
+    return decode('none');
+  });
+  const thumb = await sharp(preview)
+    .resize(560, 560, { fit: 'inside', withoutEnlargement: true })
+    .webp({ quality: 80 })
+    .toBuffer();
+  const [exif, gps, meta, digest, signature, focus] = await Promise.all([
+    video
+      ? { CreateDate: infoVideo.created ? new Date(infoVideo.created) : null }
+      : exifr
+          .parse(input, { pick: ['DateTimeOriginal', 'CreateDate', 'OffsetTimeOriginal'] })
+          .catch(() => null),
+    readGps(photo),
+    sharp(input, { failOn: truncated ? 'none' : 'error' }).metadata(),
+    sha256(photo.path),
+    fingerprint(thumb),
+    detailDensity(thumb),
+  ]);
+  const key = path.join(previews, previewKey(photo));
+  await Promise.all([writePreview(key + '.jpg', preview), writePreview(key + '.webp', thumb)]);
+  return {
+    ...captureTime(exif, photo.modified, photo.name),
+    ...geoFields(gps, locate),
+    digest,
+    truncated,
+    duration: infoVideo?.duration ?? null,
+    codec: infoVideo?.codec ?? null,
+    signature,
+    focus,
+    width: meta.autoOrient?.width ?? info.width,
+    height: meta.autoOrient?.height ?? info.height,
+  };
+}
+
+export async function sampleVideo(photo, ffmpeg, signal) {
+  await assertSource(photo, signal);
+  const images = [],
+    times = [];
+  for (const t of sampleTimes(photo.duration)) {
+    signal.throwIfAborted();
+    const frame = await videoFrame(ffmpeg, photo.path, t, 448);
+    if (frame) {
+      images.push(frame.toString('base64'));
+      times.push(t);
+    } else if (!photo.duration) break;
+  }
+  if (!images.length || (photo.duration && times.length < 2 && photo.duration > 1))
+    throw new Error('Не удалось получить кадры по длительности ролика.');
+  return { images, times };
+}
+
+export async function modelImages(photo, previews) {
+  const key = path.join(previews, previewKey(photo));
+  const buffers = [await readFile(key + '.jpg')];
+  return Promise.all(
+    buffers.map(async (buffer) =>
+      (
+        await sharp(buffer)
+          .resize(896, 896, { fit: 'inside', withoutEnlargement: true })
+          .jpeg({ quality: 86 })
+          .toBuffer()
+      ).toString('base64'),
+    ),
+  );
+}

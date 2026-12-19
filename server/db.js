@@ -1,0 +1,119 @@
+import { DatabaseSync } from 'node:sqlite';
+
+export const visibility = 'coalesce(p.manual_private, p.private, -1)';
+
+export function openDatabase(file) {
+  const db = new DatabaseSync(file);
+  db.exec(`
+    PRAGMA journal_mode=WAL;
+    PRAGMA busy_timeout=5000;
+    PRAGMA foreign_keys=ON;
+    CREATE TABLE IF NOT EXISTS sources (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      path TEXT NOT NULL UNIQUE,
+      scanned_at INTEGER,
+      warning TEXT
+    );
+    CREATE TABLE IF NOT EXISTS photos (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+      path TEXT NOT NULL,
+      name TEXT NOT NULL,
+      size INTEGER NOT NULL,
+      modified INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      available INTEGER NOT NULL DEFAULT 1,
+      present INTEGER NOT NULL DEFAULT 1,
+      media_state TEXT NOT NULL DEFAULT 'pending',
+      analysis_state TEXT NOT NULL DEFAULT 'pending',
+      media_error TEXT,
+      analysis_error TEXT,
+      width INTEGER, height INTEGER,
+      taken TEXT, taken_ms INTEGER, lat REAL, lon REAL,
+      country TEXT, city TEXT,
+      geo_state INTEGER NOT NULL DEFAULT 0,
+      digest TEXT, signature TEXT, focus REAL,
+      facts TEXT, label TEXT, category TEXT, analysis_model TEXT,
+      private INTEGER, score REAL, suggested INTEGER NOT NULL DEFAULT 0,
+      duplicate_of INTEGER, series_id INTEGER, event_id INTEGER,
+      favourite INTEGER NOT NULL DEFAULT 0,
+      manual_private INTEGER, manual_category TEXT, decision TEXT,
+      UNIQUE(source_id, path)
+    );
+    CREATE INDEX IF NOT EXISTS photos_media_queue ON photos(media_state, present, available, id);
+    CREATE INDEX IF NOT EXISTS photos_model_queue ON photos(analysis_state, media_state, present, id);
+    CREATE INDEX IF NOT EXISTS photos_date ON photos(taken_ms DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS photos_groups ON photos(series_id, event_id);
+    CREATE INDEX IF NOT EXISTS photos_events ON photos(event_id);
+    CREATE INDEX IF NOT EXISTS photos_digest ON photos(digest);
+    CREATE INDEX IF NOT EXISTS photos_prepare ON photos(kind,modified DESC,id DESC) WHERE media_state='pending' AND present=1 AND available=1;
+    CREATE INDEX IF NOT EXISTS photos_infer ON photos(kind,taken DESC,id DESC) WHERE analysis_state='pending' AND media_state='ready' AND present=1 AND available=1;
+    CREATE TABLE IF NOT EXISTS groups (
+      kind TEXT NOT NULL, id INTEGER NOT NULL, title TEXT NOT NULL, custom_title TEXT,
+      PRIMARY KEY(kind, id)
+    );
+    CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS vision (
+      photo INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+      embedding BLOB, faces_done INTEGER NOT NULL DEFAULT 0, error TEXT
+    );
+    CREATE TABLE IF NOT EXISTS people (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT);
+    CREATE TABLE IF NOT EXISTS faces (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      photo INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+      person INTEGER REFERENCES people(id), x REAL,y REAL,w REAL,h REAL,quality REAL,vector BLOB NOT NULL,
+      UNIQUE(photo,person)
+    );
+    CREATE INDEX IF NOT EXISTS by_person ON faces(person,photo);
+    CREATE TRIGGER IF NOT EXISTS clear_vision AFTER UPDATE OF size,modified ON photos
+    WHEN OLD.size != NEW.size OR OLD.modified != NEW.modified BEGIN
+      DELETE FROM vision WHERE photo=NEW.id;
+      DELETE FROM faces WHERE photo=NEW.id;
+    END;
+    CREATE TABLE IF NOT EXISTS story_titles (
+      key TEXT PRIMARY KEY, signature TEXT, title TEXT, manual TEXT
+    );
+  `);
+  const columns = new Set(
+    db
+      .prepare('PRAGMA table_info(photos)')
+      .all()
+      .map(({ name }) => name),
+  );
+  if (!columns.has('geo_state'))
+    db.exec('ALTER TABLE photos ADD COLUMN geo_state INTEGER NOT NULL DEFAULT 0');
+  if (!columns.has('analysis_model')) db.exec('ALTER TABLE photos ADD COLUMN analysis_model TEXT');
+  if (!columns.has('series_pick'))
+    db.exec('ALTER TABLE photos ADD COLUMN series_pick INTEGER NOT NULL DEFAULT 0');
+  if (!columns.has('duration')) db.exec('ALTER TABLE photos ADD COLUMN duration REAL');
+  if (!columns.has('codec')) db.exec('ALTER TABLE photos ADD COLUMN codec TEXT');
+  if (!columns.has('truncated'))
+    db.exec('ALTER TABLE photos ADD COLUMN truncated INTEGER NOT NULL DEFAULT 0');
+  return db;
+}
+
+export function transaction(db, operation) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = operation();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+export function getSetting(db, key, fallback) {
+  return db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? fallback;
+}
+
+export function setSetting(db, key, value) {
+  db.prepare(
+    'INSERT INTO settings VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+  ).run(key, value);
+}
+
+export function previewKey({ id, size, modified }) {
+  return `${id}-${size}-${modified}`;
+}

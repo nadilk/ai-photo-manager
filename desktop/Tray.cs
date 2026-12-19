@@ -1,0 +1,207 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Net.Http;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+[assembly: System.Reflection.AssemblyTitle("AI Photo Manager")]
+[assembly: System.Reflection.AssemblyProduct("AI Photo Manager")]
+[assembly: System.Reflection.AssemblyVersion("2.1.0.0")]
+
+namespace PhotoManager
+{
+    sealed class Tray : ApplicationContext
+    {
+        const string Name = "AI Photo Manager";
+        const string Address = "http://127.0.0.1:4318/";
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        const string Prefix = @"Local\AIPhotoManager-4318-";
+        readonly HttpClient api = new HttpClient(new HttpClientHandler { UseProxy = false }) {
+            BaseAddress = new Uri(Address), Timeout = TimeSpan.FromSeconds(6)
+        };
+        readonly NotifyIcon icon;
+        readonly ContextMenuStrip menu = new ContextMenuStrip();
+        readonly ToolStripMenuItem progress = new ToolStripMenuItem("Запуск…") { Enabled = false };
+        readonly ToolStripMenuItem pause = new ToolStripMenuItem("Приостановить анализ") { Enabled = false };
+        readonly ToolStripMenuItem startup = new ToolStripMenuItem("Запускать при входе в Windows");
+        readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 300 };
+        readonly EventWaitHandle show, stop;
+        readonly Runtime runtime;
+        DateTime nextPoll = DateTime.MinValue;
+        DateTime nextModelCheck = DateTime.MinValue;
+        bool ready, opening, busy, paused, closing;
+
+        sealed class State
+        {
+            public int total {get;set;}
+            public int analyzed {get;set;}
+            public bool paused {get;set;}
+            public string issue {get;set;}
+        }
+
+        [STAThread]
+        static int Main(string[] args)
+        {
+            bool background = Array.IndexOf(args, "--background") >= 0;
+            bool quit = Array.IndexOf(args, "--exit") >= 0;
+            bool first;
+            using (var mutex = new Mutex(true, Prefix + "Instance", out first))
+            using (var openEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Prefix + "Show"))
+            using (var exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Prefix + "Exit")) {
+                if (!first) {
+                    if (quit) {
+                        exitEvent.Set();
+                        try { return mutex.WaitOne(15000) ? 0 : 1; }
+                        catch (AbandonedMutexException) { return 0; }
+                    }
+                    if (!background) openEvent.Set();
+                    return 0;
+                }
+                if (quit) return 0;
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                try {
+                    using (var runtime = new Runtime()) {
+                        runtime.Start();
+                        using (var tray = new Tray(runtime, openEvent, exitEvent, !background))
+                            Application.Run(tray);
+                    }
+                } catch (Exception e) {
+                    MessageBox.Show(e.Message, Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return 1;
+                } finally { mutex.ReleaseMutex(); }
+                return 0;
+            }
+        }
+
+        Tray(Runtime services, EventWaitHandle openEvent, EventWaitHandle exitEvent, bool launch)
+        {
+            runtime = services;
+            show = openEvent;
+            stop = exitEvent;
+            opening = launch;
+            menu.ShowImageMargin = false;
+            menu.ShowCheckMargin = true;
+            var open = menu.Items.Add("Открыть " + Name, null, (s,e) => Open(""));
+            open.Font = new Font(menu.Font, FontStyle.Bold);
+            menu.Items.Add("На разбор", null, (s,e) => Open("#view=review"));
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(progress);
+            menu.Items.Add(pause);
+            pause.Click += async (s,e) => await ToggleAnalysis();
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(startup);
+            menu.Opening += (s,e) => {
+                startup.Checked = Registry.GetValue(@"HKEY_CURRENT_USER\" + RunKey, Name, null) != null;
+                nextPoll = DateTime.MinValue;
+            };
+            startup.Click += (s,e) => {
+                try {
+                    using (var key = Registry.CurrentUser.CreateSubKey(RunKey)) {
+                        if (startup.Checked) key.DeleteValue(Name, false);
+                        else key.SetValue(Name, "\"" + Application.ExecutablePath + "\" --background");
+                    }
+                } catch (Exception ex) { Report(ex.Message); }
+            };
+            menu.Items.Add("Выход и остановка сервера", null, (s,e) => ExitThread());
+            icon = new NotifyIcon {
+                Text = Name, Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath),
+                ContextMenuStrip = menu, Visible = true
+            };
+            icon.MouseClick += (s,e) => { if (e.Button == MouseButtons.Left) Open(""); };
+            timer.Tick += async (s,e) => {
+                if (stop.WaitOne(0)) { ExitThread(); return; }
+                if (show.WaitOne(0)) Open("");
+                if (busy || DateTime.UtcNow < nextPoll) return;
+                if (!runtime.Active) {
+                    progress.Text = "Сервер остановлен";
+                    ready = false;
+                    pause.Enabled = false;
+                    nextPoll = DateTime.UtcNow.AddSeconds(20);
+                    try { runtime.Start(); } catch (Exception ex) { runtime.Log(ex.Message); }
+                    return;
+                }
+                await Refresh();
+            };
+            timer.Start();
+        }
+
+        void Report(string message)
+        {
+            if (!closing) icon.ShowBalloonTip(4000, Name, message, ToolTipIcon.Warning);
+        }
+
+        void Open(string hash)
+        {
+            if (!ready || !runtime.Active) { opening = true; nextPoll = DateTime.MinValue; return; }
+            try { Process.Start(new ProcessStartInfo(Address + hash) { UseShellExecute = true }); }
+            catch (Exception e) { Report(e.Message); }
+        }
+
+        async Task Refresh()
+        {
+            busy = true;
+            try {
+                var json = await api.GetStringAsync("api/status");
+                if (closing) return;
+                var state = new JavaScriptSerializer().Deserialize<State>(json);
+                ready = true;
+                paused = state.paused;
+                pause.Enabled = true;
+                pause.Text = paused ? "Продолжить анализ" : "Приостановить анализ";
+                string label = paused ? "Пауза" : state.issue != null ? "Ожидание модели" : "Обработано";
+                progress.Text = String.Format("{0} · {1:N0} / {2:N0}", label, state.analyzed, state.total);
+                icon.Text = Name + "\n" + progress.Text;
+                if (state.issue != null && DateTime.UtcNow > nextModelCheck) {
+                    runtime.EnsureModel();
+                    nextModelCheck = DateTime.UtcNow.AddMinutes(1);
+                }
+                if (opening) { opening = false; Open(""); }
+            } catch (Exception ex) {
+                if (closing) return;
+                if (ready) runtime.Log(ex.Message);
+                ready = false;
+                pause.Enabled = false;
+                progress.Text = "Подключение к серверу…";
+            } finally {
+                nextPoll = DateTime.UtcNow.AddSeconds(ready ? 10 : 1);
+                busy = false;
+            }
+        }
+
+        async Task ToggleAnalysis()
+        {
+            pause.Enabled = false;
+            try {
+                var json = "{\"action\":\"" + (paused ? "resume" : "pause") + "\"}";
+                using (var body = new StringContent(json, Encoding.UTF8, "application/json"))
+                using (var result = await api.PostAsync("api/control", body)) result.EnsureSuccessStatusCode();
+            } catch (Exception e) { Report(e.Message); }
+            nextPoll = DateTime.MinValue;
+        }
+
+        protected override void ExitThreadCore()
+        {
+            closing = true;
+            timer.Stop();
+            icon.Visible = false;
+            base.ExitThreadCore();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) {
+                timer.Dispose();
+                icon.Dispose();
+                menu.Dispose();
+                api.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+}

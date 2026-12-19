@@ -1,0 +1,112 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, writeFile, rm, stat, rename, readFile, utimes } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { openDatabase } from '../server/db.js';
+import { partition, choosePicks } from '../server/groups.js';
+import { sampleTimes, sha256, captureTime } from '../server/media.js';
+import { applySelection } from '../server/selection.js';
+import { reviewBatch } from '../server/review.js';
+import { listPhotos, collections } from '../server/catalog.js';
+
+test('a longer burst tolerates reframing but separates scene changes and distant locations', () => {
+  const rows = Array.from({ length: 10 }, (_, i) => ({
+    id: i + 1,
+    kind: 'photo',
+    width: i % 2 ? 720 : 1280,
+    height: i % 2 ? 1280 : 720,
+    score: 9 - i / 10,
+    focus: 45,
+    taken_ms: 10000 * i,
+    lat: 41,
+    lon: i === 9 ? 13 : 12,
+    signature: i % 2 ? 'ffffffffffffffff' : '0000000000000000',
+    embedding: i === 8 ? [0, 0, 1] : i % 2 ? [0.91, 0.415, 0] : [1, 0, 0],
+  }));
+  const { series } = partition(rows);
+  assert.equal(series.length, 1);
+  assert.equal(series[0].length, 8);
+  assert.deepEqual(
+    choosePicks(series[0]).map((x) => x.id),
+    [1, 2],
+  );
+  assert.equal(captureTime(undefined, 0, '20261101_145830.jpg').taken, '2026-11-01T14:58:30');
+});
+
+test('video samples cover the ending and a sensitive observation cannot be overruled by a public frame', () => {
+  const times = sampleTimes(180);
+  assert.ok(times.length >= 4 && times[0] < 20 && times.at(-1) > 160);
+  const base = { kind: 'video', score: 7, category: 'travel', facts: '{"privacy":"private"}' };
+  assert.equal(
+    applySelection(
+      base,
+      { attire: 'swimwear', setting: 'waterfront', purpose: 'memory' },
+      'test',
+      'bathing',
+    ).private,
+    1,
+  );
+});
+
+test('people search and portraits exclude hidden photos, pending media and discarded shots', () => {
+  const db = openDatabase(':memory:');
+  try {
+    db.function('fold', (s) => s.toLowerCase());
+    db.exec(`INSERT INTO sources(path) VALUES('local');
+ INSERT INTO people(name) VALUES('Оля');
+ INSERT INTO photos(source_id,path,name,kind,size,modified,private,decision,media_state)
+ SELECT 1,key,key,'photo',20,1,value,CASE WHEN key=4 THEN 'discard' END,'ready'
+ FROM json_each('[0,1,null,0,0]');
+ INSERT INTO faces(photo,person,quality,vector) SELECT id,1,id,X'00' FROM photos;`);
+    const people = collections(db, 'person');
+    assert.equal(people[0].cover, 4);
+    assert.equal(people[0].count, 2);
+    assert.deepEqual(
+      listPhotos(db, { scope: 'person', key: 1, q: 'ОЛЯ' }).items.map((p) => p.id),
+      [4, 1],
+    );
+  } finally {
+    db.close();
+  }
+});
+
+test('recycling requires an explicit second decision and rejects content replacement at the same path', async () => {
+  const folder = await mkdtemp(path.join(tmpdir(), 'album-check-'));
+  const db = openDatabase(':memory:');
+  try {
+    const file = path.join(folder, 'test[1].jpg');
+    await writeFile(file, 'original');
+    const modified = Math.trunc((await stat(file)).mtimeMs);
+    db.prepare('insert into sources(path) values(?)').run(folder);
+    db.prepare(
+      `insert into photos(source_id,path,name,size,modified,kind,media_state,private,digest)
+ values(1,?,'test',8,?,'photo','ready',0,?)`,
+    ).run(file, modified, await sha256(file));
+    const item = { id: 1, size: 8, modified, decision: null };
+    const request = { items: [item], action: 'recycle', confirm: 'windows-recycle' };
+    let calls = 0;
+    const simulate = async ([src], options) => {
+      assert.equal(options.glob, false);
+      calls++;
+      await rename(src, src + '.staged');
+    };
+    await assert.rejects(reviewBatch(db, request, 0, simulate));
+    await reviewBatch(db, { ...request, action: 'discard' }, 0, simulate);
+    item.decision = 'discard';
+    await assert.rejects(reviewBatch(db, { ...request, confirm: '' }, 0, simulate));
+    await assert.rejects(reviewBatch(db, request, 1, simulate));
+    await writeFile(file, 'modified');
+    await utimes(file, new Date(modified), new Date(modified));
+    assert.equal((await reviewBatch(db, request, 0, simulate)).changed, 0);
+    assert.equal(calls, 0);
+    await writeFile(file, 'original');
+    await utimes(file, new Date(modified), new Date(modified));
+    assert.equal((await reviewBatch(db, request, 0, simulate)).changed, 1);
+    assert.equal(await readFile(file + '.staged', 'utf8'), 'original');
+    assert.equal(listPhotos(db, { scope: 'discarded' }).count, 0);
+  } finally {
+    db.close();
+    await rm(folder, { recursive: true, force: true });
+  }
+});
