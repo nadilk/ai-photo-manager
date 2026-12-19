@@ -4,17 +4,19 @@ import { ambiguousTopics, topicsFor } from './topics.js';
 // filtered tags would lose evidence and could make a past rejection permanent.
 function observation(row, facts) {
   const [primary, ...extras] = facts.observedTopics ?? [row.category, ...(facts.extraTopics ?? [])];
-  const topics = topicsFor(primary, row.label, extras, facts.pose, facts.topicChecks);
+  const pose = row.kind === 'video' ? 'not_posed' : facts.pose;
+  const topics = topicsFor(primary, row.label, extras, pose, facts.topicChecks);
   return {
     primary,
     extras,
+    pose,
     topics,
     pending: ambiguousTopics(topics, row.label, facts.topicChecks),
   };
 }
 
 export function refreshTopics(db) {
-  const rows = db.prepare(`SELECT id, category, label, facts, topics FROM photos
+  const rows = db.prepare(`SELECT id, kind, category, label, facts, topics FROM photos
     WHERE analysis_state='ready' AND label IS NOT NULL AND category IS NOT NULL AND facts IS NOT NULL`);
   const queue = db.prepare(`UPDATE photos SET analysis_state='retry',
     facts=json_set(facts,'$.pendingTopics',1) WHERE id=?`);
@@ -38,13 +40,13 @@ export function refreshTopics(db) {
 
 export async function refineTopics(row, check) {
   const facts = JSON.parse(row.facts);
-  const { primary, extras, pending } = observation(row, facts);
+  const { primary, extras, pose, pending } = observation(row, facts);
   if (!pending.length && !facts.pendingTopics) return row;
   facts.topicChecks ??= {};
   for (const topic of pending) facts.topicChecks[topic] = await check(topic);
   delete facts.pendingTopics;
   facts.observedTopics = [primary, ...extras];
-  const [category, ...other] = topicsFor(primary, row.label, extras, facts.pose, facts.topicChecks);
+  const [category, ...other] = topicsFor(primary, row.label, extras, pose, facts.topicChecks);
   facts.extraTopics = other;
   let label = row.label;
   if (facts.topicChecks.food === 'cleaning') {

@@ -5,6 +5,7 @@ import { completeAnimalSequence, topicsFor } from '../server/topics.js';
 import { upgradeObservations } from '../server/upgrade-observations.js';
 import { refineTopics, commitTopicReview } from '../server/topic-review.js';
 import { rebuildGroups } from '../server/groups.js';
+import { modelResult } from '../server/model.js';
 
 function card(label, category, ...extraTopics) {
   return {
@@ -20,6 +21,79 @@ function card(label, category, ...extraTopics) {
 }
 
 const topics = (row) => [row.category, ...JSON.parse(row.facts).extraTopics];
+
+test('video quality cannot create a portrait tag without evidence of a pose', () => {
+  const clip = {
+    caption: 'Люди смотрят на фейерверк',
+    event: '',
+    privacy: 'public',
+    category: 'celebrations',
+    extraTopics: [],
+    portrait: 'clear',
+    issues: [],
+    scores: { moment: 7, sharpness: 6, lighting: 6, composition: 7 },
+  };
+  assert.deepEqual(topics(modelResult(clip, 'video')), ['celebrations']);
+  assert.ok(
+    topics(modelResult({ ...clip, caption: 'Селфи на празднике' }, 'video')).includes('portraits'),
+  );
+  assert.ok(
+    topics(modelResult({ ...clip, caption: 'Пара позирует перед камерой' }, 'video')).includes(
+      'portraits',
+    ),
+  );
+  assert.ok(
+    topics(modelResult({ ...clip, extraTopics: ['portraits'] }, 'video')).includes('portraits'),
+  );
+  assert.ok(topics(modelResult(clip, 'photo')).includes('portraits'));
+});
+
+test('ambiguous celebrations need independent visual support, clear occasions avoid an extra pass', async () => {
+  const holiday = card('Селфи на пляже', 'celebrations', 'outdoors');
+  const calls = [];
+  const verified = await refineTopics(holiday, async (key) => {
+    calls.push(key);
+    return key === 'celebrations' ? 'ordinary' : 'outdoors';
+  });
+  assert.deepEqual(calls, ['celebrations', 'outdoors']);
+  assert.deepEqual(topics(verified), ['outdoors', 'portraits']);
+  assert.deepEqual(JSON.parse(verified.facts).observedTopics, ['celebrations', 'outdoors']);
+  assert.equal(await refineTopics(verified, assert.fail), verified);
+  const crowd = card('Группа взрослых за столом', 'celebrations');
+  assert.deepEqual(topics(await refineTopics(crowd, async () => 'celebration')), [
+    'celebrations',
+    'together',
+  ]);
+  for (const label of ['Наземный фейерверк', 'Дети на дне рождения', 'Свадьба']) {
+    const event = card(label, 'celebrations');
+    assert.equal(await refineTopics(event, assert.fail), event);
+  }
+});
+
+test('stored video tags follow the same pose rules after upgrade and secondary review', async (t) => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  setSetting(db, 'catalogRules', '4');
+  db.exec(`INSERT INTO sources(path) VALUES('library');
+    INSERT INTO photos(source_id,path,name,kind,size,modified,media_state,analysis_state,
+    label,category,topics,facts,private,decision,personal,score)
+    VALUES(1,'x','x','video',1,2,'ready','ready','Люди на улице','celebrations',
+    '["celebrations","portraits"]','{"observedTopics":["celebrations"],"extraTopics":["portraits"],"pose":"clear","sampleTimes":[1,3,5]}',0,'keep','keep',7)`);
+  upgradeObservations(db);
+  const read = () => db.prepare('SELECT * FROM photos').get();
+  const before = read();
+  assert.equal(before.analysis_state, 'retry');
+  assert.deepEqual(JSON.parse(before.topics), ['celebrations']);
+  const verified = await refineTopics(before, async () => 'ordinary');
+  assert.equal(commitTopicReview(db, before, verified), 1);
+  rebuildGroups(db);
+  const after = read();
+  assert.deepEqual(JSON.parse(after.topics), ['everyday']);
+  assert.deepEqual(JSON.parse(after.facts).sampleTimes, [1, 3, 5]);
+  assert.equal(after.personal, 'keep');
+  assert.equal(after.decision, 'keep');
+  assert.equal(after.score, 7);
+});
 
 test('joint portraits use both subjects regardless of word order or case', () => {
   for (const label of [

@@ -35,11 +35,11 @@ function replayPortrait(row, facts, selection) {
 export function upgradeObservations(db) {
   const key = 'catalogRules';
   const version = getSetting(db, key);
-  if (Number(version) >= 4) return;
+  if (Number(version) >= 5) return;
   if (!version || Number(version) < 2) upgradeSelection(db, version);
   transaction(db, () => {
     refreshTopics(db);
-    setSetting(db, key, '4');
+    setSetting(db, key, '5');
   });
 }
 

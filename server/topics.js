@@ -7,7 +7,7 @@ const animal =
 const imitation =
   /игруш|стату[яиэ]|скульптур|памятник|резинов|плюшев|рисунок|логотип|фигурк|чучел|изображени[ея] |принт|мультфильм|мем\s|мемн/iu;
 const party =
-  /день рождения|дня рождения|юбилей|свадьб|свадеб|именин|новогодн|новый год|выпускн|праздн|торжеств|воздушн\S* шар|со свеч/iu;
+  /(?:день|дн[яею]|дн[её]м) рождения|юбилей|свадьб|свадеб|именин|новогодн|новый год|выпускн|праздн|торжеств|воздушн\S* шар|со свеч|фейерверк|салют/iu;
 const screen =
   /скриншот|снимок экрана|экран[ае]? (?:ноутбука|компьютера|телефона|монитора|смартфона|телевизора)|интерфейс|(?:настройк[аи]|меню|экран|параметры) (?:bios|uefi)\b|рабочий стол windows|окно программы|результаты матча в игре/iu;
 const record = /прейскурант|меню (?:ресторана|кафе|с ценами)|меню .*цен|кассовый чек|квитанци/iu;
@@ -42,6 +42,7 @@ export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
   const topics = inferTopics(category, label, extra, pose).filter(
     (topic) =>
       !(topic === 'animals' && checks.animals === 'none') &&
+      !(topic === 'celebrations' && checks.celebrations === 'ordinary') &&
       !(topic === 'food' && ['cleaning', 'flowers'].includes(checks.food)) &&
       !(topic === 'outdoors' && checks.outdoors === 'backdrop'),
   );
@@ -52,6 +53,8 @@ export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
 // especially on wide shots. Inspect it independently instead of requiring a keyword.
 export function ambiguousTopics(topics, label, checks = {}) {
   const pending = [];
+  if (topics.includes('celebrations') && !party.test(label) && !checks.celebrations)
+    pending.push('celebrations');
   if (topics.includes('food') && !checks.food) pending.push('food');
   if (
     topics.includes('animals') &&
@@ -93,7 +96,7 @@ function inferTopics(category, label, extra, pose) {
   if (/зубн\S+ паст|шампун|косметик|моющ\S+ средств/iu.test(label) && main === 'food')
     main = 'everyday';
   if (
-    /селфи|портрет/iu.test(label) ||
+    /селфи|портрет|позиру(?:ет|ют) (?:перед камерой|для фото)/iu.test(label) ||
     (pose && pose !== 'not_posed' && !['tech', 'food', 'animals'].includes(main))
   )
     tags.add('portraits');
