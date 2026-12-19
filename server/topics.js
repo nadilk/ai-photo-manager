@@ -9,9 +9,8 @@ const imitation =
 const party =
   /день рождения|дня рождения|юбилей|свадьб|свадеб|именин|новогодн|новый год|выпускн|праздн|торжеств|воздушн\S* шар|со свеч/iu;
 const screen =
-  /скриншот|снимок экрана|экран[ае]? (?:ноутбука|компьютера|телефона|монитора|смартфона|телевизора)|интерфейс|настройки bios|рабочий стол windows|окно программы|результаты матча в игре/iu;
-const record =
-  /прейскурант|меню (?:ресторана|кафе|с ценами)|меню .*цен|кассовый чек|квитанци/iu;
+  /скриншот|снимок экрана|экран[ае]? (?:ноутбука|компьютера|телефона|монитора|смартфона|телевизора)|интерфейс|(?:настройк[аи]|меню|экран|параметры) (?:bios|uefi)\b|рабочий стол windows|окно программы|результаты матча в игре/iu;
+const record = /прейскурант|меню (?:ресторана|кафе|с ценами)|меню .*цен|кассовый чек|квитанци/iu;
 const landscape =
   /(?:^|[^а-яё])(?:лес[ауе]?|лесн\S+|пруд\S*|рек[аиуе]|озер\S*|озёр\S*|мор[еяю]|побереж\S*|пляж\S*|гор[ауы]|горн\S+|водопад\S*|вулкан\S*|пейзаж\S*|пол[ея]|долин\S+|скал\S*|роща|парк[аеу]?|деревь\S+|океан\S*|природ\S*|закат\S*|рассвет\S*|пальм\S*|снежн\S+ склон\S*)(?![а-яё])/iu;
 const interior =
@@ -20,7 +19,37 @@ const gathering =
   /(?:^|\s)(?:пара|вдво[её]м|группа (?:друзей|людей|детей|взрослых)|два человека|две девушки|семья|(?:мужчина|парень) и (?:женщина|девушка))(?:\s|[.,]|$)/iu;
 const performance = /концерт|лазерн\S+ шоу|на сцене|сцена с /iu;
 
-export function topicsFor(category, label = '', extra = [], pose) {
+export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
+  const topics = inferTopics(category, label, extra, pose).filter(
+    (topic) =>
+      !(topic === 'animals' && checks.animals === 'none') &&
+      !(topic === 'food' && ['cleaning', 'flowers'].includes(checks.food)) &&
+      !(topic === 'outdoors' && checks.outdoors === 'backdrop'),
+  );
+  return topics.length ? topics : ['everyday'];
+}
+
+// A secondary tag with no matching subject in the caption can be genuine,
+// especially on wide shots. Inspect it independently instead of requiring a keyword.
+export function ambiguousTopics(topics, label, checks = {}) {
+  const pending = [];
+  if (topics.includes('food') && !checks.food) pending.push('food');
+  if (
+    topics.includes('animals') &&
+    !checks.animals &&
+    (topics[0] !== 'animals' || !animal.test(label))
+  )
+    pending.push('animals');
+  if (
+    topics.includes('outdoors') &&
+    !checks.outdoors &&
+    (topics.includes('celebrations') || interior.test(label) || performance.test(label))
+  )
+    pending.push('outdoors');
+  return pending;
+}
+
+function inferTopics(category, label, extra, pose) {
   let main = previousNames[category] ?? category;
   const tags = new Set(extra.filter((key) => Object.hasOwn(categories, key) && key !== 'everyday'));
   // Distinguish the medium from the scene it depicts. A photographed photo
@@ -38,8 +67,7 @@ export function topicsFor(category, label = '', extra = [], pose) {
   if (!party.test(label)) tags.delete('celebrations');
   if (!landscape.test(label)) {
     tags.delete('outdoors');
-    if (main === 'outdoors' && (performance.test(label) || interior.test(label)))
-      main = 'everyday';
+    if (main === 'outdoors' && (performance.test(label) || interior.test(label))) main = 'everyday';
   }
   if (/пруд|дельфин|бассейн/iu.test(label) && !/дворец|храм|город|здани/iu.test(label))
     tags.delete('travel');
@@ -81,12 +109,14 @@ export function completeAnimalSequence(series) {
     if (
       !p.topics ||
       p.manual_category ||
+      p.animalCheck === 'none' ||
       p.topics.includes('animals') ||
       !['everyday', 'outdoors', 'travel', 'together', 'portraits'].includes(p.topics[0])
     )
       continue;
     const nearby = examples.filter((other) => Math.abs(other.taken_ms - p.taken_ms) <= 20000);
-    if (nearby.length >= 2 || (nearby.length && /бассейн|пруд|аквариум|вольер/iu.test(p.label)))
-      p.topics.push('animals');
+    // Time proximity alone is not evidence. A portrait taken after the show
+    // must not inherit wildlife from two neighbouring frames.
+    if (nearby.length && /бассейн|пруд|аквариум|вольер/iu.test(p.label)) p.topics.push('animals');
   }
 }

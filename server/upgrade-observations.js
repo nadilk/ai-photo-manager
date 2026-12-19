@@ -2,6 +2,7 @@ import { getSetting, setSetting, transaction } from './db.js';
 import { topicsFor } from './topics.js';
 import { applySelection, needsFramingCheck, resolvePurpose } from './selection.js';
 import { modelResult } from './model.js';
+import { queueTopicReviews } from './topic-review.js';
 
 function replayPortrait(row, facts, selection) {
   const [category, ...extraTopics] = facts.observedTopics;
@@ -30,11 +31,19 @@ function replayPortrait(row, facts, selection) {
 }
 
 // Replay measured observations through current policy, preserving manual edits,
-// vision data and model evidence. Only unresolved crops need another GPU pass.
+// vision data and model evidence. Schedule only the required visual checks.
 export function upgradeObservations(db) {
   const key = 'catalogRules';
   const version = getSetting(db, key);
-  if (version === '2') return;
+  if (version === '3') return;
+  if (version !== '2') upgradeSelection(db, version);
+  transaction(db, () => {
+    queueTopicReviews(db);
+    setSetting(db, key, '3');
+  });
+}
+
+function upgradeSelection(db, version) {
   const update = db.prepare(
     `UPDATE photos SET topics=?,category=?,score=?,suggested=?,facts=? WHERE id=?`,
   );
@@ -54,7 +63,7 @@ export function upgradeObservations(db) {
         row.category,
         ...(facts.extraTopics ?? []),
       ];
-      const topics = topicsFor(primary, row.label, extras, facts.pose);
+      const topics = topicsFor(primary, row.label, extras, facts.pose, facts.topicChecks);
       facts.observedTopics = [primary, ...extras];
       facts.extraTopics = topics.slice(1);
       row.facts = JSON.stringify(facts);
@@ -93,6 +102,6 @@ export function upgradeObservations(db) {
       )
         retry.run(row.id);
     }
-    setSetting(db, key, '2');
+    setSetting(db, 'catalogRules', '2');
   });
 }

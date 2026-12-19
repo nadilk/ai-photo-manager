@@ -24,6 +24,7 @@ import {
   temporaryPurpose,
 } from './selection.js';
 import { upgradeObservations } from './upgrade-observations.js';
+import { commitTopicReview, refineTopics } from './topic-review.js';
 import { preferenceQueue } from './personal.js';
 import { nameStories, storiesFor } from './stories.js';
 
@@ -440,9 +441,16 @@ async function analyze() {
         }
         const start = Date.now();
         personalBatches = 0;
-        const result = await assessPhoto(photo, name, controller.signal);
+        const topicsOnly =
+          photo.analysis_state === 'retry' && JSON.parse(photo.facts)?.pendingTopics;
+        const result = await assessPhoto(photo, name, controller.signal, topicsOnly);
         controller.signal.throwIfAborted();
         if (status.modelProblem) publish({ modelProblem: null });
+        if (topicsOnly) {
+          commitTopicReview(db, photo, result);
+          queueGroups();
+          continue;
+        }
         recordTime(photo.kind, start);
         completed++;
         sinceVideo = photo.kind === 'video' ? 0 : sinceVideo + 1;
@@ -503,7 +511,7 @@ async function analyze() {
   }
 }
 
-async function assessPhoto(photo, name, signal) {
+async function assessPhoto(photo, name, signal, topicsOnly) {
   if (!photo.facts && photo.digest) {
     const exact = db
       .prepare(
@@ -516,13 +524,18 @@ async function assessPhoto(photo, name, signal) {
     if (exact) return exact;
   }
   const frames = photo.kind === 'video' ? await sampleVideo(photo, ffmpeg, signal) : null;
-  const images = frames?.images ?? (!photo.facts ? await modelImages(photo, previews) : null);
-  const base = photo.facts
+  let images = frames?.images ?? (!photo.facts ? await modelImages(photo, previews) : null);
+  const initial = photo.facts
     ? photo
     : await withRetry(
         (retry) => modelService.analyze(name, images, photo.kind, signal, retry),
         signal,
       );
+  const base = await refineTopics(initial, async (topic) => {
+    images ??= await modelImages(photo, previews);
+    return withRetry(() => modelService.checkTopic(name, images, signal, topic), signal);
+  });
+  if (topicsOnly) return base;
   const samples =
     photo.kind === 'video'
       ? images

@@ -202,6 +202,7 @@ export function rebuildGroups(db) {
         SELECT 1 FROM faces f WHERE f.photo=p.id AND f.w*f.h>=0.06
       ) END AS closeFace,
       json_extract(p.facts,'$.extraTopics') AS extraTopics,
+      json_extract(p.facts,'$.topicChecks.animals') AS animalCheck,
       p.score,p.focus,p.favourite,p.suggested,p.personal,p.album_score,p.for_review,p.decision,p.series_pick,p.duplicate_of as old_duplicate,
       v.embedding, ${visibility} AS visible
     FROM photos p LEFT JOIN vision v ON v.photo=p.id AND ${visibility}=0
