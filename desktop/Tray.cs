@@ -11,7 +11,7 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("AI Photo Manager")]
 [assembly: System.Reflection.AssemblyProduct("AI Photo Manager")]
-[assembly: System.Reflection.AssemblyVersion("2.4.12.0")]
+[assembly: System.Reflection.AssemblyVersion("2.4.13.0")]
 
 namespace PhotoManager
 {

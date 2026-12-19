@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { openDatabase } from '../server/db.js';
+import { openDatabase, setSetting } from '../server/db.js';
+import { upgradeObservations } from '../server/upgrade-observations.js';
+import { refineTopics, commitTopicReview } from '../server/topic-review.js';
 import { listPhotos, details, collections, libraryStatus } from '../server/catalog.js';
 import {
   preferences,
@@ -171,6 +173,53 @@ function library(t) {
     UPDATE photos SET private=1 WHERE id=5;`);
   return db;
 }
+
+test('measured workout results reuse visual evidence without overriding personal choices', async (t) => {
+  const db = library(t);
+  savePrompt(db, 'Показания приборов на разбор, результаты тренировок сохраняй');
+  setSetting(db, 'catalogRules', '12');
+  db.exec(`UPDATE photos SET label='Экран фитнес-трекера с результатами тренировки',
+    personal=CASE id WHEN 3 THEN 'keep' WHEN 4 THEN 'review' ELSE 'default' END;
+    UPDATE photos SET label='Экран тренажёра в зале' WHERE id=2`);
+  upgradeObservations(db);
+  const rows = db.prepare("SELECT * FROM photos WHERE analysis_state='retry' ORDER BY id").all();
+  assert.deepEqual(
+    rows.map((r) => r.id),
+    [1, 2, 3, 4],
+  );
+  for (const row of rows) {
+    const out = await refineTopics(row, (key) => {
+      assert.equal(key, 'workout');
+      return row.id === 2 ? 'other' : 'readout';
+    });
+    assert.equal(commitTopicReview(db, row, out), 1);
+    assert.equal(await refineTopics(out, assert.fail), out);
+  }
+  assert.deepEqual(
+    db
+      .prepare('SELECT personal FROM photos ORDER BY id')
+      .all()
+      .map((r) => r.personal),
+    [null, 'default', 'keep', 'review', 'default'],
+  );
+  assert.deepEqual(JSON.parse(db.prepare('SELECT topics FROM photos WHERE id=1').get().topics), [
+    'screens',
+    'tech',
+  ]);
+  assert.equal(details(db, 3).decision, 'keep');
+  const batch = preferenceQueue(db).next(true);
+  assert.equal(batch.rows[0].workout, 'readout');
+  const ask = async (body) => {
+    if (body.format.properties.matches) return { matches: [] };
+    assert.deepEqual(body.format.properties.evidence.enum, ['', 'Экран фитнес-трекера']);
+    return { action: 'keep', evidence: 'Экран фитнес-трекера' };
+  };
+  assert.deepEqual(await matchPreferences('local', batch, ask, assert.fail), { item0: 'keep' });
+  assert.deepEqual(
+    await matchPreferences('local', { ...batch, prompt: 'Сохраняй портреты' }, ask, assert.fail),
+    { item0: 'default' },
+  );
+});
 
 test('personal advice is local, reversible and subordinate to visibility and human choices', (t) => {
   const db = library(t);

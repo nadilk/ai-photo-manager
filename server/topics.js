@@ -82,6 +82,7 @@ export function needsGroupCheck(label) {
 }
 
 export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
+  if (checks.workout === 'readout') return ['screens', 'tech'];
   const topics = inferTopics(category, label, extra, pose).filter(
     (topic) =>
       !(topic === 'animals' && checks.animals === 'none') &&

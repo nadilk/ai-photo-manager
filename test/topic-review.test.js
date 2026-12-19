@@ -291,6 +291,22 @@ test('physical readings can be found as both display content and equipment', () 
     assert.deepEqual(topicsFor('screens', label, ['tech']), ['screens']);
 });
 
+test('exercise verification skips people, setup screens, existing measurements, videos and private images', async () => {
+  const row = { ...card('Экран тренажёра с результатами', 'screens'), kind: 'photo', private: 0 };
+  for (const variant of [
+    { kind: 'video' },
+    { manual_private: 1 },
+    { label: 'Экран тренажёра показывает 7 км' },
+    { label: 'Ошибка на экране фитнес-трекера' },
+    { label: 'Экран тренажёра с настройками' },
+    { label: 'Селфи в зеркале тренажёра' },
+    { label: 'Скриншот приложения с результатами тренировки' },
+  ]) {
+    const skip = { ...row, ...variant };
+    assert.equal(await refineTopics(skip, assert.fail), skip);
+  }
+});
+
 test('a shared meal or pose establishes a group but an incidental crowd does not', () => {
   for (const label of [
     'Дети едят суп за столом',

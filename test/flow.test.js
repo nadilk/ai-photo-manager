@@ -39,6 +39,7 @@ test(
     let installed = true;
     let vision = true;
     let badCards = 2;
+    let runnerFailures = 0;
     let privacy = 'private';
     const fakeModel = createServer(async (req, res) => {
       for await (const _chunk of req) {
@@ -51,6 +52,11 @@ test(
         );
       if (req.url === '/api/show')
         return res.end(JSON.stringify({ capabilities: vision ? ['vision'] : [] }));
+      if (runnerFailures > 0) {
+        runnerFailures--;
+        res.statusCode = 500;
+        return res.end(JSON.stringify({ error: 'dial tcp: /tokenize timed out' }));
+      }
       if (badCards-- > 0)
         return res.end(JSON.stringify({ done: true, message: { content: '{}' } }));
       res.end(
@@ -174,12 +180,29 @@ test(
       (s) => s.errors === 1,
     );
     assert.match((await json('/errors'))[0].error, /Повторите обработку/);
+    runnerFailures = 2;
     assert.equal((await update('/control', { action: 'retry' })).status, 202);
+    const outage = await until(
+      () => json('/status'),
+      (s) => s.modelProblem === 'runtime',
+    );
+    assert.equal(runnerFailures, 0);
+    assert.equal(outage.errors, 0);
+    assert.equal(outage.analyzed, 0);
+    assert.match(outage.issue, /временно не отвечает/);
+    assert.match(outage.notifications.find((n) => n.urgent).message, /Очередь сохранена/);
+    // Release the worker's backoff. The next isolated failure should recover
+    // in the same call, without another pause or a file error.
+    runnerFailures = 1;
+    await update('/control', { action: 'resume' });
     const ready = await until(
       () => json('/status'),
       (status) => status.analyzed === 1,
     );
     assert.equal(ready.private, 1);
+    assert.equal(ready.modelProblem, null);
+    assert.equal(ready.errors, 0);
+    assert.ok(!ready.notifications.some((n) => n.urgent));
     assert.equal((await json('/photos')).count, 0);
     const restricted = (await json('/photos?scope=private')).items[0];
     assert.equal((await request('/photos/' + restricted.id + '/thumb')).status, 404);

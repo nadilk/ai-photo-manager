@@ -452,7 +452,7 @@ async function analyze() {
           if (personalQueue.commit(photo.batch, result)) queueGroups();
           personalBatches++;
           flushPersonal = false;
-          publish({ personalIssue: false });
+          publish({ personalIssue: false, modelProblem: null });
           continue;
         }
         const start = Date.now();

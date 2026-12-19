@@ -1,6 +1,7 @@
 import { ambiguousTopics, needsGroupCheck, topicsFor } from './topics.js';
 import { needsGlareCheck } from './photo-quality.js';
 import { needsLensCheck } from './video-quality.js';
+import { needsWorkoutCheck } from './instruments.js';
 
 // Count simultaneous foreground faces in separate samples. Alternating
 // close-ups, distant spectators or a single passer-by are insufficient.
@@ -39,6 +40,14 @@ function observation(row, facts) {
   const topics = topicsFor(primary, row.label, extras, pose, facts.topicChecks);
   const isPublic = (row.manual_private ?? row.private) === 0;
   const pending = ambiguousTopics(topics, row.label, facts.topicChecks, isPublic);
+  if (
+    row.kind === 'photo' &&
+    isPublic &&
+    ['screens', 'tech'].includes(primary) &&
+    !facts.topicChecks?.workout &&
+    needsWorkoutCheck(row.label)
+  )
+    pending.push('workout');
   if (
     row.kind === 'photo' &&
     isPublic &&
@@ -124,17 +133,22 @@ export async function refineTopics(row, check) {
 // Keep privacy and manual decisions intact. Invalidate a prompt
 // match only when its input changed. Reject stale GPU responses.
 export function commitTopicReview(db, before, result) {
-  const topics = [result.category, ...JSON.parse(result.facts).extraTopics];
-  const previous = [before.category, ...(JSON.parse(before.facts).extraTopics ?? [])];
+  const after = JSON.parse(result.facts);
+  const prior = JSON.parse(before.facts);
+  const topics = [result.category, ...after.extraTopics];
+  const previous = [before.category, ...(prior.extraTopics ?? [])];
+  const newReading = after.topicChecks?.workout === 'readout' && !prior.topicChecks?.workout;
   return db
     .prepare(
       `UPDATE photos SET analysis_state='ready',analysis_error=NULL,
-    personal=CASE WHEN label=? THEN personal END,label=?,category=?,topics=?,facts=?,score=?
+    personal=CASE WHEN label=? AND NOT (personal='default' AND ?) THEN personal END,
+    label=?,category=?,topics=?,facts=?,score=?
     WHERE id=? AND modified=? AND size=? AND facts=?
     AND analysis_state='retry' AND present AND available`,
     )
     .run(
       result.label,
+      Number(newReading),
       result.label,
       result.category,
       withDynamicTopics(before, previous, topics),

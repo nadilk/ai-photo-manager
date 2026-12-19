@@ -9,3 +9,20 @@ const reading =
 export function hasReadout(label) {
   return (instrument.test(label) || dashboard.test(label)) && reading.test(label);
 }
+
+// The model often describes a results screen without transcribing the
+// values. A device name alone can also be a menu, logo or error dialog.
+export function workoutDisplay(label) {
+  const match = label.match(
+    /(?:экран[ае]?|диспле[йе]|табло) (?:\S+ ){0,2}?(?:фитнес[- ](?:трекер|браслет)|(?:вело)?тренаж[её]р|беговой дорожк|велокомпьютер)[а-яё]*/iu,
+  );
+  return match?.[0];
+}
+
+export function needsWorkoutCheck(label) {
+  return (
+    !!workoutDisplay(label) &&
+    !hasReadout(label) &&
+    !/скриншот|снимок экрана|ошибк|настройк|логотип|прерван|симулятор|в игре/iu.test(label)
+  );
+}
