@@ -753,6 +753,9 @@ progress::-moz-progress-bar {
   font-size: 11px;
 }
 .load-more {
+  min-height: 40px;
+  color: var(--muted);
+  font-size: 13px;
   display: flex;
   justify-content: center;
   margin-top: 25px;

@@ -26,14 +26,80 @@ export function overlap(db, ids) {
   );
 }
 
+function validateSelection(ids, list) {
+  if (
+    !Array.isArray(ids) ||
+    ids.length < 2 ||
+    ids.length > 100 ||
+    new Set(ids).size !== ids.length ||
+    ids.some((key) => !list.some((p) => p.key === key))
+  )
+    throw invalid('Выберите разные портреты.');
+}
+
+// Face embeddings are unit vectors. Use independent public portraits as references,
+// so a mistaken match on the shared photo cannot vote for itself.
+function sharedPhotos(db, ids, list) {
+  validateSelection(ids, list);
+  const selected = JSON.stringify(ids);
+  const shared = db
+    .prepare(
+      `WITH shared AS (
+    SELECT photo FROM faces WHERE person IN (SELECT value FROM json_each(?))
+    GROUP BY photo HAVING count(*)>1)
+    SELECT f.id,f.photo,f.person,f.quality,f.vector,
+      (${visibility}=0 AND p.available AND p.present AND p.media_state='ready'
+      AND coalesce(p.decision,'')!='discard' AND p.duplicate_of IS NULL) AS visible
+    FROM shared JOIN faces f USING(photo) JOIN photos p ON p.id=f.photo
+    WHERE f.person IN (SELECT value FROM json_each(?)) ORDER BY f.photo,f.quality DESC,f.id`,
+    )
+    .all(selected, selected);
+  if (!shared.length) return [];
+  const groups = Map.groupBy(shared, (face) => face.photo);
+  const covers = list.filter((p) => ids.includes(p.key) && !groups.has(p.cover)).map((p) => p.face);
+  const embedding = (f) => new Float32Array(Uint8Array.from(f.vector).buffer);
+  const references = db
+    .prepare('SELECT vector FROM faces WHERE id IN (SELECT value FROM json_each(?))')
+    .all(JSON.stringify(covers))
+    .map(embedding);
+  function score(face) {
+    const vector = embedding(face);
+    let total = 0;
+    for (const ref of references) {
+      for (let i = 0; i < vector.length; i++) total += vector[i] * ref[i];
+    }
+    return total;
+  }
+  return Array.from(groups, ([photo, candidates]) => {
+    const ranked = candidates.map((face) => ({ ...face, score: score(face) }));
+    ranked.sort((a, b) => b.score - a.score);
+    return { photo, candidates, keep: ranked[0].id, visible: !!candidates[0].visible };
+  });
+}
+
+export function previewMerge(db, ids) {
+  return sharedPhotos(db, ids, collections(db, 'person'))
+    .filter((group) => group.visible)
+    .map(({ photo, candidates, keep }) => ({ photo, faces: candidates.map((f) => f.id), keep }));
+}
+
 // Caller holds an IMMEDIATE transaction. Save exact face IDs so undo never rewrites later additions.
-export function mergeGroups(db, ids, name, automatic) {
+export function mergeGroups(db, ids, name, automatic, detached = []) {
   const [target, ...sources] = ids;
   const old = db.prepare('SELECT name FROM people WHERE id=?').get(target).name;
   const select = db.prepare('SELECT id FROM faces WHERE person=?');
   const parts = sources.map((person) => ({ person, faces: select.all(person).map((f) => f.id) }));
   if (parts.some((p) => !p.faces.length))
     throw invalid('Список людей изменился. Обновите страницу.');
+  if (detached.length) {
+    // Retain every detection for undo, but train the merged group on one face per photo.
+    for (const [person, faces] of Map.groupBy(detached, (f) => f.person)) {
+      parts.push({ person, faces: [], detached: faces.map((f) => f.id) });
+    }
+    db.prepare('UPDATE faces SET person=NULL WHERE id IN (SELECT value FROM json_each(?))').run(
+      JSON.stringify(detached.map((f) => f.id)),
+    );
+  }
   const applied = name || old;
   db.prepare(
     'INSERT INTO people_merges(target,parts,previous_name,applied_name,automatic) VALUES(?,?,?,?,?)',
@@ -58,6 +124,12 @@ function undoMerge(db, person, id) {
     'UPDATE faces SET person=? WHERE person=? AND id IN (SELECT value FROM json_each(?))',
   );
   for (const part of parts) restore.run(part.person, person, JSON.stringify(part.faces));
+  const reattach = db.prepare(
+    'UPDATE faces SET person=? WHERE person IS NULL AND id IN (SELECT value FROM json_each(?))',
+  );
+  for (const part of parts) {
+    if (part.detached) reattach.run(part.person, JSON.stringify(part.detached));
+  }
   db.prepare('UPDATE people SET name=? WHERE id=? AND name IS ?').run(
     last.previous_name,
     person,
@@ -95,19 +167,14 @@ export function editPerson(db, id, body = {}) {
       if (name.length > 60) throw invalid('Имя слишком длинное.');
       if (body.merge) {
         const ids = Array.isArray(body.merge) ? [id, ...body.merge] : [Number(body.merge), id];
-        if (
-          ids.length < 2 ||
-          ids.length > 100 ||
-          new Set(ids).size !== ids.length ||
-          ids.some((key) => !list.some((p) => p.key === key))
-        )
-          throw invalid('Выберите разные портреты.');
-        if (overlap(db, ids))
-          throw invalid(
-            'На одном снимке есть два выбранных лица. Снимите выделение с одного из них.',
-          );
+        const shared = sharedPhotos(db, ids, list);
+        const detached = shared.flatMap(({ photo, candidates, visible, keep }) => {
+          const choice = visible && body.keep?.[photo];
+          const winner = candidates.some((f) => f.id === choice) ? choice : keep;
+          return candidates.filter((f) => f.id !== winner);
+        });
         const original = list.find((p) => ids.includes(p.key) && p.title);
-        return mergeGroups(db, ids, name || original?.title, false);
+        return mergeGroups(db, ids, name || original?.title, false, detached);
       }
       if (!name) throw invalid('Введите имя.');
       db.prepare('UPDATE people SET name=? WHERE id=?').run(name, id);

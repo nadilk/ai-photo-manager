@@ -35,7 +35,7 @@ const limits = { accidental: 1.5, fragment: 2.5, inspection: 3.5 };
 export function needsPurposeCheck(category, { purpose }) {
   return (
     Boolean(limits[purpose]) &&
-    ['travel', 'outdoors', 'family', 'celebrations', 'pets', 'friends'].includes(category)
+    ['travel', 'outdoors', 'together', 'celebrations', 'animals', 'portraits'].includes(category)
   );
 }
 

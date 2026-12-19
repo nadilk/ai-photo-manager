@@ -116,7 +116,9 @@ test('live catalog updates preserve unchanged rows and pick up changed results',
 test('uncertain images stay private and a closed-eye defect can enter review', () => {
   const input = {
     caption: 'Групповой портрет',
-    category: 'friends',
+    category: 'together',
+    extraTopics: [],
+    portrait: 'blink',
     privacy: 'uncertain',
     event: '',
     scores: { sharpness: 8, lighting: 8, composition: 8, moment: 5 },
@@ -124,7 +126,7 @@ test('uncertain images stay private and a closed-eye defect can enter review', (
   };
   const result = modelResult(input, 'photo');
   assert.equal(result.private, 1);
-  assert.equal(result.score, 7.3);
+  assert.equal(result.score, 4.5);
   assert.equal(result.suggested, 1);
   assert.equal(modelResult(input, 'video').suggested, 0);
   assert.throws(() => modelResult({ ...input, issues: ['invented'] }, 'photo'));

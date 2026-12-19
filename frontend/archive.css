@@ -1,6 +1,8 @@
 .tile {
   position: relative;
   min-width: 0;
+  aspect-ratio: 1.25;
+  content-visibility: auto;
 }
 .tile .photo-card {
   width: 100%;

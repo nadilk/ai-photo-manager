@@ -63,6 +63,8 @@ test(
               setting: 'other',
               caption: 'Тестовый фон',
               category: 'everyday',
+              extraTopics: [],
+              portrait: 'not_posed',
               event: '',
               privacy,
               scores: { sharpness: 7, lighting: 8, composition: 6, moment: 7 },

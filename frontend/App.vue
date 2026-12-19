@@ -4,7 +4,6 @@ import {
   Aperture,
   Archive,
   CalendarDays,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Folder,
@@ -94,6 +93,7 @@ const back = {
   pending: ['all', 'Все снимки'],
 };
 const descriptions = {
+  categories: 'Один снимок может быть в нескольких темах.',
   review: 'Временные снимки, случайные кадры, технические дефекты и дубли.',
   'private-review': 'Предложения по приватным снимкам видны только здесь.',
   discarded: 'Файлы, которые вы отложили на удаление. Оригиналы остаются в папках.',
@@ -112,7 +112,11 @@ const stats = ref({ sources: [] });
 const photos = ref([]);
 const albums = ref([]);
 const total = ref(0);
-const pageLimit = ref(72);
+const pageSize = 72;
+const sentinel = ref(null);
+const appending = ref(false);
+const appendFailed = ref(false);
+let pageRequest;
 const sortOrder = ref('new');
 const query = ref('');
 const year = ref('');
@@ -266,7 +270,7 @@ function navigation() {
   reason.value = '';
   selection.value = [];
   loading.value = true;
-  pageLimit.value = 72;
+  total.value = 0;
   route.value = next;
   window.scrollTo(0, 0);
 }
@@ -297,17 +301,20 @@ function toggleSelected(id) {
   else if (selection.value.length < 72) selection.value = [...selection.value, id];
   else notify('За один раз можно выбрать до 72 файлов');
 }
-async function refresh({ background = false } = {}) {
-  const serial = ++refreshSerial;
-  const params = new URLSearchParams({
+const photoQuery = computed(() =>
+  new URLSearchParams({
     ...filters(),
     scope: view.value,
     key: route.value.key,
     city: route.value.city,
     q: query.value,
     sort: sortOrder.value,
-    limit: pageLimit.value,
-  });
+  }).toString(),
+);
+async function refresh({ background = false } = {}) {
+  const serial = ++refreshSerial;
+  const limit = Math.min(720, Math.max(pageSize, photos.value.length));
+  const params = photoQuery.value + '&limit=' + limit;
   try {
     const [, result] = await Promise.all([
       api('/status').then((status) => {
@@ -325,9 +332,9 @@ async function refresh({ background = false } = {}) {
       void restoreCollection();
     } else if (result) {
       let items = result.items;
-      if (photos.value.length > 720 && pageLimit.value >= 720) {
+      if (photos.value.length > limit && result.count > limit) {
         const refreshed = new Set(result.items.map(({ id }) => id));
-        items = items.concat(photos.value.slice(720).filter(({ id }) => !refreshed.has(id)));
+        items = items.concat(photos.value.slice(limit).filter(({ id }) => !refreshed.has(id)));
       }
       photos.value = reuseRows(photos.value, items, (row) => row.id);
       if (selection.value.length)
@@ -364,50 +371,80 @@ function scheduleRefresh() {
   }, 2000);
 }
 
-watch([route, exposed, pageLimit, hiddenPeople], () => void refresh());
+watch([route, exposed, hiddenPeople], () => void refresh());
+watch(
+  [photoQuery, exposed],
+  () => {
+    pageRequest?.abort();
+    pageRequest = null;
+    appending.value = false;
+    appendFailed.value = false;
+    total.value = 0;
+    refreshSerial++;
+  },
+  { flush: 'sync' },
+);
 watch([sortOrder, year, reason, best], () => {
   selection.value = [];
   photos.value = [];
-  pageLimit.value = 72;
+  window.scrollTo(0, 0);
   void refresh();
 });
 watch(query, () => {
   clearTimeout(queryTimer);
   queryTimer = setTimeout(() => {
     photos.value = [];
-    pageLimit.value = 72;
+    window.scrollTo(0, 0);
     void refresh();
   }, 220);
 });
 watch(grid, (size) => localStorage.setItem('fototeka-grid', size));
 
+// Reobserve after appending: on a wide screen the next boundary may still be visible.
+watch(
+  [sentinel, appending, appendFailed, loading],
+  ([element, busy, failed, initial], _, cleanup) => {
+    if (!element || busy || failed || initial) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting && entry.target === sentinel.value && !appendFailed.value)
+          void more();
+      },
+      { rootMargin: '0px 0px 900px' },
+    );
+    observer.observe(element);
+    cleanup(() => observer.disconnect());
+  },
+  { flush: 'post' },
+);
+
 async function more() {
-  if (pageLimit.value < 720) {
-    pageLimit.value += 72;
-    return;
-  }
-  const params = new URLSearchParams({
-    ...filters(),
-    scope: view.value,
-    key: route.value.key,
-    city: route.value.city,
-    q: query.value,
-    sort: sortOrder.value,
-    limit: 72,
-    offset: photos.value.length,
-  });
-  const current = route.value;
-  const searchValue = query.value;
-  const currentSort = sortOrder.value;
+  const offset = photos.value.length;
+  if (pageRequest || requiredReveal.value || !offset || offset >= total.value) return;
+  const request = new AbortController();
+  pageRequest = request;
+  appending.value = true;
+  appendFailed.value = false;
   try {
-    const next = await api('/photos?' + params);
-    if (current !== route.value || searchValue !== query.value || currentSort !== sortOrder.value)
-      return;
+    const next = await api(
+      '/photos?' + photoQuery.value + '&limit=' + pageSize + '&offset=' + offset,
+      { signal: request.signal },
+    );
+    if (request.signal.aborted || photos.value.length !== offset) return;
     const known = new Set(photos.value.map(({ id }) => id));
-    photos.value = photos.value.concat(next.items.filter(({ id }) => !known.has(id)));
+    const incoming = next.items.filter(({ id }) => !known.has(id));
+    photos.value.push(...incoming);
     total.value = next.count;
+    if (!incoming.length && next.count > offset) appendFailed.value = true;
   } catch (failure) {
+    if (request.signal.aborted) return;
+    appendFailed.value = true;
     notify(failure.message);
+  } finally {
+    if (pageRequest === request) {
+      pageRequest = null;
+      appending.value = false;
+    }
   }
 }
 
@@ -535,6 +572,7 @@ onMounted(() => {
   void refresh();
 });
 onBeforeUnmount(() => {
+  pageRequest?.abort();
   window.removeEventListener('hashchange', navigation);
   window.removeEventListener('keydown', keyboard);
   stream?.close();
@@ -931,10 +969,11 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </section>
-          <div v-if="photos.length < total" class="load-more">
-            <button class="subtle-button" @click="more">
-              Показать ещё <ChevronDown :size="16" />
+          <div v-if="photos.length < total" ref="sentinel" class="load-more">
+            <button v-if="appendFailed" class="subtle-button" @click="more">
+              Повторить загрузку
             </button>
+            <span v-else role="status">{{ appending ? 'Загрузка…' : '' }}</span>
           </div>
         </template>
 

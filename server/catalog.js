@@ -4,13 +4,15 @@ import { visibility } from './db.js';
 const visible = 'p.present=1 AND p.available=1';
 const publicPhotos = `${visible} AND ${visibility}=0`;
 const category = 'coalesce(p.manual_category, p.category)';
+const topics = `CASE WHEN p.manual_category IS NOT NULL THEN json_array(p.manual_category)
+  ELSE coalesce(p.topics,json_array(p.category)) END`;
 const review =
   '(p.suggested=1 OR p.duplicate_of IS NOT NULL) AND p.decision IS NULL AND p.favourite=0';
 const reason = `CASE WHEN p.duplicate_of IS NOT NULL THEN 'copies'
   WHEN json_extract(p.facts,'$.selection.purpose') IN ('inspection','fragment','accidental') THEN 'utility' ELSE 'quality' END`;
 const selected = `
   p.id,p.name,p.kind,p.taken,p.modified,p.width,p.height,p.country,p.city,p.score,p.favourite,p.decision,
-  p.label,p.series_id,p.series_pick,p.event_id,p.media_state,p.analysis_state,p.duplicate_of,p.suggested,p.size,p.duration,p.codec,
+  p.label,p.series_id,p.series_pick,p.event_id,p.media_state,p.analysis_state,p.duplicate_of,p.suggested,p.size,p.duration,p.codec,p.video_color,
   json_extract(p.facts,'$.selection.purpose') AS purpose,json_extract(p.facts,'$.issues[0]') AS issue,
   ${category} AS category,${visibility} AS visibility
 `;
@@ -108,7 +110,7 @@ export function listPhotos(db, query) {
   }
   if (['category', 'series', 'event', 'place'].includes(scope)) {
     if (scope === 'category') {
-      conditions.push(`${category}=$category`);
+      conditions.push(`EXISTS (SELECT 1 FROM json_each(${topics}) WHERE value=$category)`);
       values.category = String(query.key ?? '');
     } else if (scope === 'place') {
       conditions.push('p.country=$country');
@@ -168,7 +170,7 @@ export function details(db, id) {
   const row = db
     .prepare(
       `
-    SELECT ${selected},p.path,p.facts,p.lat,p.lon,p.media_error,p.analysis_error,p.analysis_model,
+    SELECT ${selected},p.path,p.facts,p.lat,p.lon,p.media_error,p.analysis_error,p.analysis_model,${topics} AS topics,
       (SELECT coalesce(custom_title,title) FROM groups WHERE kind='event' AND groups.id=p.event_id) AS event_title
     FROM photos p WHERE ${visible} AND p.id=?
   `,
@@ -176,7 +178,12 @@ export function details(db, id) {
     .get(id);
   if (!row) return null;
   const facts = row.facts ? JSON.parse(row.facts) : null;
-  return { ...row, facts, category_label: categories[row.category] ?? null };
+  return {
+    ...row,
+    facts,
+    topics: JSON.parse(row.topics).filter(Boolean),
+    category_label: categories[row.category] ?? null,
+  };
 }
 
 // Technical shots stay reachable through the original episode and the review queue.
@@ -209,10 +216,10 @@ export function collections(db, kind, hidden = false) {
       .prepare(
         `
       WITH ranked AS (
-        SELECT ${category} AS key,p.id,
-          count(*) OVER (PARTITION BY ${category}) AS count,
-          row_number() OVER (PARTITION BY ${category} ORDER BY ${ranking}) AS position
-        FROM photos p WHERE ${base} AND ${category} IS NOT NULL
+        SELECT t.value AS key,p.id,
+          count(*) OVER (PARTITION BY t.value) AS count,
+          row_number() OVER (PARTITION BY t.value ORDER BY ${ranking}) AS position
+        FROM photos p JOIN json_each(${topics}) t WHERE ${base} AND t.value IS NOT NULL
       )
       SELECT key,count,id AS cover FROM ranked WHERE position=1 ORDER BY count DESC
     `,
@@ -250,7 +257,7 @@ export function collections(db, kind, hidden = false) {
         max(CASE WHEN position=1 THEN city END) AS city, max(country) AS country,
         avg(lat) AS lat, avg(lon) AS lon,
         count(*) FILTER (WHERE theme IN ('travel','outdoors')) AS scenic,
-        count(*) FILTER (WHERE theme IN ('friends','family','celebrations','pets')) AS social,
+        count(*) FILTER (WHERE theme IN ('together','portraits','celebrations','animals')) AS social,
         count(*) FILTER (WHERE activity != '') AS named,
         max(favourite) AS favourite,
         coalesce(g.custom_title,g.title) AS title,g.custom_title AS custom,

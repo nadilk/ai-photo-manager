@@ -62,6 +62,14 @@ export function notificationCenter(db) {
       const [title, message] = messages[problem] || messages.runtime;
       add('model:' + model + ':' + problem, title, message, stats.desktop ? 'model' : null, true);
     }
+    if (stats.previewErrors) {
+      add(
+        'video-previews',
+        'Не все превью видео обновились',
+        'Прежние превью сохранены. Повторим попытку при следующем сканировании.',
+        null,
+      );
+    }
     const folders = stats.sources
       .filter((s) => s.warning)
       .map((s) => s.id)

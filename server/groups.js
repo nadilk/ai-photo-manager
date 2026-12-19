@@ -1,5 +1,7 @@
 import { distance } from './geography.js';
 import { transaction, visibility } from './db.js';
+import { topicsFor, completeAnimalSequence } from './topics.js';
+import { checkSeriesFocus } from './portrait-quality.js';
 
 const minute = 60000;
 
@@ -195,7 +197,8 @@ export function rebuildGroups(db) {
       `
     SELECT p.id, p.kind, p.digest, p.signature, p.width, p.height, p.taken, p.taken_ms,
       p.lat, p.lon, p.city, p.country, p.series_id, p.event_id,
-      p.facts, p.score,p.focus,p.favourite,p.suggested,p.decision,p.series_pick,p.duplicate_of as old_duplicate,
+      p.facts,p.label,p.category,p.manual_category,p.topics AS oldTopics,json_extract(p.facts,'$.extraTopics') AS extraTopics,
+      p.score,p.focus,p.favourite,p.suggested,p.decision,p.series_pick,p.duplicate_of as old_duplicate,
       v.embedding, ${visibility} AS visible
     FROM photos p LEFT JOIN vision v ON v.photo=p.id AND ${visibility}=0
     WHERE p.present = 1 AND p.available = 1 AND p.media_state = 'ready'
@@ -209,12 +212,20 @@ export function rebuildGroups(db) {
         p.embedding.byteOffset,
         p.embedding.byteLength / 4,
       );
+  for (const p of photos) {
+    if (p.category)
+      p.topics = topicsFor(p.category, p.label ?? '', JSON.parse(p.extraTopics ?? '[]'));
+  }
   const grouped = partition(photos);
+  const saveFocus = checkSeriesFocus(db, grouped.series, photos);
   const picks = new Map();
-  for (const series of grouped.series)
+  for (const series of grouped.series) {
+    completeAnimalSequence(series);
     choosePicks(series).forEach((p, i) => picks.set(p.id, i + 1));
+  }
   const changed = [];
   transaction(db, () => {
+    saveFocus();
     const save = db.prepare(`
       INSERT INTO groups(kind, id, title) VALUES (?, ?, ?)
       ON CONFLICT(kind,id) DO UPDATE SET title=excluded.title WHERE groups.title != excluded.title
@@ -249,7 +260,12 @@ export function rebuildGroups(db) {
       'UPDATE photos SET duplicate_of = ? WHERE id = ? AND duplicate_of IS NOT ?',
     );
     const updatePick = db.prepare('UPDATE photos SET series_pick=? WHERE id=?');
+    const updateTopics = db.prepare(
+      'UPDATE photos SET topics=?,category=? WHERE id=? AND facts IS ?',
+    );
     for (const row of photos) {
+      if (row.topics && JSON.stringify(row.topics) !== row.oldTopics)
+        updateTopics.run(JSON.stringify(row.topics), row.topics[0], row.id, row.facts);
       const rank = picks.get(row.id) ?? 0;
       if (row.series_pick !== rank) updatePick.run(rank, row.id);
       const id = row.duplicate_of ?? null;

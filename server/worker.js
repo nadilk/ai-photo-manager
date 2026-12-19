@@ -4,7 +4,14 @@ import path from 'node:path';
 import { assertSource, inventory, mediaKind, watchFolder } from './files.js';
 import { getSetting, openDatabase, previewKey, transaction } from './db.js';
 import { loadGeography } from './geography.js';
-import { geoFields, prepareMedia, readGps, modelImages, sampleVideo } from './media.js';
+import {
+  geoFields,
+  prepareMedia,
+  readGps,
+  modelImages,
+  sampleVideo,
+  refreshVideoPreview,
+} from './media.js';
 import { ollama, ModelUnavailable } from './model.js';
 import { monitorModel } from './model-monitor.js';
 import { mediaMessage } from './notifications.js';
@@ -71,13 +78,13 @@ const replace = db.prepare(`
     media_error=NULL, analysis_error=NULL, width=NULL, height=NULL, taken=NULL, taken_ms=NULL, lat=NULL, lon=NULL,
     country=NULL, city=NULL, geo_state=0, digest=NULL, signature=NULL, focus=NULL, facts=NULL, label=NULL, category=NULL, analysis_model=NULL,
     private=NULL, score=NULL, suggested=0, duplicate_of=NULL, series_id=NULL, series_pick=0, event_id=NULL,
-    manual_private=NULL, manual_category=NULL, decision=NULL, favourite=0
+    manual_private=NULL, manual_category=NULL, decision=NULL, favourite=0, video_color=NULL, topics=NULL
   WHERE id=?
 `);
 
 function clearPreview(photo) {
   const key = path.join(previews, previewKey(photo));
-  for (const extension of ['.jpg', '.webp', '-2.jpg', '-browser.mp4']) {
+  for (const extension of ['.jpg', '.webp', '-2.jpg', '-browser.mp4', '-sdr-browser.mp4']) {
     void unlink(key + extension).catch(() => {});
   }
 }
@@ -187,7 +194,7 @@ const toPrepare = db.prepare(`
 const saveMedia = db.prepare(`
   UPDATE photos SET media_state='ready', media_error=NULL,truncated=$truncated,
     taken=$taken, taken_ms=$taken_ms, lat=$lat, lon=$lon, width=$width, height=$height,
-    country=$country, city=$city, geo_state=$geo_state, digest=$digest, signature=$signature, focus=$focus,duration=$duration,codec=$codec
+    country=$country, city=$city, geo_state=$geo_state, digest=$digest, signature=$signature, focus=$focus,duration=$duration,codec=$codec,video_color=$video_color
   WHERE id=$id AND modified=$modified AND size=$size AND present=1 AND available=1
 `);
 const mediaError = db.prepare(`
@@ -225,11 +232,46 @@ async function prepare(kind) {
       void analyze();
     }
     if (kind === 'photo') await repairGeography(locate);
+    if (kind === 'video') void repairVideoPreviews();
   } finally {
     inProgress.delete(kind);
     preparing = !!inProgress.size;
     publish({ preparing });
     if (toPrepare.get(kind, 1)) queueMicrotask(() => void prepare(kind));
+  }
+}
+
+// Existing libraries keep their ratings, analysis and usable previews throughout the upgrade.
+// Each successful probe is its own checkpoint. Failed files are retried on the next scan.
+let repairingVideo = false;
+async function repairVideoPreviews() {
+  if (repairingVideo || getSetting(db, 'paused', '0') === '1') return;
+  repairingVideo = true;
+  let cursor = 0,
+    failed = 0;
+  try {
+    const next = db.prepare(`SELECT p.id,p.path,p.modified,p.size,s.path AS root
+      FROM photos p JOIN sources s ON s.id=p.source_id
+      WHERE p.id>? AND p.kind='video' AND p.video_color IS NULL AND p.media_state='ready'
+      AND p.available AND p.present ORDER BY p.id LIMIT 1`);
+    const mark = db.prepare(`UPDATE photos SET video_color=? WHERE id=? AND modified=? AND size=?
+      AND video_color IS NULL AND media_state='ready' AND present AND available`);
+    let photo;
+    while ((photo = next.get(cursor))) {
+      if (getSetting(db, 'paused', '0') === '1') return;
+      cursor = photo.id;
+      try {
+        const color = await refreshVideoPreview(photo, { previews, ffmpeg });
+        if (mark.run(color, photo.id, photo.modified, photo.size).changes && color !== 'sdr')
+          publish();
+      } catch (error) {
+        failed++;
+        console.warn('Превью видео', photo.id, mediaMessage(error, 'video'));
+      }
+    }
+    if (failed !== (status.previewErrors ?? 0)) publish({ previewErrors: failed });
+  } finally {
+    repairingVideo = false;
   }
 }
 
@@ -311,7 +353,7 @@ function nextPhoto() {
 const saveAnalysis = db.prepare(`
   UPDATE photos SET analysis_state='ready', analysis_error=NULL,
     label=$label, category=$category, private=$private, score=$score, suggested=$suggested, facts=$facts,
-    analysis_model=$analysis_model
+    analysis_model=$analysis_model,topics=$topics
   WHERE id=$id AND modified=$modified AND size=$size AND present=1 AND available=1
 `);
 const analysisError = db.prepare(`
@@ -375,6 +417,10 @@ async function analyze() {
         sinceVideo = photo.kind === 'video' ? 0 : sinceVideo + 1;
         saveAnalysis.run({
           ...result,
+          topics: JSON.stringify([
+            result.category,
+            ...(JSON.parse(result.facts).extraTopics ?? []),
+          ]),
           id: photo.id,
           modified: photo.modified,
           size: photo.size,

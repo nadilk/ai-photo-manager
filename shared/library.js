@@ -1,14 +1,15 @@
 export const categories = {
-  family: 'Семья',
-  friends: 'Друзья',
-  travel: 'Путешествия',
+  together: 'Вместе',
+  portraits: 'Портреты и селфи',
+  travel: 'Города и достопримечательности',
   celebrations: 'Праздники',
-  work: 'Работа',
+  tech: 'Техника',
+  screens: 'Снимки экранов',
   outdoors: 'Природа',
-  food: 'Еда',
-  pets: 'Питомцы',
+  food: 'Еда и напитки',
+  animals: 'Животные',
   everyday: 'Повседневное',
-  documents: 'Документы',
+  documents: 'Документы и записи',
 };
 
 export const criteria = {
@@ -21,7 +22,7 @@ export const criteria = {
 export const defects = {
   truncated: 'JPEG обрывается. Видна только доступная часть снимка',
   blur: 'Смазан главный объект',
-  eyes: 'Неудачно закрыты глаза',
+  eyes: 'Моргание или полузакрытые глаза',
   exposure: 'Потеря деталей из-за экспозиции',
   framing: 'Главный объект случайно обрезан',
   obstruction: 'Главный объект перекрыт',

@@ -15,7 +15,7 @@ import { assertSource, contains, folder } from './files.js';
 import { libraryStatus, listPhotos, details, collections } from './catalog.js';
 import { storiesFor } from './stories.js';
 import { ollama, readAiProfile } from './model.js';
-import { editPerson } from './people.js';
+import { editPerson, previewMerge } from './people.js';
 import { notificationCenter, mediaMessage } from './notifications.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -261,6 +261,9 @@ app.get('/api/faces/:id', async (req, res) => {
       await img.extract({ left, top, width: size, height: size }).resize(260).webp().toBuffer(),
     );
 });
+app.post('/api/people/merge-preview', (req, res) => {
+  res.json(previewMerge(db, req.body?.ids));
+});
 app.patch('/api/people/:id', (req, res) => {
   editPerson(db, Number(req.params.id), req.body);
   announce();
@@ -286,7 +289,7 @@ app.get('/api/photos/:id/:asset', async (req, res, next) => {
     db
       .prepare(
         `
-    SELECT p.id,p.size,p.modified,p.kind,p.path,s.path AS root,${visibility} AS visibility
+    SELECT p.id,p.size,p.modified,p.kind,p.video_color,p.path,s.path AS root,${visibility} AS visibility
     FROM photos p JOIN sources s ON s.id=p.source_id
     WHERE p.id=? AND p.present=1 AND p.available=1 AND p.media_state='ready'
   `,

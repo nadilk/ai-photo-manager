@@ -8,6 +8,7 @@ import exifr from 'exifr';
 import sharp from 'sharp';
 import { previewKey } from './db.js';
 import { assertSource } from './files.js';
+import { videoColor, videoFilter } from './video-color.js';
 
 const execute = promisify(execFile);
 
@@ -93,7 +94,7 @@ export function sampleTimes(duration) {
   );
 }
 
-async function videoInfo(ffmpeg, file) {
+export async function videoInfo(ffmpeg, file) {
   const { stderr } = await execute(ffmpeg, ['-nostdin', '-hide_banner', '-i', file], {
     windowsHide: true,
     timeout: 15000,
@@ -105,10 +106,10 @@ async function videoInfo(ffmpeg, file) {
   const duration = time ? Number(time[1]) * 3600 + Number(time[2]) * 60 + Number(time[3]) : null;
   const created = /creation_time\s*:\s*(\S+)/.exec(stderr)?.[1];
   const codec = /Video: (\w+)/.exec(stderr)?.[1] ?? null;
-  return { duration, created, codec };
+  return { duration, created, codec, color: videoColor(stderr) };
 }
 
-async function videoFrame(ffmpeg, file, position, side = 1280) {
+async function videoFrame(ffmpeg, file, position, color, side = 1280) {
   if (!ffmpeg) throw new Error('Для видео укажите путь к FFmpeg в FFMPEG_PATH.');
   const { stdout } = await execute(
     ffmpeg,
@@ -119,6 +120,8 @@ async function videoFrame(ffmpeg, file, position, side = 1280) {
       'error',
       '-threads',
       '2',
+      '-filter_threads',
+      '2',
       '-ss',
       String(position),
       '-i',
@@ -128,7 +131,7 @@ async function videoFrame(ffmpeg, file, position, side = 1280) {
       '-frames:v',
       '1',
       '-vf',
-      `scale='min(${side},iw)':'min(${side},ih)':force_original_aspect_ratio=decrease`,
+      videoFilter(side, color),
       '-f',
       'image2pipe',
       '-vcodec',
@@ -150,13 +153,15 @@ async function writePreview(file, bytes) {
   }
 }
 
-export async function prepareMedia(photo, { previews, ffmpeg, locate }) {
-  await assertSource(photo);
-  const video = photo.kind === 'video';
-  const infoVideo = video ? await videoInfo(ffmpeg, photo.path) : null;
+async function renderPreview(photo, ffmpeg, infoVideo) {
+  const video = !!infoVideo;
   const input = video
-    ? ((await videoFrame(ffmpeg, photo.path, sampleTimes(infoVideo.duration)[0])) ??
-      (await videoFrame(ffmpeg, photo.path, 0)))
+    ? ((await videoFrame(
+        ffmpeg,
+        photo.path,
+        sampleTimes(infoVideo.duration)[0],
+        infoVideo.color,
+      )) ?? (await videoFrame(ffmpeg, photo.path, 0, infoVideo.color)))
     : photo.path;
   if (!input) throw new Error('В видео не найден кадр.');
   const decode = (failOn) =>
@@ -177,6 +182,31 @@ export async function prepareMedia(photo, { previews, ffmpeg, locate }) {
     .resize(560, 560, { fit: 'inside', withoutEnlargement: true })
     .webp({ quality: 80 })
     .toBuffer();
+  return { input, info, truncated, preview, thumb };
+}
+
+async function storePreview(photo, previews, { preview, thumb }) {
+  const key = path.join(previews, previewKey(photo));
+  await Promise.all([writePreview(key + '.jpg', preview), writePreview(key + '.webp', thumb)]);
+}
+
+export async function refreshVideoPreview(photo, { previews, ffmpeg }) {
+  await assertSource(photo);
+  const info = await videoInfo(ffmpeg, photo.path);
+  if (info.color !== 'sdr') {
+    const result = await renderPreview(photo, ffmpeg, info);
+    await assertSource(photo);
+    await storePreview(photo, previews, result);
+  }
+  return info.color;
+}
+
+export async function prepareMedia(photo, { previews, ffmpeg, locate }) {
+  await assertSource(photo);
+  const video = photo.kind === 'video';
+  const infoVideo = video ? await videoInfo(ffmpeg, photo.path) : null;
+  const result = await renderPreview(photo, ffmpeg, infoVideo);
+  const { input, info, truncated, thumb } = result;
   const [exif, gps, meta, digest, signature, focus] = await Promise.all([
     video
       ? { CreateDate: infoVideo.created ? new Date(infoVideo.created) : null }
@@ -189,8 +219,7 @@ export async function prepareMedia(photo, { previews, ffmpeg, locate }) {
     fingerprint(thumb),
     detailDensity(thumb),
   ]);
-  const key = path.join(previews, previewKey(photo));
-  await Promise.all([writePreview(key + '.jpg', preview), writePreview(key + '.webp', thumb)]);
+  await storePreview(photo, previews, result);
   return {
     ...captureTime(exif, photo.modified, photo.name),
     ...geoFields(gps, locate),
@@ -198,6 +227,7 @@ export async function prepareMedia(photo, { previews, ffmpeg, locate }) {
     truncated,
     duration: infoVideo?.duration ?? null,
     codec: infoVideo?.codec ?? null,
+    video_color: infoVideo?.color ?? null,
     signature,
     focus,
     width: meta.autoOrient?.width ?? info.width,
@@ -207,11 +237,12 @@ export async function prepareMedia(photo, { previews, ffmpeg, locate }) {
 
 export async function sampleVideo(photo, ffmpeg, signal) {
   await assertSource(photo, signal);
+  const color = photo.video_color ?? (await videoInfo(ffmpeg, photo.path)).color;
   const images = [],
     times = [];
   for (const t of sampleTimes(photo.duration)) {
     signal.throwIfAborted();
-    const frame = await videoFrame(ffmpeg, photo.path, t, 448);
+    const frame = await videoFrame(ffmpeg, photo.path, t, color, 448);
     if (frame) {
       images.push(frame.toString('base64'));
       times.push(t);

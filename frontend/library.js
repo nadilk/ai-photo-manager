@@ -37,7 +37,8 @@ export function access(photo) {
 export function image(photo, asset = 'thumb') {
   const scope = access(photo);
   const version = photo.modified === undefined ? '' : `${scope ? '&' : '?'}v=${photo.modified}`;
-  return `/api/photos/${photo.id}/${asset}${scope}${version}`;
+  const hdr = asset !== 'video' && ['pq', 'hlg'].includes(photo.video_color);
+  return `/api/photos/${photo.id}/${asset}${scope}${version}${hdr ? (scope || version ? '&' : '?') + 'hdr=1' : ''}`;
 }
 
 export function reuseRows(current, incoming, key) {

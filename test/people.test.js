@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openDatabase } from '../server/db.js';
 import { collections } from '../server/catalog.js';
-import { editPerson } from '../server/people.js';
+import { editPerson, previewMerge } from '../server/people.js';
 import { readGroups, consolidate, match } from '../server/face-groups.js';
 import { notificationCenter } from '../server/notifications.js';
 
@@ -32,8 +32,48 @@ test('group consolidation is reversible, stable after undo and excludes co-appea
   assert.throws(() => editPerson(db, combined.key, { undo: combined.lastMerge }));
   db.exec('DELETE FROM people_locked; UPDATE faces SET photo=1 WHERE photo=3');
   assert.equal(consolidate(db, readGroups(db)), 0);
-  assert.throws(() => editPerson(db, 1, { merge: [3, 2] }), /одном снимке/);
+  const faces = () => db.prepare('SELECT * FROM faces ORDER BY id').all();
+  const original = faces();
+  editPerson(db, 1, { merge: [3, 2], name: 'Аня' });
+  const [album] = collections(db, 'person');
+  assert.equal(album.count, 5);
+  assert.equal(album.title, 'Аня');
+  assert.equal(faces().length, original.length);
+  editPerson(db, 1, { undo: album.lastMerge });
+  assert.deepEqual(faces(), original);
   assert.equal(collections(db, 'person').length, 3);
+});
+
+test('shared photos use independent examples, allow overrides and restore target faces on undo', (t) => {
+  const db = catalog(t);
+  db.exec(
+    'UPDATE faces SET photo=1 WHERE photo=3; UPDATE faces SET quality=2 WHERE photo IN (2,4)',
+  );
+  const [group] = previewMerge(db, [1, 2]);
+  assert.deepEqual(group, { photo: 1, faces: [1, 3], keep: 3 });
+  const current = () => db.prepare('SELECT id FROM faces WHERE photo=1 AND person=1').get().id;
+  for (const [keep, expected] of [
+    [undefined, 3],
+    [{ 1: 1 }, 1],
+    [{ 1: 5 }, 3],
+  ]) {
+    editPerson(db, 1, { merge: [2], keep });
+    assert.equal(current(), expected);
+    editPerson(db, 1, { undo: collections(db, 'person').find((p) => p.key === 1).lastMerge });
+    assert.equal(current(), 1);
+    assert.equal(db.prepare('SELECT person FROM faces WHERE id=3').get().person, 2);
+  }
+});
+
+test('manual merge resolves private overlaps without revealing them or accepting hidden overrides', (t) => {
+  const db = catalog(t);
+  db.exec(`UPDATE people SET name='A'; UPDATE photos SET private=1 WHERE id=1;
+    UPDATE faces SET photo=1 WHERE photo=3`);
+  assert.deepEqual(previewMerge(db, [1, 2]), []);
+  assert.throws(() => previewMerge(db, [1, 1]));
+  editPerson(db, 1, { merge: [2], keep: { 1: 1 } });
+  assert.equal(db.prepare('SELECT id FROM faces WHERE photo=1 AND person=1').get().id, 3);
+  assert.equal(db.prepare('SELECT private FROM photos WHERE id=1').get().private, 1);
 });
 
 test('manual multi-merge restores names and exclusions; hiding preserves membership', (t) => {

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 import { getSetting, openDatabase, previewKey, transaction, visibility } from './db.js';
 import { openVision } from './vision.js';
+import { measurePortraits } from './portrait-quality.js';
 
 import { addSample, match, readGroups, consolidate } from './face-groups.js';
 
@@ -51,6 +52,10 @@ export async function indexVision({ database, previews, tools }, publish, max = 
     }
     const rows = paused() ? [] : batch.all();
     if (!rows.length) {
+      if (!paused() && (await measurePortraits(db, previews, paused))) {
+        publish({ visionActive: true });
+        continue;
+      }
       if (max !== Infinity) break;
       publish({ visionActive: false });
       await delay(5000);

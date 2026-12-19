@@ -260,7 +260,14 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
           <Star :size="17" /><strong>{{ score(entry.score) }}</strong
           ><span>/ 10 · для альбома</span>
         </div>
-        <p v-if="entry.facts?.selection?.original.score > entry.score" class="modal-note">
+        <p v-if="entry.facts?.portrait" class="modal-note">
+          {{
+            entry.facts.portrait.source === 'series'
+              ? 'Лицо заметно менее резкое, чем на соседних кадрах серии.'
+              : 'До проверки качества — ' + score(entry.facts.portrait.originalScore) + ' из 10.'
+          }}
+        </p>
+        <p v-else-if="entry.facts?.selection?.original.score > entry.score" class="modal-note">
           До отбора по сюжету — {{ score(entry.facts.selection.original.score) }} из 10.
         </p>
         <div v-for="(value, key) in entry.facts?.scores" :key="key" class="score-row">
@@ -299,7 +306,7 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
           Смотреть серию <ChevronRight :size="15" />
         </button>
         <label class="detail-select" v-if="detail">
-          Тема
+          Основная тема
           <select
             :value="entry.category || ''"
             :disabled="busy"
@@ -311,6 +318,16 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
             </option>
           </select>
         </label>
+        <template v-if="entry.visibility === 0">
+          <button
+            v-for="topic in entry.topics?.slice(1)"
+            :key="topic"
+            class="text-button"
+            @click="emit('browse', 'category', topic, categories[topic])"
+          >
+            {{ categories[topic] }} <ChevronRight :size="15" />
+          </button>
+        </template>
         <ul v-if="reasons.length" class="reason-list">
           <li v-for="reason in reasons" :key="reason">{{ reason }}</li>
         </ul>

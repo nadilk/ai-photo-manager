@@ -1,0 +1,159 @@
+import sharp from 'sharp';
+import path from 'node:path';
+import { previewKey, visibility } from './db.js';
+
+// The whole picture can be sharp even when one person's eyes moved. Measure
+// high-frequency detail at a common face scale, away from hair and clothing.
+async function eyeDetail(file, face) {
+  const image = sharp(file);
+  const { width, height } = await image.metadata();
+  const side = Math.min(
+    width,
+    height,
+    Math.round(Math.max(width * face.w, height * face.h) * 1.12),
+  );
+  if (side < 140) return 0;
+  const left = Math.max(0, Math.min(width - side, Math.round(face.x * width - side / 2)));
+  const top = Math.max(0, Math.min(height - side, Math.round(face.y * height - side / 2)));
+  const pixels = await image
+    .extract({ left, top, width: side, height: side })
+    .resize(160)
+    .greyscale()
+    .raw()
+    .toBuffer();
+  let energy = 0;
+  for (let y = 49; y < 82; y++)
+    for (let x = 32; x < 128; x++) {
+      const i = y * 160 + x;
+      energy +=
+        (4 * pixels[i] - pixels[i - 1] - pixels[i + 1] - pixels[i - 160] - pixels[i + 160]) ** 2;
+    }
+  return energy / (33 * 96);
+}
+
+export async function measurePortraits(db, previews, paused) {
+  const pending = db
+    .prepare(
+      `SELECT p.id,p.size,p.modified,f.id AS face,f.x,f.y,f.w,f.h
+    FROM faces f JOIN photos p ON p.id=f.photo WHERE f.eye_detail IS NULL AND f.person IS NOT NULL
+    AND f.w*f.h>=0.012 AND p.series_id IS NOT NULL AND p.present AND p.available AND ${visibility}=0
+    AND p.duplicate_of IS NULL AND coalesce(p.decision,'')!='discard' LIMIT 48`,
+    )
+    .all();
+  const save = db.prepare('UPDATE faces SET eye_detail=? WHERE id=?');
+  let processed = 0;
+  for (const face of pending) {
+    if (paused()) break;
+    const file = path.join(previews, previewKey(face) + '.jpg');
+    try {
+      save.run(await eyeDetail(file, face), face.face);
+      processed++;
+    } catch (error) {
+      console.warn('Проверка резкости лица', face.face, error.code);
+    }
+  }
+  return processed;
+}
+
+export function softPortraits(rows) {
+  const soft = new Set();
+  const people = Map.groupBy(rows, (f) => f.person);
+  for (const group of people.values()) {
+    if (group.length < 4) continue;
+    for (const face of group) {
+      const others = group
+        .filter(
+          (other) =>
+            other.id !== face.id &&
+            Math.abs(other.taken_ms - face.taken_ms) <= 30000 &&
+            other.w / face.w > 0.7 &&
+            other.w / face.w < 1.43,
+        )
+        .map((f) => f.eye_detail)
+        .sort((a, b) => a - b);
+      if (others.length < 3) continue;
+      const median = others[Math.floor(others.length / 2)];
+      if (face.eye_detail < median * 0.56 && face.eye_detail < 130) soft.add(face.id);
+    }
+  }
+  return soft;
+}
+
+export function adjustPortrait(photo, issues, source) {
+  const facts = JSON.parse(photo.facts);
+  if (!facts.scores || photo.kind !== 'photo') return photo;
+  const eyes = issues.includes('eyes'),
+    blur = issues.includes('blur');
+  if (!eyes && !blur) return photo;
+  const scores = { ...facts.scores };
+  if (eyes) scores.moment = Math.min(scores.moment, 3);
+  if (blur) scores.sharpness = Math.min(scores.sharpness, 3);
+  const score = Math.min(photo.score, eyes && blur ? 3.5 : 4.5);
+  const portrait = {
+    source,
+    originalScore: photo.score,
+    originalScores: facts.scores,
+    originalSuggested: photo.suggested,
+    originalIssues: facts.issues,
+  };
+  return {
+    ...photo,
+    score,
+    suggested: 1,
+    facts: JSON.stringify({
+      ...facts,
+      scores,
+      portrait,
+      issues: [...new Set([...issues, ...facts.issues])],
+    }),
+  };
+}
+
+export function checkSeriesFocus(db, series, photos) {
+  const faces = Map.groupBy(
+    db
+      .prepare(
+        `SELECT f.photo AS id,f.person,f.w,f.eye_detail,p.taken_ms
+    FROM faces f JOIN photos p ON p.id=f.photo WHERE f.person IS NOT NULL AND f.eye_detail>0
+    AND p.present AND p.available AND ${visibility}=0`,
+      )
+      .all(),
+    (f) => f.id,
+  );
+  const soft = new Set();
+  for (const group of series) {
+    if (group.length < 4) continue;
+    for (const id of softPortraits(group.flatMap((p) => faces.get(p.id) ?? []))) soft.add(id);
+  }
+  const edits = [];
+  for (const p of photos) {
+    if (!p.facts || (!soft.has(p.id) && !p.facts.includes('"portrait":'))) continue;
+    const facts = JSON.parse(p.facts);
+    const previous = facts.portrait;
+    if (previous && previous.source !== 'series') continue;
+    const intentional = /целу[еюя]|поцелу|спит|спящ|сме[ею]т|подмиг/iu.test(p.label);
+    const reject =
+      soft.has(p.id) &&
+      !intentional &&
+      facts.pose !== 'not_posed' &&
+      !!facts.scores &&
+      !['inspection', 'record', 'fragment', 'accidental'].includes(facts.selection?.purpose);
+    if (reject === !!previous) continue;
+    edits.push({ id: p.id, before: p.facts, row: p });
+    if (reject) {
+      Object.assign(p, adjustPortrait(p, ['blur'], 'series'));
+    } else {
+      p.score = previous.originalScore;
+      p.suggested = previous.originalSuggested;
+      facts.scores = previous.originalScores;
+      facts.issues = previous.originalIssues;
+      delete facts.portrait;
+      p.facts = JSON.stringify(facts);
+    }
+  }
+  return () => {
+    const save = db.prepare('UPDATE photos SET score=?,suggested=?,facts=? WHERE id=? AND facts=?');
+    for (const { id, before, row } of edits)
+      save.run(row.score, row.suggested, row.facts, id, before);
+  };
+}

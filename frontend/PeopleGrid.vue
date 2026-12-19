@@ -42,10 +42,21 @@ function toggle(person) {
     selected.value = selected.value.filter((id) => id !== person.key);
   else if (selected.value.length < 100) selected.value.push(person.key);
 }
-function edit(action, people) {
-  editing.value = { action, people };
+async function edit(action, people) {
+  editing.value = { action, people, shared: [], keep: {} };
   name.value = people.find((p) => p.title)?.title || '';
   error.value = '';
+  if (action !== 'merge') return;
+  const form = editing.value;
+  try {
+    const shared = await api('/people/merge-preview', {
+      method: 'POST',
+      body: { ids: people.map((p) => p.key) },
+    });
+    if (editing.value === form) form.shared = shared;
+  } catch {
+    // Optional preview only. Saving recomputes the choices inside the transaction.
+  }
 }
 async function change(id, body, message) {
   if (busy.value) return;
@@ -71,7 +82,7 @@ function save() {
   if (action === 'rename') return change(person.key, { name: name.value.trim() }, 'Имя сохранено');
   return change(
     person.key,
-    { merge: rest.map((p) => p.key), name: name.value.trim() },
+    { merge: rest.map((p) => p.key), name: name.value.trim(), keep: editing.value.keep },
     'Портреты объединены',
   );
 }
@@ -178,17 +189,38 @@ function save() {
           Последнее объединение будет отменено. Новые снимки останутся в текущей группе.
         </p>
         <template v-else>
-          <p v-if="editing.action === 'merge'" class="modal-note">
-            Выберите общее имя или оставьте его на потом. Фотографии останутся в своих папках.
-          </p>
           <input
             v-model="name"
             maxlength="60"
             class="full-input"
             aria-label="Имя человека"
-            placeholder="Имя"
+            :placeholder="editing.action === 'merge' ? 'Общее имя (необязательно)' : 'Имя'"
             autofocus
           />
+          <section v-if="editing.shared.length" class="shared">
+            <p class="modal-note">
+              На общих фото отмечено самое похожее лицо. Нажмите на другое, чтобы изменить выбор.
+            </p>
+            <div v-for="group in editing.shared" :key="group.photo" class="choices">
+              <img
+                :src="'/api/photos/' + group.photo + '/thumb'"
+                alt="Общий снимок"
+                loading="lazy"
+              />
+              <button
+                v-for="(face, index) in group.faces"
+                :key="face"
+                type="button"
+                :aria-label="'Выбрать лицо ' + (index + 1)"
+                :aria-pressed="(editing.keep[group.photo] ?? group.keep) === face"
+                :disabled="busy"
+                @click="editing.keep[group.photo] = face"
+              >
+                <img :src="'/api/faces/' + face" alt="" loading="lazy" />
+                <Check v-if="(editing.keep[group.photo] ?? group.keep) === face" :size="16" />
+              </button>
+            </div>
+          </section>
         </template>
         <p v-if="error" class="error-box" role="alert">{{ error }}</p>
       </div>
@@ -299,6 +331,8 @@ function save() {
   display: block;
 }
 .portraits {
+  max-height: 31vh;
+  overflow-y: auto;
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
@@ -308,5 +342,47 @@ function save() {
   width: 76px;
   height: 76px;
   border-radius: 50%;
+}
+.shared {
+  margin-top: 16px;
+  max-height: 26vh;
+  overflow-y: auto;
+}
+.choices {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 8px 4px;
+  overflow-x: auto;
+}
+.choices > img {
+  width: 76px;
+  height: 56px;
+  border-radius: 6px;
+  object-fit: contain;
+  background: #111217;
+}
+.choices button {
+  position: relative;
+  padding: 2px;
+  border: 2px solid transparent;
+  border-radius: 50%;
+}
+.choices button[aria-pressed='true'] {
+  border-color: var(--accent);
+}
+.choices button img {
+  display: block;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+}
+.choices svg {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #201b12;
 }
 </style>

@@ -89,6 +89,13 @@ export function openDatabase(file) {
       .all()
       .map(({ name }) => name),
   );
+  if (
+    !db
+      .prepare('PRAGMA table_info(faces)')
+      .all()
+      .some((f) => f.name === 'eye_detail')
+  )
+    db.exec('ALTER TABLE faces ADD COLUMN eye_detail REAL');
   if (!columns.has('geo_state'))
     db.exec('ALTER TABLE photos ADD COLUMN geo_state INTEGER NOT NULL DEFAULT 0');
   if (!columns.has('analysis_model')) db.exec('ALTER TABLE photos ADD COLUMN analysis_model TEXT');
@@ -96,6 +103,13 @@ export function openDatabase(file) {
     db.exec('ALTER TABLE photos ADD COLUMN series_pick INTEGER NOT NULL DEFAULT 0');
   if (!columns.has('duration')) db.exec('ALTER TABLE photos ADD COLUMN duration REAL');
   if (!columns.has('codec')) db.exec('ALTER TABLE photos ADD COLUMN codec TEXT');
+  if (!columns.has('video_color')) db.exec('ALTER TABLE photos ADD COLUMN video_color TEXT');
+  if (!columns.has('topics')) {
+    db.exec(`ALTER TABLE photos ADD COLUMN topics TEXT;
+      UPDATE photos SET manual_category=CASE manual_category
+        WHEN 'pets' THEN 'animals' WHEN 'friends' THEN 'together' WHEN 'family' THEN 'together'
+        WHEN 'work' THEN 'tech' ELSE manual_category END WHERE manual_category IS NOT NULL`);
+  }
   if (!columns.has('truncated'))
     db.exec('ALTER TABLE photos ADD COLUMN truncated INTEGER NOT NULL DEFAULT 0');
   return db;
