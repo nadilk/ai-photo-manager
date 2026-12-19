@@ -2,7 +2,7 @@ import { getSetting, setSetting, transaction } from './db.js';
 import { topicsFor } from './topics.js';
 import { applySelection, needsFramingCheck, resolvePurpose } from './selection.js';
 import { modelResult } from './model.js';
-import { queueTopicReviews } from './topic-review.js';
+import { refreshTopics } from './topic-review.js';
 
 function replayPortrait(row, facts, selection) {
   const [category, ...extraTopics] = facts.observedTopics;
@@ -35,11 +35,11 @@ function replayPortrait(row, facts, selection) {
 export function upgradeObservations(db) {
   const key = 'catalogRules';
   const version = getSetting(db, key);
-  if (version === '3') return;
-  if (version !== '2') upgradeSelection(db, version);
+  if (Number(version) >= 4) return;
+  if (!version || Number(version) < 2) upgradeSelection(db, version);
   transaction(db, () => {
-    queueTopicReviews(db);
-    setSetting(db, key, '3');
+    refreshTopics(db);
+    setSetting(db, key, '4');
   });
 }
 

@@ -13,20 +13,24 @@ function observation(row, facts) {
   };
 }
 
-export function queueTopicReviews(db) {
-  const rows = db.prepare(`SELECT id, category, label, facts FROM photos
-    WHERE analysis_state='ready' AND label IS NOT NULL AND category IS NOT NULL AND facts IS NOT NULL
-      AND (category IN ('tech','food') OR topics LIKE '%"animals"%' OR topics LIKE '%"outdoors"%')`);
+export function refreshTopics(db) {
+  const rows = db.prepare(`SELECT id, category, label, facts, topics FROM photos
+    WHERE analysis_state='ready' AND label IS NOT NULL AND category IS NOT NULL AND facts IS NOT NULL`);
   const queue = db.prepare(`UPDATE photos SET analysis_state='retry',
     facts=json_set(facts,'$.pendingTopics',1) WHERE id=?`);
-  const screen = db.prepare(`UPDATE photos SET category='screens',topics=?,facts=? WHERE id=?`);
+  const save = db.prepare('UPDATE photos SET category=?,topics=?,facts=? WHERE id=?');
   for (const row of rows.all()) {
     const facts = JSON.parse(row.facts);
     const { primary, extras, topics, pending } = observation(row, facts);
-    if (row.category === 'tech' && topics[0] === 'screens') {
+    const previous = [row.category, ...(facts.extraTopics ?? [])];
+    if (JSON.stringify(previous) !== JSON.stringify(topics)) {
+      // Keep tags added independently by face detection and series grouping.
+      const dynamic = (JSON.parse(row.topics) ?? []).filter(
+        (topic) => !previous.includes(topic) && !topics.includes(topic),
+      );
       facts.observedTopics = [primary, ...extras];
       facts.extraTopics = topics.slice(1);
-      screen.run(JSON.stringify(topics), JSON.stringify(facts), row.id);
+      save.run(topics[0], JSON.stringify([...topics, ...dynamic]), JSON.stringify(facts), row.id);
     }
     if (pending.length) queue.run(row.id);
   }

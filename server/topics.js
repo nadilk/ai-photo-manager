@@ -16,7 +16,26 @@ const landscape =
 const interior =
   /(?:^|\s)(?:в (?:комнате|квартире|офисе|спальне|ванной|помещении|гостиной|коридоре)|на кухне|за (?:рабочим столом|компьютером)|интерьер\S*|на (?:диване|кровати))(?![а-яё])/iu;
 const gathering =
-  /(?:^|\s)(?:пара|вдво[её]м|группа (?:друзей|людей|детей|взрослых)|два человека|две девушки|семья|(?:мужчина|парень) и (?:женщина|девушка))(?:\s|[.,]|$)/iu;
+  /(?:^|\s)(?:пара|вдво[её]м|группа (?:друзей|людей|детей|взрослых)|два (?:человека|мужчины|парня|мальчика)|две (?:девушки|женщины|девочки)|семья)(?![а-яё])/iu;
+const subject =
+  /(?:^|\s)(?:парень|мужчина|женщина|девушка|мальчик|девочка|реб[её]нок|мама|папа|сын|дочь|молодой человек)(?![а-яё])/iu;
+const companion =
+  /\s+с\s+(?:парнем|мужчиной|женщиной|девушкой|мальчиком|девочкой|реб[её]нком|детьми|мамой|папой|сыном|дочерью|друзьями|подругой|другом|молодым человеком)(?![а-яё])/iu;
+
+// Require two human roles. A selfie supplies the photographer, but a
+// generic "портрет с девушкой" alone does not imply a second person.
+function together(label) {
+  if (gathering.test(label)) return true;
+  const parts = label.split(/\s+и\s+/iu);
+  if (parts.length > 1 && parts.filter((part) => subject.test(part)).length > 1) return true;
+  const at = label.search(companion);
+  if (at < 0) return false;
+  const before = label.slice(0, at);
+  return (
+    (subject.test(before) || /(?:^|\s)селфи(?![а-яё])/iu.test(before)) &&
+    !/плакат|рисунок|картин[аыуе]|фотографи[юя]|изображени[ея]|принт/iu.test(before)
+  );
+}
 const performance = /концерт|лазерн\S+ шоу|на сцене|сцена с /iu;
 
 export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
@@ -78,7 +97,7 @@ function inferTopics(category, label, extra, pose) {
     (pose && pose !== 'not_posed' && !['tech', 'food', 'animals'].includes(main))
   )
     tags.add('portraits');
-  if (gathering.test(label)) tags.add('together');
+  if (together(label)) tags.add('together');
   if (
     main === 'celebrations' &&
     !party.test(label) &&

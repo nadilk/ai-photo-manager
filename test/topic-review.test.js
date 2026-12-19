@@ -21,6 +21,53 @@ function card(label, category, ...extraTopics) {
 
 const topics = (row) => [row.category, ...JSON.parse(row.facts).extraTopics];
 
+test('joint portraits use both subjects regardless of word order or case', () => {
+  for (const label of [
+    'Девушка и парень на прогулке',
+    'Парень и девушка на прогулке',
+    'Женщина с ребёнком на руках',
+    'Селфи у моря с подругой',
+    'Молодой человек позирует с девушкой',
+    'Две женщины стоят на мосту',
+  ])
+    assert.ok(topicsFor('portraits', label).includes('together'), label);
+  for (const label of [
+    'Портрет с девушкой',
+    'Селфи с чашкой чая',
+    'Мужчина с собакой',
+    'Женщина с букетом и в шляпе',
+    'Парень держит плакат с девушкой',
+    'Девушка делает селфи с памятником',
+  ])
+    assert.ok(!topicsFor('portraits', label).includes('together'), label);
+});
+
+test('replaying caption rules keeps group tags, visual checks and personal decisions', (t) => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  setSetting(db, 'catalogRules', '3');
+  const row = card('Женщина с сыном в парке', 'outdoors', 'animals');
+  const facts = { ...JSON.parse(row.facts), extraTopics: [], topicChecks: { animals: 'none' } };
+  db.exec("INSERT INTO sources(path) VALUES('library')");
+  db.prepare(
+    `INSERT INTO photos(source_id,path,name,kind,size,modified,media_state,analysis_state,
+    label,category,facts,topics,manual_category,personal,decision,private,score) VALUES
+    (1,'test','test','photo',1,1,'ready','ready',?,'outdoors',?,'["outdoors","portraits"]','travel','keep','keep',0,7)`,
+  ).run(row.label, JSON.stringify(facts));
+  upgradeObservations(db);
+  const read = () => db.prepare('SELECT * FROM photos').get();
+  const after = read();
+  assert.deepEqual(JSON.parse(after.topics), ['outdoors', 'together', 'portraits']);
+  assert.deepEqual(JSON.parse(after.facts).extraTopics, ['together']);
+  assert.equal(after.analysis_state, 'ready');
+  assert.equal(after.personal, 'keep');
+  assert.equal(after.decision, 'keep');
+  assert.equal(after.manual_category, 'travel');
+  assert.equal(after.score, 7);
+  upgradeObservations(db);
+  assert.deepEqual(read(), after);
+});
+
 test('check an unsupported animal tag across a clip, retaining real background wildlife', async () => {
   const clip = card('Санки на снежном склоне', 'outdoors', 'animals');
   const noAnimals = await refineTopics(clip, async (key) => {
