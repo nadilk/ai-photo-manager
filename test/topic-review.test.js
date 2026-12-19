@@ -309,6 +309,53 @@ test('a shared meal or pose establishes a group but an incidental crowd does not
     assert.ok(!topicsFor('everyday', label).includes('together'), label);
 });
 
+test('furniture or a sports activity alone does not establish a landscape', () => {
+  for (const label of [
+    'Гостиная с окнами на город',
+    'Салон с диваном и люстрой',
+    'Спортсменка в спортивном зале',
+    'Прыжок на батуте',
+  ])
+    assert.deepEqual(topicsFor('outdoors', label), ['everyday']);
+  assert.deepEqual(topicsFor('travel', 'Комната с двумя кроватями'), ['everyday']);
+  assert.deepEqual(topicsFor('everyday', 'Чемодан на диване', ['travel']), ['everyday']);
+  assert.deepEqual(topicsFor('travel', 'Спальня во дворце'), ['travel']);
+  assert.deepEqual(topicsFor('travel', 'Вид из окна спальни на город'), ['travel']);
+  assert.deepEqual(topicsFor('outdoors', 'Спальня с видом на озеро'), ['outdoors']);
+  assert.deepEqual(topicsFor('outdoors', 'Прыжки на батуте в парке'), ['outdoors']);
+});
+
+test('only visible belongings can displace an ambiguous hardware classification', async () => {
+  for (const kind of ['photo', 'video']) {
+    const row = { ...card('Спортивный рюкзак с полотенцем', 'tech'), kind, private: 0 };
+    const checked = await refineTopics(row, (key) => {
+      assert.equal(key, 'tech');
+      return 'belongings';
+    });
+    assert.deepEqual(topics(checked), ['everyday']);
+    assert.deepEqual(JSON.parse(checked.facts).observedTopics, ['tech']);
+    assert.equal(await refineTopics(checked, assert.fail), checked);
+    for (const answer of ['unclear', 'hardware']) {
+      const equipment = await refineTopics(
+        { ...row, label: 'Одежда в стиральной машине' },
+        () => answer,
+      );
+      assert.deepEqual(topics(equipment), ['tech']);
+      assert.equal(await refineTopics(equipment, assert.fail), equipment);
+    }
+    for (const variant of [
+      { manual_private: 1 },
+      { private: 1 },
+      { label: 'Кроссовер рядом с гаражом' },
+      { label: 'Флагманский смартфон' },
+      { ...card('Кроссовки на полу', 'everyday') },
+    ]) {
+      const skip = { ...row, ...variant };
+      assert.equal(await refineTopics(skip, assert.fail), skip);
+    }
+  }
+});
+
 test('an interactive attraction needs visual confirmation before dropping a screen tag', async () => {
   const clip = {
     ...card('Дети играют в интерактивном зале', 'screens', 'tech'),

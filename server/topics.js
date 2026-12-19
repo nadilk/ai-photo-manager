@@ -16,6 +16,11 @@ const landscape =
   /(?:^|[^а-яё])(?:лес[ауе]?|лесн\S+|пруд\S*|рек[аиуе]|озер\S*|озёр\S*|мор[еяю]|побереж\S*|пляж\S*|гор(?:[ауы]|ой|ам|ами|ах)?|горн\S+|водопад\S*|вулкан\S*|пейзаж\S*|пол[ея]|долин\S+|скал\S*|роща|парк[аеу]?|деревь\S+|океан\S*|природ\S*|закат\S*|рассвет\S*|пальм\S*|тропическ\S+ растительност\S*|снежн\S+ склон\S*)(?![а-яё])/iu;
 const interior =
   /(?:^|\s)(?:в (?:комнате|квартире|офисе|спальне|ванной|помещении|гостиной|коридоре)|на кухне|за (?:рабочим столом|компьютером)|интерьер\S*|на (?:диване|кровати))(?![а-яё])/iu;
+// A room may be the subject rather than a prepositional phrase in a caption.
+const room =
+  /(?:^|\s)(?:комната|спальня|гостиная|прихожая|кухня|диван(?:а|ом|е)?|кровать|кроватями|кроватью|гостиничный номер)(?![а-яё])/iu;
+const personalItem =
+  /(?:^|\s)(?:рюкзак|чемодан|сумк|кошел[её]к|обув|кроссово?к|туфл|ботино?к|стельк|одежд|куртк|пальто|футболк|флаг(?:[аиу]|ом|ов)?(?![а-яё]))/iu;
 const workplace =
   /(?:^|\s)(?:офис(?:а|е|ом)?(?![а-яё])|офисн\S* (?:пространств|холл|комнат|помещени)|коворкинг|переговорн\S* комнат)/iu;
 const cityView =
@@ -23,7 +28,7 @@ const cityView =
 const residential =
   /(?:^|\s)(?:у дома|возле дома|во дворе дома|на даче|(?:частн|дачн)(?:ый дом|ого дома|ом доме))(?![-а-яё])/iu;
 const landmark =
-  /музе[йяе]|памятник|достопримечательност|историческ|дворец|храм|собор|замок|крепост/iu;
+  /музе[йяеюи]|памятник|достопримечательност|историческ|дворе?ц|храм|собор|замок|замк[аеу]|крепост/iu;
 const selfie = /селфи|фотографиру(?:ет|ют) себя|снима(?:ет|ют) себя в зеркале/iu;
 const gathering =
   /(?:^|\s)(?:пара|вдво[её]м|группа (?:друзей|людей|детей|взрослых)|(?:два|три|четыре) (?:человека|мужчины|парня|мальчика|реб[её]нка)|(?:две|три|четыре) (?:девушки|женщины|девочки)|семья)(?![а-яё])/iu;
@@ -60,7 +65,7 @@ const playArea =
 const amusementVenue =
   /(?:^|\s)(?:(?:парк|центр)[аеу]? (?:развлечений|аттракционов)|развлекательн[а-яё]+ (?:парк|центр)[аеу]?)(?![а-яё])/giu;
 const venue =
-  /автодром|гоночн\S+ (?:трек|трасс)|гонк\S* на (?:треке|трассе)|(?:ледов\S+|спортивн\S+) арен|на (?:открытом )?катке|стадион|аттракцион|мероприяти\S* на (?:открытой )?площадке/iu;
+  /автодром|гоночн\S+ (?:трек|трасс)|гонк\S* на (?:треке|трассе)|(?:ледов\S+|спортивн\S+) арен|на (?:открытом )?катке|стадион|аттракцион|на батуте|в спортивном зале|мероприяти\S* на (?:открытой )?площадке/iu;
 
 // Only shortlist ambiguous captions. An unmentioned second person can
 // still be clearly visible and must be checked against the image.
@@ -82,6 +87,7 @@ export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
       !(topic === 'animals' && checks.animals === 'none') &&
       !(topic === 'together' && checks.together === 'solo') &&
       !(topic === 'screens' && checks.screens === 'physical') &&
+      !(topic === 'tech' && checks.tech === 'belongings') &&
       !(topic === 'celebrations' && checks.celebrations === 'ordinary') &&
       !(topic === 'food' && ['cleaning', 'flowers'].includes(checks.food)) &&
       !(topic === 'outdoors' && checks.outdoors === 'backdrop'),
@@ -101,6 +107,10 @@ export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
 // especially on wide shots. Inspect it independently instead of requiring a keyword.
 export function ambiguousTopics(topics, label, checks = {}, isPublic = false) {
   const pending = [];
+  // A bag or clothing can also appear beside a device. Only drop the
+  // primary hardware tag if a separate look confirms what is being shown.
+  if (isPublic && topics[0] === 'tech' && !checks.tech && personalItem.test(label))
+    pending.push('tech');
   if (
     isPublic &&
     topics.includes('screens') &&
@@ -156,11 +166,13 @@ function inferTopics(category, label, extra, pose) {
   const withoutPlayArea = label.replace(playArea, ' ');
   const surroundings = withoutPlayArea.replace(amusementVenue, ' ');
   const scenery = landscape.test(surroundings);
+  const furnishedRoom = !scenery && room.test(label);
   if (!scenery) {
     tags.delete('outdoors');
     if (
       main === 'outdoors' &&
       (surroundings !== label ||
+        furnishedRoom ||
         performance.test(label) ||
         interior.test(label) ||
         venue.test(label))
@@ -172,7 +184,7 @@ function inferTopics(category, label, extra, pose) {
   // A routine setting can otherwise promote a weak secondary travel tag
   // to the primary category when an unsupported landscape tag is removed.
   const routineSetting =
-    withoutPlayArea !== label || workplace.test(label) || residential.test(label);
+    withoutPlayArea !== label || workplace.test(label) || residential.test(label) || furnishedRoom;
   if (routineSetting && !cityView.test(label) && !landmark.test(label)) {
     tags.delete('travel');
     if (main === 'travel') main = 'everyday';
