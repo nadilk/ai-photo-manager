@@ -2,9 +2,8 @@ import sharp from 'sharp';
 import path from 'node:path';
 import { previewKey, visibility } from './db.js';
 
-// The whole picture can be sharp even when one person's eyes moved. Measure
-// high-frequency detail at a common face scale, away from hair and clothing.
-async function eyeDetail(file, face) {
+// Normalize the scale before measuring the central face, away from hair and clothing.
+export async function eyeDetail(file, face) {
   const image = sharp(file);
   const { width, height } = await image.metadata();
   const side = Math.min(
@@ -12,7 +11,7 @@ async function eyeDetail(file, face) {
     height,
     Math.round(Math.max(width * face.w, height * face.h) * 1.12),
   );
-  if (side < 140) return 0;
+  if (side < 160) return { detail: 0, acutance: 0 };
   const left = Math.max(0, Math.min(width - side, Math.round(face.x * width - side / 2)));
   const top = Math.max(0, Math.min(height - side, Math.round(face.y * height - side / 2)));
   const pixels = await image
@@ -21,32 +20,44 @@ async function eyeDetail(file, face) {
     .greyscale()
     .raw()
     .toBuffer();
-  let energy = 0;
-  for (let y = 49; y < 82; y++)
+  let energy = 0,
+    contrast = 0;
+  for (let y = 49; y < 100; y++)
     for (let x = 32; x < 128; x++) {
       const i = y * 160 + x;
+      contrast += (pixels[i + 1] - pixels[i - 1]) ** 2 + (pixels[i + 160] - pixels[i - 160]) ** 2;
       energy +=
         (4 * pixels[i] - pixels[i - 1] - pixels[i + 1] - pixels[i - 160] - pixels[i + 160]) ** 2;
     }
-  return energy / (33 * 96);
+  // Laplacian energy alone also drops on flat/poorly lit skin. Compare it to
+  // gradient energy and abstain on patches with too little visible structure.
+  const area = 51 * 96;
+  return { detail: energy / area, acutance: contrast / area >= 40 ? energy / contrast : 0 };
+}
+
+export function visiblyBlurred(f) {
+  return (
+    f.w * f.h >= 0.03 && f.eye_detail > 0 && f.eye_detail < 85 && f.acutance > 0 && f.acutance < 0.4
+  );
 }
 
 export async function measurePortraits(db, previews, paused) {
   const pending = db
     .prepare(
       `SELECT p.id,p.size,p.modified,f.id AS face,f.x,f.y,f.w,f.h
-    FROM faces f JOIN photos p ON p.id=f.photo WHERE f.eye_detail IS NULL AND f.person IS NOT NULL
-    AND f.w*f.h>=0.012 AND p.series_id IS NOT NULL AND p.present AND p.available AND ${visibility}=0
+    FROM faces f JOIN photos p ON p.id=f.photo WHERE f.acutance IS NULL AND f.person IS NOT NULL
+    AND f.w*f.h>=0.012 AND p.present AND p.available AND ${visibility}=0
     AND p.duplicate_of IS NULL AND coalesce(p.decision,'')!='discard' LIMIT 48`,
     )
     .all();
-  const save = db.prepare('UPDATE faces SET eye_detail=? WHERE id=?');
+  const save = db.prepare('UPDATE faces SET eye_detail=?,acutance=? WHERE id=?');
   let processed = 0;
   for (const face of pending) {
     if (paused()) break;
     const file = path.join(previews, previewKey(face) + '.jpg');
     try {
-      save.run(await eyeDetail(file, face), face.face);
+      const { detail, acutance } = await eyeDetail(file, face);
+      save.run(detail, acutance, face.face);
       processed++;
     } catch (error) {
       console.warn('Проверка резкости лица', face.face, error.code);
@@ -113,7 +124,7 @@ export function checkSeriesFocus(db, series, photos) {
   const faces = Map.groupBy(
     db
       .prepare(
-        `SELECT f.photo AS id,f.person,f.w,f.eye_detail,p.taken_ms
+        `SELECT f.photo AS id,f.person,f.w,f.h,f.eye_detail,f.acutance,p.taken_ms
     FROM faces f JOIN photos p ON p.id=f.photo WHERE f.person IS NOT NULL AND f.eye_detail>0
     AND p.present AND p.available AND ${visibility}=0`,
       )
@@ -127,21 +138,21 @@ export function checkSeriesFocus(db, series, photos) {
   }
   const edits = [];
   for (const p of photos) {
-    if (!p.facts || (!soft.has(p.id) && !p.facts.includes('"portrait":'))) continue;
+    const direct = faces.get(p.id)?.some(visiblyBlurred);
+    if (!p.facts || (!direct && !soft.has(p.id) && !p.facts.includes('"portrait":'))) continue;
     const facts = JSON.parse(p.facts);
     const previous = facts.portrait;
-    if (previous && previous.source !== 'series') continue;
+    if (previous && !['series', 'focus'].includes(previous.source)) continue;
     const intentional = /целу[еюя]|поцелу|спит|спящ|сме[ею]т|подмиг/iu.test(p.label);
     const reject =
-      soft.has(p.id) &&
-      !intentional &&
-      facts.pose !== 'not_posed' &&
+      (direct || (soft.has(p.id) && !intentional && facts.pose !== 'not_posed')) &&
+      !['screens', 'documents'].includes(p.category) &&
       !!facts.scores &&
       !['inspection', 'record', 'fragment', 'accidental'].includes(facts.selection?.purpose);
     if (reject === !!previous) continue;
     edits.push({ id: p.id, before: p.facts, row: p });
     if (reject) {
-      Object.assign(p, adjustPortrait(p, ['blur'], 'series'));
+      Object.assign(p, adjustPortrait(p, ['blur'], direct ? 'focus' : 'series'));
     } else {
       p.score = previous.originalScore;
       p.suggested = previous.originalSuggested;

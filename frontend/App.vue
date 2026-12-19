@@ -32,6 +32,7 @@ import {
 } from 'lucide-vue-next';
 import { categories, reviewReason } from '../shared/library.js';
 import AnalysisMenu from './AnalysisMenu.vue';
+import AiSettings from './AiSettings.vue';
 import NotificationMenu from './NotificationMenu.vue';
 import PeopleGrid from './PeopleGrid.vue';
 import Stories from './Stories.vue';
@@ -132,6 +133,18 @@ const error = ref('');
 const notice = ref('');
 const loading = ref(true);
 const folderDialog = ref(null);
+const aiSettings = ref(false);
+function promptSaved({ prompt, pending }) {
+  aiSettings.value = false;
+  notify(
+    !prompt
+      ? 'Личный промпт отключён'
+      : pending && !stats.value.paused
+        ? 'Промпт сохранён. Обновляем рекомендации'
+        : 'Личный промпт сохранён',
+  );
+  void refresh();
+}
 const queue = ref();
 const search = ref();
 const modelName = computed(
@@ -621,7 +634,13 @@ onBeforeUnmount(() => {
           >
           <ChevronRight :size="15" />
         </button>
-        <button v-if="stats.desktop" class="nav-item ai-settings" @click="openModels">
+        <button
+          class="nav-item ai-settings"
+          @click="
+            sidebarOpen = false;
+            aiSettings = true;
+          "
+        >
           <Settings :size="18" :stroke-width="1.75" />
           <span
             >Настройки ИИ<small
@@ -949,7 +968,9 @@ onBeforeUnmount(() => {
                   <span v-if="photo.favourite" class="photo-heart"
                     ><Heart :size="16" fill="currentColor"
                   /></span>
-                  <span v-if="reviewing" class="review-caption">{{ reviewReason(photo) }}</span>
+                  <span v-if="reviewing" class="review-caption"
+                    ><span>{{ reviewReason(photo) }}</span></span
+                  >
                   <span v-else class="photo-caption"
                     ><strong>{{ photo.name }}</strong
                     ><small>{{
@@ -1061,6 +1082,16 @@ onBeforeUnmount(() => {
     @move="(offset) => (detail = photos[detailIndex + offset])"
     @updated="updatePhoto"
     @browse="go"
+  />
+  <AiSettings
+    v-if="aiSettings"
+    :desktop="stats.desktop"
+    :embedded="stats.embedded"
+    :model="modelName"
+    :paused="stats.paused"
+    @close="aiSettings = false"
+    @model="openModels"
+    @saved="promptSaved"
   />
   <Modal v-if="errors" title="Файлы с ошибками" @close="errors = null">
     <div class="modal-body">

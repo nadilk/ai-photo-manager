@@ -197,8 +197,12 @@ export function rebuildGroups(db) {
       `
     SELECT p.id, p.kind, p.digest, p.signature, p.width, p.height, p.taken, p.taken_ms,
       p.lat, p.lon, p.city, p.country, p.series_id, p.event_id,
-      p.facts,p.label,p.category,p.manual_category,p.topics AS oldTopics,json_extract(p.facts,'$.extraTopics') AS extraTopics,
-      p.score,p.focus,p.favourite,p.suggested,p.decision,p.series_pick,p.duplicate_of as old_duplicate,
+      p.facts,p.label,p.category,p.manual_category,p.topics AS oldTopics,
+      CASE WHEN p.category='together' THEN EXISTS (
+        SELECT 1 FROM faces f WHERE f.photo=p.id AND f.w*f.h>=0.06
+      ) END AS closeFace,
+      json_extract(p.facts,'$.extraTopics') AS extraTopics,
+      p.score,p.focus,p.favourite,p.suggested,p.personal,p.album_score,p.for_review,p.decision,p.series_pick,p.duplicate_of as old_duplicate,
       v.embedding, ${visibility} AS visible
     FROM photos p LEFT JOIN vision v ON v.photo=p.id AND ${visibility}=0
     WHERE p.present = 1 AND p.available = 1 AND p.media_state = 'ready'
@@ -213,15 +217,25 @@ export function rebuildGroups(db) {
         p.embedding.byteLength / 4,
       );
   for (const p of photos) {
-    if (p.category)
-      p.topics = topicsFor(p.category, p.label ?? '', JSON.parse(p.extraTopics ?? '[]'));
+    if (p.category) {
+      // Face detection and sequence grouping can finish after the semantic pass.
+      p.topics = p.extraTopics
+        ? [p.category, ...JSON.parse(p.extraTopics)]
+        : topicsFor(p.category, p.label ?? '');
+      if (p.closeFace && !p.topics.includes('portraits')) p.topics.push('portraits');
+    }
   }
   const grouped = partition(photos);
   const saveFocus = checkSeriesFocus(db, grouped.series, photos);
   const picks = new Map();
   for (const series of grouped.series) {
     completeAnimalSequence(series);
-    choosePicks(series).forEach((p, i) => picks.set(p.id, i + 1));
+    const candidates = series.map((p) =>
+      p.personal === 'review' || p.personal === 'keep'
+        ? { ...p, score: p.album_score, suggested: p.for_review }
+        : p,
+    );
+    choosePicks(candidates).forEach((p, i) => picks.set(p.id, i + 1));
   }
   const changed = [];
   transaction(db, () => {

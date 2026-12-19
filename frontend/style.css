@@ -698,6 +698,13 @@ progress::-moz-progress-bar {
   background: linear-gradient(transparent, #0c0b10e8);
   color: #fff;
 }
+.review-caption > span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
 .review-caption {
   font-size: 12px;
   line-height: 1.4;

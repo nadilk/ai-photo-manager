@@ -62,6 +62,13 @@ export function notificationCenter(db) {
       const [title, message] = messages[problem] || messages.runtime;
       add('model:' + model + ':' + problem, title, message, stats.desktop ? 'model' : null, true);
     }
+    if (stats.personalIssue)
+      add(
+        'personal-prompt',
+        'Личный промпт не применён',
+        'Повторим попытку через минуту. Основной анализ продолжается.',
+        null,
+      );
     if (stats.previewErrors) {
       add(
         'video-previews',

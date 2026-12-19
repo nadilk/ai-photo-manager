@@ -9,21 +9,20 @@ const props = defineProps({ stats: { type: Object, required: true } });
 const emit = defineEmits(['control', 'review', 'errors', 'model']);
 const queue = ref();
 const progress = computed(() => analysisProgress(props.stats));
+const percentage = computed(() =>
+  progress.value.done && !progress.value.percent ? '<1%' : progress.value.percent + '%',
+);
 const canPause = computed(() => progress.value.left || props.stats.paused || props.stats.naming);
 
 defineExpose({ close: () => queue.value?.close() });
 </script>
 
 <template>
-  <HeaderMenu
-    ref="queue"
-    button-class="status-button"
-    :label="progress.label + ' · ' + progress.percent + '%'"
-  >
+  <HeaderMenu ref="queue" button-class="status-button" :label="progress.label + ' · ' + percentage">
     <template #button>
       <span class="status-copy">
         <span class="status-title">{{ progress.label }}</span>
-        <b v-if="progress.total">{{ progress.percent }}%</b>
+        <b v-if="progress.total">{{ percentage }}</b>
         <progress
           v-if="progress.total"
           :value="progress.done"
@@ -35,7 +34,7 @@ defineExpose({ close: () => queue.value?.close() });
     </template>
     <div class="task-heading">
       <strong>{{ progress.label }}</strong>
-      <b v-if="progress.total">{{ progress.percent }}%</b>
+      <b v-if="progress.total">{{ percentage }}</b>
     </div>
     <template v-if="progress.total">
       <progress :value="progress.done" :max="progress.total" aria-label="Ход анализа" />
@@ -44,6 +43,9 @@ defineExpose({ close: () => queue.value?.close() });
       </p>
       <p v-if="progress.eta" class="task-eta">{{ progress.eta }}</p>
     </template>
+    <p v-if="stats.personalPending" class="task-caption">
+      Ожидают проверки по промпту · {{ count(stats.personalPending) }}
+    </p>
     <p v-if="stats.offline" class="task-warning">
       Недоступно на компьютере · {{ count(stats.offline) }}
     </p>

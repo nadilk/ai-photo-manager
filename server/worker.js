@@ -16,7 +16,15 @@ import { ollama, ModelUnavailable } from './model.js';
 import { monitorModel } from './model-monitor.js';
 import { mediaMessage } from './notifications.js';
 import { rebuildGroups } from './groups.js';
-import { applySelection, needsAttireCheck, needsPurposeCheck } from './selection.js';
+import {
+  applySelection,
+  needsAttireCheck,
+  needsPurposeCheck,
+  needsFramingCheck,
+  temporaryPurpose,
+} from './selection.js';
+import { upgradeObservations } from './upgrade-observations.js';
+import { preferenceQueue } from './personal.js';
 import { nameStories, storiesFor } from './stories.js';
 
 const { database, previews, geography, ffmpeg, ollamaUrl } = workerData;
@@ -26,6 +34,7 @@ const db = openDatabase(database);
 db.exec(`UPDATE photos SET media_state='pending',analysis_state='pending',facts=NULL,private=NULL,label=NULL,
   score=NULL,suggested=0,analysis_model=NULL WHERE kind='video' AND media_state='ready' AND codec IS NULL`);
 let photoModel = workerData.photoModel;
+upgradeObservations(db);
 let modelService = ollama(ollamaUrl);
 const geographicLookup = loadGeography(geography).catch(() => null);
 const watchers = new Map();
@@ -78,7 +87,7 @@ const replace = db.prepare(`
     media_error=NULL, analysis_error=NULL, width=NULL, height=NULL, taken=NULL, taken_ms=NULL, lat=NULL, lon=NULL,
     country=NULL, city=NULL, geo_state=0, digest=NULL, signature=NULL, focus=NULL, facts=NULL, label=NULL, category=NULL, analysis_model=NULL,
     private=NULL, score=NULL, suggested=0, duplicate_of=NULL, series_id=NULL, series_pick=0, event_id=NULL,
-    manual_private=NULL, manual_category=NULL, decision=NULL, favourite=0, video_color=NULL, topics=NULL
+    manual_private=NULL, manual_category=NULL, decision=NULL, favourite=0, video_color=NULL, topics=NULL, personal=NULL
   WHERE id=?
 `);
 
@@ -353,7 +362,7 @@ function nextPhoto() {
 const saveAnalysis = db.prepare(`
   UPDATE photos SET analysis_state='ready', analysis_error=NULL,
     label=$label, category=$category, private=$private, score=$score, suggested=$suggested, facts=$facts,
-    analysis_model=$analysis_model,topics=$topics
+    analysis_model=$analysis_model,topics=$topics,personal=NULL
   WHERE id=$id AND modified=$modified AND size=$size AND present=1 AND available=1
 `);
 const analysisError = db.prepare(`
@@ -375,10 +384,22 @@ function watchModel() {
   });
 }
 
+const personalQueue = preferenceQueue(db);
+let nextPersonalCheck = 0;
+let personalBatches = 0;
+let flushPersonal = true;
+function nextWork() {
+  const photo = nextPhoto();
+  if (Date.now() >= nextPersonalCheck && (!photo || personalBatches < 3)) {
+    const batch = personalQueue.next(!photo || flushPersonal);
+    if (batch) return { batch };
+  }
+  return photo;
+}
 async function analyze() {
   if (!status.modelChecked || (status.modelProblem && status.modelProblem !== 'runtime')) return;
   if (analyzing || Date.now() < waitUntil || getSetting(db, 'paused', '0') === '1') return;
-  const first = nextPhoto();
+  const first = nextWork();
   if (!first) {
     if (!titlesPending || grouping || preparing) return;
     titlesPending = false;
@@ -403,12 +424,22 @@ async function analyze() {
     while (
       service === modelService &&
       getSetting(db, 'paused', '0') !== '1' &&
-      (photo = nextPhoto())
+      (photo = nextWork())
     ) {
-      publish({ running: true, model: name, issue: null });
+      publish({ running: true, model: name, issue: null, personalizing: !!photo.batch });
       controller = new AbortController();
       try {
+        if (photo.batch) {
+          const result = await service.personalize(name, photo.batch, controller.signal);
+          controller.signal.throwIfAborted();
+          if (personalQueue.commit(photo.batch, result)) queueGroups();
+          personalBatches++;
+          flushPersonal = false;
+          publish({ personalIssue: false });
+          continue;
+        }
         const start = Date.now();
+        personalBatches = 0;
         const result = await assessPhoto(photo, name, controller.signal);
         controller.signal.throwIfAborted();
         if (status.modelProblem) publish({ modelProblem: null });
@@ -444,6 +475,11 @@ async function analyze() {
       } catch (error) {
         if (controller.signal.aborted) break;
         if (error instanceof ModelUnavailable) throw error;
+        if (photo.batch) {
+          nextPersonalCheck = Date.now() + 60000;
+          publish({ personalIssue: true });
+          continue;
+        }
         analysisError.run(error.message.slice(0, 200), photo.id, photo.modified, photo.size);
       } finally {
         controller = null;
@@ -462,7 +498,7 @@ async function analyze() {
   } finally {
     analyzing = false;
     controller = null;
-    publish({ running: false, naming: false });
+    publish({ running: false, naming: false, personalizing: false });
     if (service !== modelService) void analyze();
   }
 }
@@ -498,12 +534,23 @@ async function assessPhoto(photo, name, signal) {
   let verification;
   const checkPurpose =
     needsPurposeCheck(base.category, observation) ||
-    (frames && ['inspection', 'fragment', 'accidental'].includes(observation.purpose));
-  if (needsAttireCheck(observation) || checkPurpose) {
+    (frames && temporaryPurpose(observation.purpose));
+  const checkFraming = needsFramingCheck(
+    photo.kind,
+    base.category,
+    JSON.parse(base.facts),
+    observation.purpose,
+  );
+  if (needsAttireCheck(observation) || checkPurpose || checkFraming) {
     const full = images ?? (await modelImages(photo, previews));
     if (needsAttireCheck(observation)) {
       verification = await withRetry(() => modelService.checkAttire(name, full, signal), signal);
     }
+    if (
+      checkFraming &&
+      (await withRetry(() => modelService.checkFraming(name, full, signal), signal)) === 'fragment'
+    )
+      observation.purpose = 'fragment';
     if (
       checkPurpose &&
       (await withRetry(() => modelService.checkPurpose(name, full, signal, photo.kind), signal)) ===
@@ -565,6 +612,13 @@ parentPort.on('message', ({ type, removed = [], photoModel: model, ollamaUrl: ho
     requestScan();
   }
   if (type === 'groups') queueGroups();
+  if (type === 'personal') {
+    nextPersonalCheck = 0;
+    flushPersonal = true;
+    publish({ personalIssue: false });
+    queueGroups();
+    void analyze();
+  }
   if (type === 'control') {
     controller?.abort();
     waitUntil = 0;

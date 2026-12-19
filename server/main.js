@@ -16,6 +16,7 @@ import { libraryStatus, listPhotos, details, collections } from './catalog.js';
 import { storiesFor } from './stories.js';
 import { ollama, readAiProfile } from './model.js';
 import { editPerson, previewMerge } from './people.js';
+import { preferences, savePrompt } from './personal.js';
 import { notificationCenter, mediaMessage } from './notifications.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -134,6 +135,7 @@ app.get('/api/status', async (_req, res) => {
     ...visionStatus,
     indexActive: Boolean(status.scanning || status.preparing),
     paused: getSetting(db, 'paused', '0') === '1',
+    personalPending: preferences(db).pending,
     selectedModel: profile.model,
     embedded: desktop && profile.embedded,
     desktop,
@@ -404,6 +406,14 @@ app.get('/api/models', async (_req, res) => {
   } catch (error) {
     res.json({ ready: false, issue: error.message });
   }
+});
+
+app.get('/api/settings/prompt', (_req, res) => res.json(preferences(db)));
+app.put('/api/settings/prompt', (req, res) => {
+  const saved = savePrompt(db, req.body?.prompt);
+  worker.postMessage({ type: 'personal' });
+  announce();
+  res.json(saved);
 });
 
 app.post('/api/control', async (req, res) => {

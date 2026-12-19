@@ -7,16 +7,16 @@ const category = 'coalesce(p.manual_category, p.category)';
 const topics = `CASE WHEN p.manual_category IS NOT NULL THEN json_array(p.manual_category)
   ELSE coalesce(p.topics,json_array(p.category)) END`;
 const review =
-  '(p.suggested=1 OR p.duplicate_of IS NOT NULL) AND p.decision IS NULL AND p.favourite=0';
+  "(p.for_review=1 OR (p.duplicate_of IS NOT NULL AND p.personal IS NOT 'keep')) AND p.decision IS NULL AND p.favourite=0";
 const reason = `CASE WHEN p.duplicate_of IS NOT NULL THEN 'copies'
-  WHEN json_extract(p.facts,'$.selection.purpose') IN ('inspection','fragment','accidental') THEN 'utility' ELSE 'quality' END`;
+  WHEN p.personal='review' OR json_extract(p.facts,'$.selection.purpose') IN ('inspection','fragment','accidental') THEN 'utility' ELSE 'quality' END`;
 const selected = `
-  p.id,p.name,p.kind,p.taken,p.modified,p.width,p.height,p.country,p.city,p.score,p.favourite,p.decision,
-  p.label,p.series_id,p.series_pick,p.event_id,p.media_state,p.analysis_state,p.duplicate_of,p.suggested,p.size,p.duration,p.codec,p.video_color,
+  p.id,p.name,p.kind,p.taken,p.modified,p.width,p.height,p.country,p.city,p.album_score AS score,p.favourite,p.decision,
+  p.label,p.series_id,p.series_pick,p.event_id,p.media_state,p.analysis_state,p.duplicate_of,p.for_review AS suggested,p.personal,p.size,p.duration,p.codec,p.video_color,
   json_extract(p.facts,'$.selection.purpose') AS purpose,json_extract(p.facts,'$.issues[0]') AS issue,
   ${category} AS category,${visibility} AS visibility
 `;
-const ranking = 'coalesce(p.score, 0) DESC, coalesce(p.focus, 0) DESC, p.id ASC';
+const ranking = 'coalesce(p.album_score, 0) DESC, coalesce(p.focus, 0) DESC, p.id ASC';
 
 export function libraryStatus(db) {
   const photos = db
@@ -147,7 +147,7 @@ export function listPhotos(db, query) {
       : query.sort === 'size'
         ? 'p.size DESC,p.id DESC'
         : query.sort === 'low'
-          ? 'p.score ASC,p.id DESC'
+          ? 'p.album_score ASC,p.id DESC'
           : query.sort === 'score'
             ? ranking
             : query.sort === 'old'
@@ -188,7 +188,7 @@ export function details(db, id) {
 
 // Technical shots stay reachable through the original episode and the review queue.
 const eventEligible = `(p.favourite=1 OR p.decision='keep' OR
-  (p.suggested=0 AND p.duplicate_of IS NULL
+  (p.for_review=0 AND p.duplicate_of IS NULL
   AND coalesce(json_extract(p.facts,'$.selection.purpose'),'memory') != 'record'
   AND coalesce(${category},'') != 'documents'))`;
 
@@ -244,7 +244,7 @@ export function collections(db, kind, hidden = false) {
         `
       WITH eligible AS (
         SELECT p.id,p.event_id,p.series_id,p.favourite,p.taken,p.city,p.country,p.lat,p.lon,
-          p.score,p.focus,p.label, ${category} AS theme, json_extract(p.facts,'$.event') AS activity
+          p.album_score,p.album_score AS score,p.focus,p.label, ${category} AS theme, json_extract(p.facts,'$.event') AS activity
         FROM photos p WHERE ${base} AND p.event_id IS NOT NULL AND ${eventEligible}
       ), ranked AS (
         SELECT p.*,
@@ -275,7 +275,7 @@ export function collections(db, kind, hidden = false) {
     .prepare(
       `
     WITH ranked AS (
-      SELECT p.${field} AS key,p.id,p.taken,p.score,p.city,p.country,
+      SELECT p.${field} AS key,p.id,p.taken,p.album_score AS score,p.city,p.country,
         row_number() OVER (PARTITION BY p.${field} ORDER BY (p.series_pick=0),p.series_pick,${ranking}) AS position,
         sum(p.series_pick>0) OVER (PARTITION BY p.${field}) AS picks,
         count(*) OVER (PARTITION BY p.${field}) AS count,

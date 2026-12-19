@@ -1,0 +1,98 @@
+import { getSetting, setSetting, transaction } from './db.js';
+import { topicsFor } from './topics.js';
+import { applySelection, needsFramingCheck, resolvePurpose } from './selection.js';
+import { modelResult } from './model.js';
+
+function replayPortrait(row, facts, selection) {
+  const [category, ...extraTopics] = facts.observedTopics;
+  const base = modelResult(
+    {
+      caption: row.label,
+      category,
+      extraTopics,
+      event: facts.event ?? '',
+      portrait: facts.pose,
+      privacy: selection.original.privacy,
+      scores: facts.portrait.originalScores,
+      issues: facts.observedIssues ?? facts.portrait.originalIssues,
+    },
+    row.kind,
+  );
+  const revised = applySelection(
+    { ...base, kind: row.kind },
+    selection,
+    selection.model,
+    selection.verification,
+  );
+  row.score = revised.score;
+  row.suggested = revised.suggested;
+  row.facts = revised.facts;
+}
+
+// Replay measured observations through current policy, preserving manual edits,
+// vision data and model evidence. Only unresolved crops need another GPU pass.
+export function upgradeObservations(db) {
+  const key = 'catalogRules';
+  const version = getSetting(db, key);
+  if (version === '2') return;
+  const update = db.prepare(
+    `UPDATE photos SET topics=?,category=?,score=?,suggested=?,facts=? WHERE id=?`,
+  );
+  const retry = db.prepare("UPDATE photos SET analysis_state='retry' WHERE id=?");
+  transaction(db, () => {
+    // Old decisions lacked per-item confirmation. Recheck descriptions only.
+    db.exec('UPDATE photos SET personal=NULL WHERE personal IS NOT NULL');
+    const rows = db
+      .prepare(
+        `SELECT id,kind,label,category,score,suggested,facts,truncated FROM photos
+      WHERE analysis_state='ready' AND facts IS NOT NULL AND category IS NOT NULL`,
+      )
+      .all();
+    for (const row of rows) {
+      const facts = JSON.parse(row.facts);
+      const [primary, ...extras] = facts.observedTopics ?? [
+        row.category,
+        ...(facts.extraTopics ?? []),
+      ];
+      const topics = topicsFor(primary, row.label, extras, facts.pose);
+      facts.observedTopics = [primary, ...extras];
+      facts.extraTopics = topics.slice(1);
+      row.facts = JSON.stringify(facts);
+      row.category = topics[0];
+      const selection = facts.selection;
+      if (
+        row.kind === 'photo' &&
+        !row.truncated &&
+        selection?.original &&
+        facts.portrait?.source === 'model' &&
+        facts.pose === 'not_posed' &&
+        facts.issues.includes('eyes')
+      ) {
+        replayPortrait(row, facts, selection);
+      } else if (
+        selection?.original &&
+        resolvePurpose(row, selection.observedPurpose ?? selection.purpose) !== selection.purpose &&
+        !facts.portrait &&
+        !row.truncated
+      ) {
+        const revised = applySelection(
+          row,
+          { ...selection, purpose: selection.observedPurpose ?? selection.purpose },
+          selection.model,
+          selection.verification,
+        );
+        row.score = revised.score;
+        row.suggested = revised.suggested;
+        row.facts = revised.facts;
+      }
+      update.run(JSON.stringify(topics), row.category, row.score, row.suggested, row.facts, row.id);
+      if (
+        !version &&
+        !facts.portrait &&
+        needsFramingCheck(row.kind, row.category, facts, selection?.purpose)
+      )
+        retry.run(row.id);
+    }
+    setSetting(db, key, '2');
+  });
+}

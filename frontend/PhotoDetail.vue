@@ -71,6 +71,11 @@ function swipe(e) {
 const entry = computed(() => detail.value || props.photo);
 const playable = computed(() => entry.value.kind === 'video');
 const reasons = computed(() => [
+  ...(entry.value.personal === 'review'
+    ? ['Предложено по вашему правилу']
+    : entry.value.personal === 'keep'
+      ? ['Оставить по вашему правилу']
+      : []),
   ...(entry.value.suggested && selectionReasons[entry.value.purpose]
     ? [selectionReasons[entry.value.purpose]]
     : []),
@@ -84,6 +89,8 @@ watch(
     () => props.photo.visibility,
     () => props.photo.modified,
     () => props.photo.purpose,
+    () => props.photo.personal,
+    () => props.photo.score,
   ],
   async ([id, visibility, modified], previous, onCleanup) => {
     const controller = new AbortController();
@@ -260,11 +267,19 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
           <Star :size="17" /><strong>{{ score(entry.score) }}</strong
           ><span>/ 10 · для альбома</span>
         </div>
-        <p v-if="entry.facts?.portrait" class="modal-note">
+        <p
+          v-if="entry.personal === 'review' && !entry.favourite && !entry.decision"
+          class="modal-note"
+        >
+          Оценка для альбома учитывает личный промпт.
+        </p>
+        <p v-else-if="entry.facts?.portrait" class="modal-note">
           {{
             entry.facts.portrait.source === 'series'
               ? 'Лицо заметно менее резкое, чем на соседних кадрах серии.'
-              : 'До проверки качества — ' + score(entry.facts.portrait.originalScore) + ' из 10.'
+              : entry.facts.portrait.source === 'focus'
+                ? 'На крупном плане лица заметен смаз.'
+                : 'До проверки качества — ' + score(entry.facts.portrait.originalScore) + ' из 10.'
           }}
         </p>
         <p v-else-if="entry.facts?.selection?.original.score > entry.score" class="modal-note">

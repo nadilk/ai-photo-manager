@@ -9,34 +9,55 @@ const imitation =
 const party =
   /день рождения|дня рождения|юбилей|свадьб|свадеб|именин|новогодн|новый год|выпускн|праздн|торжеств|воздушн\S* шар|со свеч/iu;
 const screen =
-  /скриншот|снимок экрана|экран (?:ноутбука|компьютера|телефона|монитора|смартфона)|интерфейс|настройки bios|рабочий стол windows|окно программы|результаты матча в игре/iu;
+  /скриншот|снимок экрана|экран[ае]? (?:ноутбука|компьютера|телефона|монитора|смартфона|телевизора)|интерфейс|настройки bios|рабочий стол windows|окно программы|результаты матча в игре/iu;
+const record =
+  /прейскурант|меню (?:ресторана|кафе|с ценами)|меню .*цен|кассовый чек|квитанци/iu;
+const landscape =
+  /(?:^|[^а-яё])(?:лес[ауе]?|лесн\S+|пруд\S*|рек[аиуе]|озер\S*|озёр\S*|мор[еяю]|побереж\S*|пляж\S*|гор[ауы]|горн\S+|водопад\S*|вулкан\S*|пейзаж\S*|пол[ея]|долин\S+|скал\S*|роща|парк[аеу]?|деревь\S+|океан\S*|природ\S*|закат\S*|рассвет\S*|пальм\S*|снежн\S+ склон\S*)(?![а-яё])/iu;
+const interior =
+  /(?:^|\s)(?:в (?:комнате|квартире|офисе|спальне|ванной|помещении|гостиной|коридоре)|на кухне|за (?:рабочим столом|компьютером)|интерьер\S*|на (?:диване|кровати))(?![а-яё])/iu;
+const gathering =
+  /(?:^|\s)(?:пара|вдво[её]м|группа (?:друзей|людей|детей|взрослых)|два человека|две девушки|семья|(?:мужчина|парень) и (?:женщина|девушка))(?:\s|[.,]|$)/iu;
+const performance = /концерт|лазерн\S+ шоу|на сцене|сцена с /iu;
 
-export function topicsFor(category, label = '', extra = []) {
+export function topicsFor(category, label = '', extra = [], pose) {
   let main = previousNames[category] ?? category;
   const tags = new Set(extra.filter((key) => Object.hasOwn(categories, key) && key !== 'everyday'));
+  // Distinguish the medium from the scene it depicts. A photographed photo
+  // can retain a clearly identified animal, but film characters are not portraits.
+  if (main === 'screens' || screen.test(label)) {
+    const wildlife =
+      animal.test(label) &&
+      !imitation.test(label) &&
+      !/игр[аыеу]|интерфейс|мультфильм/iu.test(label);
+    return wildlife ? ['screens', 'animals'] : ['screens'];
+  }
+  if (main === 'documents' || record.test(label)) return ['documents'];
   // Limit secondary tags to visible subjects, not incidental props or inferred intentions.
   for (const tag of ['food', 'tech', 'screens', 'documents']) tags.delete(tag);
   if (!party.test(label)) tags.delete('celebrations');
-  if (/бассейн|дельфин|аквариум/iu.test(label)) tags.delete('outdoors');
+  if (!landscape.test(label)) {
+    tags.delete('outdoors');
+    if (main === 'outdoors' && (performance.test(label) || interior.test(label)))
+      main = 'everyday';
+  }
   if (/пруд|дельфин|бассейн/iu.test(label) && !/дворец|храм|город|здани/iu.test(label))
     tags.delete('travel');
-  if (screen.test(label)) main = 'screens';
   if (/зубн\S+ паст|шампун|косметик|моющ\S+ средств/iu.test(label) && main === 'food')
     main = 'everyday';
-  if (/селфи|портрет/iu.test(label)) tags.add('portraits');
   if (
-    /(?:^|\s)(?:пара|вдвоём|вдвоем|группа (?:друзей|людей)|два человека|две девушки|семья)(?:\s|[.,]|$)/iu.test(
-      label,
-    )
+    /селфи|портрет/iu.test(label) ||
+    (pose && pose !== 'not_posed' && !['tech', 'food', 'animals'].includes(main))
   )
-    tags.add('together');
+    tags.add('portraits');
+  if (gathering.test(label)) tags.add('together');
   if (
     main === 'celebrations' &&
     !party.test(label) &&
     /шоу|бассейн|бассейне|концерт|сцене/iu.test(label)
   )
     main = 'everyday';
-  if (imitation.test(label) || main === 'screens') {
+  if (imitation.test(label)) {
     tags.delete('animals');
     if (main === 'animals') main = 'everyday';
   } else if (main === 'animals' || tags.has('animals') || (main !== 'food' && animal.test(label))) {

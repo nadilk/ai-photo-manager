@@ -85,17 +85,18 @@ export function openDatabase(file) {
   `);
   const columns = new Set(
     db
-      .prepare('PRAGMA table_info(photos)')
+      .prepare('PRAGMA table_xinfo(photos)')
       .all()
       .map(({ name }) => name),
   );
-  if (
-    !db
+  const faceColumns = new Set(
+    db
       .prepare('PRAGMA table_info(faces)')
       .all()
-      .some((f) => f.name === 'eye_detail')
-  )
-    db.exec('ALTER TABLE faces ADD COLUMN eye_detail REAL');
+      .map((f) => f.name),
+  );
+  if (!faceColumns.has('eye_detail')) db.exec('ALTER TABLE faces ADD COLUMN eye_detail REAL');
+  if (!faceColumns.has('acutance')) db.exec('ALTER TABLE faces ADD COLUMN acutance REAL');
   if (!columns.has('geo_state'))
     db.exec('ALTER TABLE photos ADD COLUMN geo_state INTEGER NOT NULL DEFAULT 0');
   if (!columns.has('analysis_model')) db.exec('ALTER TABLE photos ADD COLUMN analysis_model TEXT');
@@ -103,6 +104,17 @@ export function openDatabase(file) {
     db.exec('ALTER TABLE photos ADD COLUMN series_pick INTEGER NOT NULL DEFAULT 0');
   if (!columns.has('duration')) db.exec('ALTER TABLE photos ADD COLUMN duration REAL');
   if (!columns.has('codec')) db.exec('ALTER TABLE photos ADD COLUMN codec TEXT');
+  if (!columns.has('personal'))
+    db.exec(
+      "ALTER TABLE photos ADD COLUMN personal TEXT CHECK(personal IN ('default','keep','review'))",
+    );
+  // Keep the unmodified visual assessment so clearing the prompt is immediate.
+  if (!columns.has('album_score'))
+    db.exec(`ALTER TABLE photos ADD COLUMN album_score REAL GENERATED ALWAYS AS
+      (CASE WHEN personal='review' AND decision IS NULL AND favourite=0 THEN min(score,3.5) ELSE score END) VIRTUAL`);
+  if (!columns.has('for_review'))
+    db.exec(`ALTER TABLE photos ADD COLUMN for_review INTEGER GENERATED ALWAYS AS
+      (CASE personal WHEN 'review' THEN 1 WHEN 'keep' THEN 0 ELSE suggested END) VIRTUAL`);
   if (!columns.has('video_color')) db.exec('ALTER TABLE photos ADD COLUMN video_color TEXT');
   if (!columns.has('topics')) {
     db.exec(`ALTER TABLE photos ADD COLUMN topics TEXT;

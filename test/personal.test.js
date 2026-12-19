@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { openDatabase } from '../server/db.js';
+import { listPhotos, details, collections, libraryStatus } from '../server/catalog.js';
+import {
+  preferences,
+  savePrompt,
+  preferenceQueue,
+  preferenceRequest,
+  matchPreferences,
+} from '../server/personal.js';
+import { reviewReason } from '../shared/library.js';
+
+test('only direct evidence from an individual caption can activate a personal rule', async () => {
+  const rows = ['Дом', 'Кран', 'Электросчётчик с показаниями', 'Гараж', 'Квитанция'].map(
+    (label) => ({ kind: 'photo', label }),
+  );
+  const batch = { rows, prompt: 'Снимки показаний на разбор, квитанции оставить' };
+  const answers = [
+    { matches: [2, 3, 4, 5] },
+    { evidence: 'Электросчётчик', action: 'review' },
+    { evidence: 'электросчетчик', action: 'review' },
+    { evidence: '', action: 'keep' },
+    { evidence: 'Квитанция', action: 'keep' },
+  ];
+  const decisions = await matchPreferences('local', batch, async ({ messages }) => {
+    const data = JSON.parse(messages[1].content);
+    if (answers.length === 4)
+      assert.deepEqual(data, { правило: batch.prompt, описание: 'Фото: Кран' });
+    return answers.shift();
+  });
+  assert.deepEqual(Object.values(decisions), ['default', 'default', 'review', 'default', 'keep']);
+  assert.equal(reviewReason({ ...rows[2], personal: 'review' }), rows[2].label);
+  await assert.rejects(matchPreferences('local', batch, async () => ({ matches: [0] })));
+  const empty = await matchPreferences('local', batch, async () => ({ matches: [] }));
+  assert.ok(Object.values(empty).every((action) => action === 'default'));
+});
+
+function library(t) {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  db.exec(`INSERT INTO sources(path) VALUES('test');
+    INSERT INTO photos(source_id,path,name,size,modified,kind,media_state,analysis_state,private,category,score,suggested,label,topics,facts,event_id)
+    SELECT 1,'path/'||key,'file'||key,1000,1,'photo','ready','ready',0,'tech',8,0,value,'["tech"]','{"issues":[]}',1
+    FROM json_each('["meter","receipt","portrait","friend","private"]');
+    INSERT INTO groups(kind,id,title) VALUES('event',1,'Test');
+    UPDATE photos SET suggested=1 WHERE id=2;
+    UPDATE photos SET decision='keep' WHERE id=3;
+    UPDATE photos SET favourite=1 WHERE id=4;
+    UPDATE photos SET private=1 WHERE id=5;`);
+  return db;
+}
+
+test('personal advice is local, reversible and subordinate to visibility and human choices', (t) => {
+  const db = library(t);
+  const queue = preferenceQueue(db);
+  const review = (scope) => listPhotos(db, { scope }).items.map((p) => p.id);
+  assert.deepEqual(preferences(db), { prompt: '', pending: 0 });
+  assert.equal(queue.next(true), null);
+  assert.deepEqual(review('review'), [2]);
+  assert.deepEqual(savePrompt(db, '  Review meter photos  '), {
+    prompt: 'Review meter photos',
+    pending: 5,
+  });
+  const batch = queue.next(true);
+  const message = preferenceRequest('local', batch.prompt, batch.rows);
+  assert.doesNotMatch(JSON.stringify(message), /path\/|file1/);
+  assert.throws(() => queue.commit(batch, { item0: 'review' }));
+  assert.equal(preferences(db).pending, 5);
+  queue.commit(batch, {
+    item0: 'review',
+    item1: 'keep',
+    item2: 'review',
+    item3: 'review',
+    item4: 'review',
+  });
+  assert.equal(preferences(db).pending, 0);
+  assert.deepEqual(review('review'), [1]);
+  assert.deepEqual(review('private-review'), [5]);
+  assert.equal(libraryStatus(db).review, 1);
+  assert.equal(details(db, 1).score, 3.5);
+  assert.equal(details(db, 3).score, 8);
+  assert.equal(details(db, 4).score, 8);
+  assert.equal(details(db, 5).visibility, 1);
+  assert.equal(collections(db, 'event')[0].count, 3);
+  savePrompt(db, '');
+  assert.deepEqual(review('review'), [2]);
+  assert.equal(details(db, 1).score, 8);
+  assert.equal(details(db, 3).decision, 'keep');
+  assert.equal(details(db, 4).favourite, 1);
+});
+
+test('stale prompts, invalid output and replaced files cannot receive obsolete recommendations', (t) => {
+  const db = library(t);
+  const queue = preferenceQueue(db);
+  assert.throws(() => savePrompt(db, 42));
+  assert.throws(() => savePrompt(db, 'x'.repeat(1501)));
+  savePrompt(db, 'One');
+  const old = queue.next(true);
+  savePrompt(db, 'Two');
+  const decisions = Object.fromEntries(old.rows.map((_, i) => ['item' + i, 'review']));
+  assert.equal(queue.commit(old, decisions), false);
+  const current = queue.next(true);
+  assert.throws(() => queue.commit(current, { ...decisions, item0: 'delete' }));
+  db.exec('UPDATE photos SET modified=2 WHERE id=1');
+  queue.commit(current, decisions);
+  assert.equal(details(db, 1).personal, null);
+  assert.equal(preferences(db).pending, 1);
+});

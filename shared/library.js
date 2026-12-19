@@ -44,5 +44,6 @@ const reviewLabels = {
 
 export function reviewReason(photo) {
   if (photo.duplicate_of) return defects.duplicate;
+  if (photo.personal === 'review') return photo.label || 'По вашему правилу';
   return reviewLabels[photo.purpose] || defects[photo.issue] || '';
 }

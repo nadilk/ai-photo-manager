@@ -8,6 +8,7 @@ export function analysisProgress(s) {
   let label = s.total ? 'Анализ завершён' : 'Нет файлов';
   if (s.paused) label = 'На паузе';
   else if (s.issue) label = 'Анализ остановлен';
+  else if (s.personalizing || (!left && s.personalPending)) label = 'Проверка по вашему правилу';
   else if (s.naming) label = 'Названия событий';
   else if (s.running && left) label = 'Идёт анализ';
   else if (s.indexActive || s.toPrepare) label = 'Чтение файлов';

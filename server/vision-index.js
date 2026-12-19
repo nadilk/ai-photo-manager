@@ -51,8 +51,10 @@ export async function indexVision({ database, previews, tools }, publish, max = 
       nextCheck = Date.now() + 60000;
     }
     const rows = paused() ? [] : batch.all();
+    // Keep quality checks moving even during a long initial CLIP index.
+    const measured = !paused() && (await measurePortraits(db, previews, paused));
     if (!rows.length) {
-      if (!paused() && (await measurePortraits(db, previews, paused))) {
+      if (measured) {
         publish({ visionActive: true });
         continue;
       }

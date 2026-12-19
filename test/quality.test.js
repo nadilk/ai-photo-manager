@@ -1,0 +1,211 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import sharp from 'sharp';
+import { validateReference, predictions, evaluate, compare } from '../quality/reference.js';
+import { openDatabase } from '../server/db.js';
+import { topicsFor } from '../server/topics.js';
+import { checkSeriesFocus, eyeDetail, visiblyBlurred } from '../server/portrait-quality.js';
+import { upgradeObservations } from '../server/upgrade-observations.js';
+import { needsFramingCheck } from '../server/selection.js';
+import { modelResult } from '../server/model.js';
+import { rebuildGroups } from '../server/groups.js';
+
+test('a downward gaze without a pose does not cancel a good frame or hide confirmed blur', (t) => {
+  const raw = {
+    caption: 'Селфи в зеркале',
+    event: '',
+    category: 'portraits',
+    extraTopics: [],
+    privacy: 'public',
+    portrait: 'not_posed',
+    scores: { sharpness: 7, lighting: 6, composition: 6, moment: 5 },
+    issues: ['eyes'],
+  };
+  const result = modelResult(raw, 'photo');
+  assert.equal(result.suggested, 0);
+  assert.deepEqual(JSON.parse(result.facts).issues, []);
+  assert.deepEqual(
+    JSON.parse(modelResult({ ...raw, issues: ['eyes', 'blur'] }, 'photo').facts).issues,
+    ['blur'],
+  );
+  assert.equal(modelResult({ ...raw, portrait: 'blink' }, 'photo').suggested, 1);
+  const db = makeDatabase(t);
+  const facts = {
+    ...JSON.parse(result.facts),
+    issues: ['eyes'],
+    portrait: { source: 'model', originalScores: raw.scores, originalIssues: ['eyes'] },
+    selection: {
+      original: { privacy: 'public' },
+      purpose: 'memory',
+      attire: 'ordinary',
+      setting: 'other',
+      model: 'local',
+    },
+  };
+  db.prepare(
+    `INSERT INTO photos(source_id,path,name,kind,size,modified,private,media_state,analysis_state,category,label,score,suggested,facts)
+    VALUES(1,'a','a','photo',1,1,0,'ready','ready','portraits',?,4.5,1,?)`,
+  ).run(raw.caption, JSON.stringify(facts));
+  upgradeObservations(db);
+  const restored = db.prepare('SELECT score,suggested FROM photos').get();
+  assert.equal(restored.score, result.score);
+  assert.equal(restored.suggested, 0);
+});
+
+test('a large detected face adds portrait to a group shot, a distant one does not', (t) => {
+  const db = makeDatabase(t);
+  db.exec(`INSERT INTO photos(source_id,path,name,kind,size,modified,private,media_state,analysis_state,category,label)
+    VALUES(1,'a','a','photo',1,1,0,'ready','ready','together','Два человека на закате');
+    INSERT INTO faces(photo,w,h,vector) VALUES(1,0.3,0.4,X'00')`);
+  const topics = () => JSON.parse(db.prepare('SELECT topics FROM photos').get().topics);
+  rebuildGroups(db);
+  assert.ok(topics().includes('portraits'));
+  db.exec('UPDATE faces SET w=0.05,h=0.05');
+  rebuildGroups(db);
+  assert.ok(!topics().includes('portraits'));
+});
+
+function makeDatabase(t) {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  db.exec("INSERT INTO sources(path) VALUES ('test')");
+  return db;
+}
+
+test('the medium constrains topics, scenery needs support, and subjects can overlap', () => {
+  assert.deepEqual(topicsFor('outdoors', 'Человек за рабочим столом'), ['everyday']);
+  assert.deepEqual(topicsFor('outdoors', 'Вид из окна в комнате на горы'), ['outdoors']);
+  assert.deepEqual(topicsFor('portraits', 'Селфи среди деревьев', ['outdoors']), [
+    'portraits',
+    'outdoors',
+  ]);
+  assert.deepEqual(
+    topicsFor(
+      'screens',
+      'Человек даёт интервью в помещении',
+      ['outdoors', 'portraits', 'travel', 'together'],
+      'clear',
+    ),
+    ['screens'],
+  );
+  assert.deepEqual(topicsFor('screens', 'На мониторе фото человека с дельфином', ['outdoors']), [
+    'screens',
+    'animals',
+  ]);
+  assert.deepEqual(topicsFor('documents', 'Текст на листе', ['outdoors', 'portraits']), [
+    'documents',
+  ]);
+  assert.deepEqual(topicsFor('portraits', 'Портрет у озера', ['outdoors']), [
+    'portraits',
+    'outdoors',
+  ]);
+  assert.deepEqual(topicsFor('outdoors', 'Человек на склоне', [], 'clear'), [
+    'outdoors',
+    'portraits',
+  ]);
+  assert.deepEqual(topicsFor('celebrations', 'Группа взрослых за столом', ['outdoors']), [
+    'celebrations',
+    'together',
+  ]);
+});
+
+test('a strong blur signal is independent of pose and series; a sharp kiss stays eligible', async (t) => {
+  const db = makeDatabase(t);
+  const pixels = Buffer.alloc(320 * 320);
+  for (let i = 0; i < pixels.length; i++) pixels[i] = (i % 320) % 44 < 22 ? 180 : 60;
+  const pattern = () => sharp(pixels, { raw: { width: 320, height: 320, channels: 1 } });
+  const face = { w: 1, h: 1, x: 0.5, y: 0.5 };
+  const blurred = await eyeDetail(await pattern().blur(6).png().toBuffer(), face);
+  const crisp = await eyeDetail(await pattern().png().toBuffer(), face);
+  const input = (m) => ({ ...face, eye_detail: m.detail, acutance: m.acutance });
+  assert.ok(visiblyBlurred(input(blurred)));
+  assert.ok(!visiblyBlurred(input(crisp)));
+  assert.ok(!visiblyBlurred({ ...input(blurred), w: 0.1, h: 0.1 }));
+  assert.ok(!visiblyBlurred({ ...input(blurred), acutance: 0 }));
+  db.exec(`INSERT INTO people DEFAULT VALUES;
+    INSERT INTO photos(source_id,path,name,kind,size,modified,private,media_state)
+    SELECT 1,key,key,'photo',1,1,0,'ready' FROM json_each('[1,2]')`);
+  for (const [i, m] of [blurred, crisp].entries())
+    db.prepare(
+      "INSERT INTO faces(photo,person,w,h,eye_detail,acutance,vector) VALUES(?,1,1,1,?,?,X'00')",
+    ).run(i + 1, m.detail, m.acutance);
+  const cards = [1, 2].map((id) => ({
+    id,
+    kind: 'photo',
+    label: 'Поцелуй',
+    score: 8,
+    suggested: 0,
+    facts: JSON.stringify({ pose: 'not_posed', scores: { sharpness: 8, moment: 9 }, issues: [] }),
+  }));
+  checkSeriesFocus(db, [], cards);
+  assert.deepEqual(
+    cards.map((c) => c.suggested),
+    [1, 0],
+  );
+  assert.deepEqual(JSON.parse(cards[0].facts).issues, ['blur']);
+  assert.equal(JSON.parse(cards[0].facts).scores.moment, 9);
+});
+
+test('rule replay restores useful records, preserves human decisions and retries ambiguous framing once', (t) => {
+  const db = makeDatabase(t);
+  const facts = {
+    privacy: 'public',
+    pose: 'not_posed',
+    issues: ['framing'],
+    selection: {
+      purpose: 'inspection',
+      attire: 'ordinary',
+      setting: 'other',
+      model: 'local',
+      original: { score: 7, privacy: 'public', suggested: 0 },
+    },
+  };
+  const insert =
+    db.prepare(`INSERT INTO photos(source_id,path,name,kind,size,modified,private,media_state,analysis_state,category,label,
+    manual_private,manual_category,decision,score,suggested,facts) VALUES (1,?,'image','photo',1,1,0,'ready','ready',?,?,1,'tech','keep',3.5,1,?)`);
+  insert.run('a', 'tech', 'Квитанция с суммой платежа', JSON.stringify(facts));
+  facts.selection.purpose = 'memory';
+  insert.run('b', 'everyday', 'Кадр с обрезанным краем', JSON.stringify(facts));
+  assert.ok(!needsFramingCheck('video', 'everyday', facts, 'memory'));
+  upgradeObservations(db);
+  const read = () => db.prepare('SELECT * FROM photos ORDER BY id').all();
+  const [record, crop] = read();
+  assert.equal(record.category, 'documents');
+  assert.equal(record.score, 7);
+  assert.equal(record.suggested, 0);
+  assert.equal(record.manual_private, 1);
+  assert.equal(record.manual_category, 'tech');
+  assert.equal(record.decision, 'keep');
+  assert.equal(crop.analysis_state, 'retry');
+  db.exec("UPDATE photos SET analysis_state='ready'");
+  upgradeObservations(db);
+  assert.equal(read()[1].analysis_state, 'ready');
+});
+
+const example = {
+  id: 'Q01',
+  kind: 'photo',
+  split: 'regression',
+  digest: '1'.repeat(64),
+  expect: { min: 6, topics: ['animals'], private: false, review: false },
+};
+test('quality checks compare independent assertions by digest and never reward corrections or missing cases', (t) => {
+  const db = makeDatabase(t);
+  const cases = validateReference({ version: 1, cases: [example] });
+  assert.throws(() => validateReference({ version: 1, cases: [example, example] }));
+  assert.throws(() =>
+    validateReference({ version: 1, cases: [{ ...example, expect: { unexpected: true } }] }),
+  );
+  db.prepare(
+    `INSERT INTO photos(source_id,path,name,kind,size,modified,private,manual_private,media_state,analysis_state,
+      category,manual_category,score,facts,digest) VALUES (1,'a','b','photo',1,1,0,1,'ready','ready','animals','tech',4,'{"issues":[]}',?)`,
+  ).run(example.digest);
+  const run = () => evaluate(cases, predictions(db, cases));
+  const before = run();
+  assert.deepEqual(before.failed, ['Q01/min']);
+  db.exec('UPDATE photos SET score=8,private=1');
+  assert.deepEqual(compare(run(), before), { fixed: ['Q01/min'], regressions: ['Q01/private'] });
+  db.exec("UPDATE photos SET analysis_state='pending'");
+  assert.deepEqual(run().missing, ['Q01']);
+  assert.deepEqual(compare(run(), before).fixed, []);
+});

@@ -32,6 +32,15 @@ export function validateSelection(result) {
 
 const limits = { accidental: 1.5, fragment: 2.5, inspection: 3.5 };
 
+export function temporaryPurpose(purpose) {
+  return Object.hasOwn(limits, purpose);
+}
+
+export function resolvePurpose(photo, observed) {
+  if (photo.category === 'documents' && observed === 'inspection') return 'record';
+  return observed;
+}
+
 export function needsPurposeCheck(category, { purpose }) {
   return (
     Boolean(limits[purpose]) &&
@@ -50,7 +59,8 @@ export function needsAttireCheck({ attire, setting }) {
 
 export function applySelection(photo, observation, model, verification = null) {
   const facts = JSON.parse(photo.facts);
-  const { attire, setting, purpose } = validateSelection(observation);
+  const { attire, setting, purpose: observedPurpose } = validateSelection(observation);
+  const purpose = resolvePurpose(photo, observedPurpose);
   const previous = facts.selection?.original ?? {
     score: photo.score,
     privacy: facts.privacy,
@@ -71,8 +81,7 @@ export function applySelection(photo, observation, model, verification = null) {
   if (verification === 'underwear' || verification === 'intimate') privacy = 'private';
   if (photo.kind === 'video' && (previous.privacy !== 'public' || sensitive || uncertain))
     privacy = 'private';
-  const document = photo.category === 'documents' && purpose === 'inspection';
-  const limit = !document ? limits[purpose] : undefined;
+  const limit = limits[purpose];
   const failedVideo =
     photo.kind === 'video' &&
     facts.issues?.some(
@@ -83,7 +92,8 @@ export function applySelection(photo, observation, model, verification = null) {
   const selection = {
     attire,
     setting,
-    purpose: document ? 'record' : purpose,
+    purpose,
+    observedPurpose,
     model,
     original: previous,
     verification,
@@ -94,4 +104,15 @@ export function applySelection(photo, observation, model, verification = null) {
     score: limit ? Math.min(previous.score, limit) : previous.score,
     facts: JSON.stringify({ ...facts, privacy, selection }),
   };
+}
+
+// A framing issue is a reason for a second look, never sufficient to reject a photo.
+export function needsFramingCheck(kind, category, facts, purpose) {
+  return (
+    kind === 'photo' &&
+    category === 'everyday' &&
+    purpose === 'memory' &&
+    facts.pose === 'not_posed' &&
+    facts.issues?.includes('framing')
+  );
 }
