@@ -15,7 +15,7 @@ import {
 } from './photo-quality.js';
 import { applySelection, needsScreenCheck } from './selection.js';
 import { needsLensCheck } from './video-quality.js';
-import { needsGroupEyes } from './group-eyes.js';
+import { needsEyeCheck, faceBoxes } from './group-eyes.js';
 import { needsWorkoutCheck, weighingScale } from './instruments.js';
 
 // Use face geometry only. A solo portrait needs a sustained, central
@@ -255,6 +255,7 @@ function withDynamicTopics(row, previous, topics) {
 }
 
 export function refreshTopics(db) {
+  const boxes = faceBoxes(db);
   const rows =
     db.prepare(`SELECT id, kind, width, height, category, label, facts, topics, private, manual_private, suggested FROM photos
     WHERE analysis_state='ready' AND label IS NOT NULL AND category IS NOT NULL AND facts IS NOT NULL`);
@@ -278,7 +279,7 @@ export function refreshTopics(db) {
       needsBacklightCheck(updated, facts) ||
       needsScreenCheck(updated, facts) ||
       needsLensCheck(updated, facts) ||
-      needsGroupEyes(updated, facts)
+      needsEyeCheck(updated, facts, boxes)
     )
       queue.run(row.id);
   }

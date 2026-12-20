@@ -206,7 +206,7 @@ async function possibleSilhouette(thumbnail, getFace) {
       if (Math.max(pixels[i - size], pixels[i - 2 * size]) < 110) continue;
       for (let offset = 1; offset <= 3; offset++) {
         if (Math.max(pixels[i - offset], pixels[i + offset]) < 130) continue;
-        return !(await wellLitFace(thumbnail, getFace?.()));
+        return !(await wellLitFace(thumbnail, await getFace?.()));
       }
     }
   }

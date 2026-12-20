@@ -54,6 +54,57 @@ test('a parked car requires visual confirmation before replacing city and scener
   }
 });
 
+test('a parked vehicle may be described by a model name without a generic noun', async () => {
+  for (const label of ['Красный хэтчбек припаркован у гаража', 'Белый минивэн стоит на парковке']) {
+    const row = { ...card(label, 'travel', 'outdoors'), kind: 'photo', private: 0 };
+    const result = await refineTopics(row, (key) => {
+      assert.equal(key, 'parkedVehicle');
+      return 'vehicle';
+    });
+    assert.deepEqual(topics(result), ['tech']);
+    assert.deepEqual(topics(await refineTopics(row, () => 'street')), ['travel']);
+  }
+  const traffic = {
+    ...card('На парковке стоят три минивэна', 'travel'),
+    kind: 'photo',
+    private: 0,
+  };
+  await refineTopics(traffic, assert.fail);
+});
+
+test('a swimming facility or artificial waterfall needs independent scenery evidence', async () => {
+  for (const [kind, primary, extra] of [
+    ['photo', 'outdoors', []],
+    ['photo', 'everyday', ['outdoors', 'portraits']],
+    ['video', 'outdoors', []],
+    ['photo', 'portraits', ['outdoors']],
+  ]) {
+    const input = {
+      ...card('Человек под водопадом в бассейне', primary, ...extra),
+      kind,
+      private: 0,
+    };
+    const pool = await refineTopics(input, (key) => {
+      assert.equal(key, 'scenery');
+      return 'incidental';
+    });
+    assert.deepEqual(topics(pool), primary === 'outdoors' ? ['everyday'] : ['portraits']);
+    assert.equal(await refineTopics(pool, assert.fail), pool);
+    const lake = await refineTopics(input, () => 'landscape');
+    assert.ok(topics(lake).includes('outdoors'));
+    await refineTopics({ ...input, manual_private: 1 }, assert.fail);
+  }
+  for (const label of [
+    'Бассейн на фоне гор',
+    'У бассейна с видом на море',
+    'Тропический сад с бассейном',
+    'Горный водопад в лесу',
+  ]) {
+    const input = { ...card(label, 'outdoors'), kind: 'photo', private: 0 };
+    assert.equal(await refineTopics(input, assert.fail), input);
+  }
+});
+
 test('a real foreground portrait is distinct from faces shown on a display', async () => {
   const photo = {
     kind: 'photo',

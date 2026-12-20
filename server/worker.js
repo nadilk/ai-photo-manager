@@ -28,13 +28,15 @@ import { upgradeObservations } from './upgrade-observations.js';
 import { commitTopicReview, refineTopics, videoGroup } from './topic-review.js';
 import { possibleTaskbar, reviewBacklight, reviewGlare, reviewMotion } from './photo-quality.js';
 import { reviewLens } from './video-quality.js';
-import { groupCrops, reviewGroupEyes } from './group-eyes.js';
+import { faceBoxes, photoBoxes, groupCrops, reviewEyes } from './group-eyes.js';
+import { soloCrops } from './eye-shape.js';
 import { preferenceQueue } from './personal.js';
 import { nameStories, storiesFor } from './stories.js';
 
 const { database, previews, geography, ffmpeg, ollamaUrl } = workerData;
 const data = path.dirname(database);
 const db = openDatabase(database);
+const boxes = faceBoxes(db);
 // Earlier versions only decoded the first two seconds and had no codec metadata.
 db.exec(`UPDATE photos SET media_state='pending',analysis_state='pending',facts=NULL,private=NULL,label=NULL,
   score=NULL,suggested=0,analysis_model=NULL WHERE kind='video' AND media_state='ready' AND codec IS NULL`);
@@ -610,15 +612,24 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
   async function reviewQuality(result) {
     if (photo.kind === 'photo') {
       let lit = await reviewGlare(photo, result, thumb ?? thumbnail);
+      const getBoxes = photoBoxes(
+        () => boxes(photo.id),
+        async () => {
+          const detect = await getFaceDetector();
+          return detect(thumb ?? thumbnail);
+        },
+      );
       try {
         const checkScene = async (topic) => {
           const samples = await loadImages();
           return withRetry(() => modelService.checkTopic(name, samples, signal, topic), signal);
         };
-        lit = await reviewBacklight(photo, lit, thumb ?? thumbnail, checkScene, () =>
-          db
-            .prepare('SELECT x,y,w,h FROM faces WHERE photo=? ORDER BY w*h DESC LIMIT 1')
-            .get(photo.id),
+        lit = await reviewBacklight(
+          photo,
+          lit,
+          thumb ?? thumbnail,
+          checkScene,
+          async () => (await getBoxes())[0],
         );
         lit = await reviewMotion(photo, lit, checkScene);
       } catch (error) {
@@ -627,15 +638,15 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
         console.warn('Проверка освещения и движения', photo.id, error.message);
       }
       try {
-        return await reviewGroupEyes(
+        return await reviewEyes(
           photo,
           lit,
-          async () =>
-            groupCrops(
-              path.join(previews, previewKey(photo) + '.jpg'),
-              await getFaceDetector(),
-              signal,
-            ),
+          getBoxes,
+          async (face) => {
+            const file = path.join(previews, previewKey(photo) + '.jpg');
+            const detect = await getFaceDetector();
+            return face ? soloCrops(file, face, detect, signal) : groupCrops(file, detect, signal);
+          },
           (crop) =>
             withRetry(
               () => modelService.checkTopic(name, [crop.toString('base64')], signal, 'eyelids'),

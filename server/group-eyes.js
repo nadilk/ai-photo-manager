@@ -1,30 +1,65 @@
 import sharp from 'sharp';
 import { adjustPortrait } from './portrait-quality.js';
+import { frontal } from './eye-shape.js';
 
-// On wider shots a head may be smaller than the detector's minimum
-// box on the normal pass. Use the larger preview, without identity vectors.
-export function needsGroupEyes(row, facts) {
+export function faceBoxes(db) {
+  const read = db.prepare('SELECT x,y,w,h FROM faces WHERE photo=? ORDER BY w*h DESC LIMIT 2');
+  return (id) => read.all(id);
+}
+
+// Indexing waits for the first privacy decision. Initial analysis may have
+// no stored boxes yet. Share a lazy, geometry-only pass between light and
+// eye checks after they have classified the photo as eligible.
+export function photoBoxes(read, detect) {
+  let pending;
+  async function load() {
+    const cached = read();
+    if (cached.length) return cached;
+    return (await detect()).toSorted((a, b) => b.w * b.h - a.w * a.h);
+  }
+  return () => (pending ??= load());
+}
+
+function eligible(row, facts) {
   return (
     row.kind === 'photo' &&
     (row.manual_private ?? row.private) === 0 &&
-    row.category === 'together' &&
     facts.pose === 'clear' &&
     facts.scores?.moment <= 7 &&
     facts.selection?.purpose === 'memory' &&
     !row.suggested &&
     !facts.portrait &&
     !facts.groupEyes &&
+    !facts.soloEyes &&
     !/селфи|очках|поцелу|целу[юе]|сме[ею]т|спит|подмиг|закрыв|зажмур/iu.test(row.label)
   );
 }
 
-// Project the nose onto the line between the eyes. A large offset means
-// one eye may be hidden by a profile, even when the head is tilted.
-export function frontal([ax, ay, bx, by, nx, ny]) {
-  const dx = bx - ax,
-    dy = by - ay;
-  const fraction = ((nx - ax) * dx + (ny - ay) * dy) / (dx * dx + dy * dy);
-  return Math.abs(fraction - 0.5) <= 0.2;
+// On wide portraits a face can be too small in the general model input.
+// Use the larger preview only for a sharp, solitary, central portrait or
+// an established group. The detector supplies geometry without identities.
+function eyeMode(row, facts) {
+  if (!eligible(row, facts)) return null;
+  if (row.category === 'together') return 'groupEyes';
+  const topics = [row.category, ...(facts.extraTopics ?? [])];
+  if (
+    !topics.includes('portraits') ||
+    topics.includes('together') ||
+    !(facts.scores.sharpness >= 8)
+  )
+    return null;
+  return 'soloEyes';
+}
+
+function soloFace([face, second]) {
+  if (!face || second || Math.abs(face.x - 0.5) >= 0.26) return null;
+  const area = face.w * face.h;
+  return area >= 0.005 && area <= 0.02 ? face : null;
+}
+
+export function needsEyeCheck(row, facts, boxes) {
+  const mode = eyeMode(row, facts);
+  return mode === 'groupEyes' || (mode === 'soloEyes' && Boolean(soloFace(boxes(row.id))));
 }
 
 async function hasEyeContrast(image) {
@@ -84,10 +119,13 @@ export async function groupCrops(file, detect, signal) {
   return crops.filter((_, i) => reliable[i]);
 }
 
-export async function reviewGroupEyes(photo, result, loadCrops, check, signal) {
+export async function reviewEyes(photo, result, boxes, loadCrops, check, signal) {
   const facts = JSON.parse(result.facts);
-  if (!needsGroupEyes({ ...photo, ...result }, facts)) return result;
-  const crops = await loadCrops();
+  const source = eyeMode({ ...photo, ...result }, facts);
+  if (!source) return result;
+  const face = source === 'soloEyes' ? soloFace(await boxes(photo.id)) : null;
+  if (source === 'soloEyes' && !face) return result;
+  const crops = await loadCrops(face);
   const observations = [];
   // Inspect separately. Asking about multiple faces in a single prompt
   // confuses profile views with closed eyes.
@@ -97,12 +135,8 @@ export async function reviewGroupEyes(photo, result, loadCrops, check, signal) {
     observations.push(answer);
     if (answer === 'shut') break;
   }
-  const reviewed = { ...result, facts: JSON.stringify({ ...facts, groupEyes: observations }) };
+  const reviewed = { ...result, facts: JSON.stringify({ ...facts, [source]: observations }) };
   if (!observations.includes('shut')) return reviewed;
-  const { kind, ...adjusted } = adjustPortrait(
-    { ...reviewed, kind: photo.kind },
-    ['eyes'],
-    'groupEyes',
-  );
+  const { kind, ...adjusted } = adjustPortrait({ ...reviewed, kind: photo.kind }, ['eyes'], source);
   return adjusted;
 }

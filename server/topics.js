@@ -114,12 +114,16 @@ export function mentionsPeople(label) {
 // A singular, stationary vehicle may be the subject. A road trip, traffic
 // or a row of parked cars in a city view is not enough to trigger a check.
 export function parkedVehicleCandidate(label) {
+  // Model names often replace the noun in captions. A singular parking
+  // verb is enough to request the same visual check, never to assign a tag.
+  if (/музе[йяеюи]|экспонат|игруш|макет|парковке стоят|стоят на парковке/iu.test(label))
+    return false;
+  if (/(?:^|\s)(?:припаркован[ао]?|стоит на (?:парковке|стоянке))(?![а-яё])/iu.test(label))
+    return true;
   return (
     /(?:^|\s)(?:автомобиль|машина|пикап|джип|внедорожник|седан|кроссовер|грузовик|легковушка|микроавтобус|фургон|кабриолет|спорткар|лимузин)(?![а-яё])/iu.test(
       label,
-    ) &&
-    /(?:^|\s)(?:припаркован(?:а|ный|ная)?|на (?:парковке|стоянке))(?![а-яё])/iu.test(label) &&
-    !/музе[йяеюи]|экспонат|игруш|макет|парковке стоят|стоят на парковке/iu.test(label)
+    ) && /(?:^|\s)(?:припаркован(?:ный|ная)|на (?:парковке|стоянке))(?![а-яё])/iu.test(label)
   );
 }
 
@@ -225,13 +229,19 @@ export function ambiguousTopics(topics, label, checks = {}, isPublic = false, po
 }
 
 export function needsSceneryCheck(primary, extras, topics, label, checks = {}) {
+  if (checks.scenery || checks.outdoors) return false;
+  // A waterfall in a swimming pool may be a shower or an artificial jet.
+  // Retain explicit independent scenery, otherwise verify the surroundings.
+  if (topics.includes('outdoors') && /бассейн/iu.test(label))
+    return (
+      !landscape.test(label.replace(/водопад[а-яё]*/giu, ' ')) &&
+      !/(?:^|\s)сад(?:у|а|ом)?(?![а-яё])/iu.test(label)
+    );
   return (
     primary === 'travel' &&
     extras.includes('outdoors') &&
     topics.includes('travel') &&
     !topics.includes('outdoors') &&
-    !checks.scenery &&
-    !checks.outdoors &&
     excursion.test(label)
   );
 }
@@ -283,6 +293,10 @@ function inferTopics(category, label, extra, pose, checks) {
   // scenery. A separate forest, lake or urban park remains valid evidence.
   const withoutPlayArea = label.replace(playArea, ' ');
   const surroundings = withoutPlayArea.replace(amusementVenue, ' ');
+  if (/бассейн/iu.test(label) && checks.scenery === 'incidental') {
+    if (main === 'outdoors') main = 'everyday';
+    tags.delete('outdoors');
+  }
   const scenery = landscape.test(surroundings) || checks.scenery === 'landscape';
   const furnishedRoom = !scenery && room.test(label);
   if (!scenery) {
