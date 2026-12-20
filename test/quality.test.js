@@ -6,16 +6,58 @@ import { openDatabase } from '../server/db.js';
 import { topicsFor } from '../server/topics.js';
 import { checkSeriesFocus, eyeDetail, visiblyBlurred } from '../server/portrait-quality.js';
 import { upgradeObservations } from '../server/upgrade-observations.js';
-import { needsFramingCheck } from '../server/selection.js';
+import { applySelection, needsFramingCheck } from '../server/selection.js';
 import { modelResult } from '../server/model.js';
 import {
   reviewGlare,
+  reviewStage,
   veilingGlare,
   reviewBacklight,
   possibleBacklight,
 } from '../server/photo-quality.js';
 import { commitTopicReview, refineTopics } from '../server/topic-review.js';
 import { rebuildGroups } from '../server/groups.js';
+
+test('a distinct stage silhouette can keep the original score without erasing blur evidence', async () => {
+  const raw = {
+    category: 'celebrations',
+    extraTopics: [],
+    portrait: 'not_posed',
+    caption: 'Певица на сцене',
+    event: '',
+    issues: ['blur'],
+    privacy: 'public',
+    scores: { sharpness: 4, lighting: 7, composition: 8, moment: 8 },
+  };
+  function selected(changes = {}) {
+    const row = { kind: 'photo', ...modelResult({ ...raw, ...changes }, 'photo') };
+    return {
+      ...row,
+      ...applySelection(row, { purpose: 'memory', setting: 'other', attire: 'ordinary' }, 'local'),
+    };
+  }
+  const shot = selected();
+  assert.equal(shot.suggested, 1);
+  const restored = await reviewStage(shot, shot, () => 'outline');
+  const facts = JSON.parse(restored.facts);
+  assert.equal(restored.score, facts.stageCheck.previous.originalScore);
+  assert.equal(restored.suggested, 0);
+  assert.deepEqual(facts.issues, ['blur']);
+  assert.equal(facts.scores.sharpness, 4);
+  assert.equal(await reviewStage(shot, restored, assert.fail), restored);
+  for (const verdict of ['lit', 'haze', 'other']) {
+    const blurred = await reviewStage(shot, shot, () => verdict);
+    assert.equal(blurred.score, 4.5);
+    assert.equal(blurred.suggested, 1);
+  }
+  for (const input of [
+    { ...shot, private: 1 },
+    selected({ issues: ['blur', 'exposure'] }),
+    selected({ scores: { ...raw.scores, sharpness: 2 } }),
+    selected({ portrait: 'smear' }),
+  ])
+    assert.equal(await reviewStage(input, input, assert.fail), input);
+});
 
 test('a sharp scene can retain a blur warning without receiving a portrait penalty', () => {
   const raw = {
@@ -130,6 +172,25 @@ test('a downward gaze without a pose does not cancel a good frame or hide confir
   const restored = db.prepare('SELECT score,suggested FROM photos').get();
   assert.equal(restored.score, result.score);
   assert.equal(restored.suggested, 0);
+});
+
+test('scenery retains a central close portrait but ignores edge faces and records', (t) => {
+  const db = makeDatabase(t);
+  db.exec(`INSERT INTO photos(source_id,path,name,kind,size,modified,private,media_state,analysis_state,category,label,facts)
+    SELECT 1,key,key,'photo',1,1,0,'ready','ready',value,'У воды',
+      '{"extraTopics":[],"selection":{"purpose":"memory"}}' FROM json_each('["outdoors","travel","travel","outdoors"]');
+    INSERT INTO faces(photo,x,y,w,h,vector) SELECT id,CASE WHEN id=3 THEN 0.1 ELSE 0.5 END,0.4,0.3,0.3,X'00' FROM photos;
+    UPDATE photos SET facts=json_set(facts,'$.selection.purpose','record') WHERE id=4`);
+  rebuildGroups(db);
+  const rows = db.prepare('SELECT category,topics FROM photos ORDER BY id').all();
+  assert.deepEqual(
+    rows.map((r) => JSON.parse(r.topics).includes('portraits')),
+    [true, true, false, false],
+  );
+  assert.deepEqual(
+    rows.map((r) => r.category),
+    ['outdoors', 'travel', 'travel', 'outdoors'],
+  );
 });
 
 test('a large detected face adds portrait to a group shot, a distant one does not', (t) => {

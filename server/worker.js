@@ -26,7 +26,7 @@ import {
 } from './selection.js';
 import { upgradeObservations } from './upgrade-observations.js';
 import { commitTopicReview, refineTopics, videoGroup } from './topic-review.js';
-import { possibleTaskbar, reviewBacklight, reviewGlare } from './photo-quality.js';
+import { possibleTaskbar, reviewBacklight, reviewGlare, reviewStage } from './photo-quality.js';
 import { reviewLens } from './video-quality.js';
 import { groupCrops, reviewGroupEyes } from './group-eyes.js';
 import { preferenceQueue } from './personal.js';
@@ -611,17 +611,16 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
     if (photo.kind === 'photo') {
       let lit = await reviewGlare(photo, result, thumb ?? thumbnail);
       try {
-        lit = await reviewBacklight(photo, lit, thumb ?? thumbnail, async () => {
-          await loadImages();
-          return withRetry(
-            () => modelService.checkTopic(name, images, signal, 'backlight'),
-            signal,
-          );
-        });
+        const checkLight = async (topic) => {
+          const samples = await loadImages();
+          return withRetry(() => modelService.checkTopic(name, samples, signal, topic), signal);
+        };
+        lit = await reviewBacklight(photo, lit, thumb ?? thumbnail, () => checkLight('backlight'));
+        lit = await reviewStage(photo, lit, () => checkLight('stage'));
       } catch (error) {
         signal.throwIfAborted();
         if (error instanceof ModelUnavailable) throw error;
-        console.warn('Проверка контрового света', photo.id, error.message);
+        console.warn('Проверка освещения', photo.id, error.message);
       }
       try {
         return await reviewGroupEyes(

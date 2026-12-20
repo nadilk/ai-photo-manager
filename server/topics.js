@@ -73,6 +73,16 @@ function together(label) {
   );
 }
 const performance = /концерт|лазерн\S+ шоу|на сцене|сцена с /iu;
+// An empty stage, concert ticket or photo zone is not a live performance.
+function livePerformance(label) {
+  if (/билет|афиш|плакат|реклам|трансляци|по телевизору|на экране|пустая сцена/iu.test(label))
+    return false;
+  return (
+    /(?:^|\s)концерт(?:а|е|у|ом|ы|ов)?(?![а-яё])/iu.test(label) ||
+    (/(?:сцене|сценическ|концертн|под [а-яё]+ светом)/iu.test(label) &&
+      /музыкант|исполнитель|певец|певиц|по[её]т|выступа|выступлени|игра[ею]т|артист/iu.test(label))
+  );
+}
 // An event held outside does not imply natural scenery.
 const playArea =
   /(?:^|\s)(?:(?:батутн|вер[её]вочн|игров)[а-яё]+ (?:парк|центр)[аеу]?|(?:игровой|детской) площадке)(?![а-яё])/giu;
@@ -100,6 +110,8 @@ export function mentionsPeople(label) {
 }
 
 export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
+  if (checks.meal === 'meal') return ['food'];
+  if (checks.mobile === 'mobile') return ['documents', 'screens'];
   if (checks.surface === 'fragment') return ['everyday'];
   if (checks.desktop === 'desktop') return ['screens'];
   if (checks.workout === 'readout') return ['screens', 'tech'];
@@ -175,7 +187,7 @@ export function ambiguousTopics(topics, label, checks = {}, isPublic = false, po
       pending.push('occasion');
     else if (topics.includes('celebrations') && !checks.celebrations) pending.push('celebrations');
   }
-  if (topics.includes('food') && !checks.food) pending.push('food');
+  if (topics.includes('food') && !checks.food && checks.meal !== 'meal') pending.push('food');
   if (
     topics.includes('animals') &&
     !checks.animals &&
@@ -209,6 +221,15 @@ export function needsSceneryCheck(primary, extras, topics, label, checks = {}) {
 function inferTopics(category, label, extra, pose, checks) {
   let main = previousNames[category] ?? category;
   const tags = new Set(extra.filter((key) => Object.hasOwn(categories, key) && key !== 'everyday'));
+  // Distinguish a screen mounted on stage from a concert watched on a device.
+  if (
+    main === 'screens' &&
+    !screen.test(label) &&
+    livePerformance(label) &&
+    /больш[а-яё]+ экран/iu.test(label) &&
+    /лазер|прожектор|сцене|толп/iu.test(label)
+  )
+    main = 'concerts';
   // Distinguish the medium from the scene it depicts. A photographed photo
   // can retain a clearly identified animal, but film characters are not portraits.
   if (main === 'screens' || screen.test(label)) {
@@ -304,6 +325,11 @@ function inferTopics(category, label, extra, pose, checks) {
     if (main === 'animals' || /дельфин|морск\S+ котик|тюлен/iu.test(label) || main === 'everyday')
       main = 'animals';
     tags.add('animals');
+  }
+  if (livePerformance(label) && !tags.has('animals') && main !== 'animals') {
+    if (main === 'everyday' || (main === 'tech' && /музыкант|игра[ею]т на/iu.test(label)))
+      main = 'concerts';
+    else tags.add('concerts');
   }
   if (main === 'everyday' && tags.size) main = tags.values().next().value;
   tags.delete(main);

@@ -200,6 +200,10 @@ export function rebuildGroups(db) {
       p.facts,p.label,p.category,p.manual_category,p.topics AS oldTopics,
       CASE WHEN p.category='together' THEN EXISTS (
         SELECT 1 FROM faces f WHERE f.photo=p.id AND f.w*f.h>=0.06
+      ) WHEN p.kind='photo' AND p.category IN ('travel','outdoors') AND ${visibility}=0
+        AND json_extract(p.facts,'$.selection.purpose')='memory' THEN EXISTS (
+        SELECT 1 FROM faces f WHERE f.photo=p.id AND f.w*f.h>=0.06
+          AND f.x BETWEEN 0.2 AND 0.8 AND f.y BETWEEN 0.2 AND 0.8
       ) END AS closeFace,
       json_extract(p.facts,'$.extraTopics') AS extraTopics,
       json_extract(p.facts,'$.topicChecks.animals') AS animalCheck,

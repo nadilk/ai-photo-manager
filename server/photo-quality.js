@@ -1,6 +1,45 @@
 import sharp from 'sharp';
 import { mentionsPeople } from './topics.js';
 
+export function needsStageCheck(row, facts) {
+  const scores = facts.portrait?.originalScores;
+  return (
+    row.kind === 'photo' &&
+    (row.manual_private ?? row.private) === 0 &&
+    row.category === 'concerts' &&
+    !facts.stageCheck &&
+    facts.selection?.purpose === 'memory' &&
+    facts.selection.original &&
+    facts.pose === 'not_posed' &&
+    facts.portrait?.source === 'model' &&
+    Number.isFinite(facts.portrait.originalScore) &&
+    facts.issues?.length === 1 &&
+    facts.issues[0] === 'blur' &&
+    scores?.sharpness >= 4 &&
+    scores.composition >= 6 &&
+    scores.moment >= 7
+  );
+}
+
+// Only lift the automatic portrait cap on a clearly outlined performer.
+// Preserve the original sharpness score and blur warning for comparison.
+export async function reviewStage(photo, result, verify) {
+  if (result.category !== 'concerts') return result;
+  const facts = JSON.parse(result.facts);
+  if (!needsStageCheck({ ...photo, ...result }, facts)) return result;
+  const answer = await verify();
+  facts.stageCheck = { answer };
+  if (answer === 'outline') {
+    facts.stageCheck.previous = facts.portrait;
+    const { originalScore, originalScores } = facts.portrait;
+    delete facts.portrait;
+    facts.scores = originalScores;
+    Object.assign(facts.selection.original, { score: originalScore, suggested: 0 });
+    result = { ...result, score: originalScore, suggested: 0 };
+  }
+  return { ...result, facts: JSON.stringify(facts) };
+}
+
 // A dark strip under a bright page can be a desktop taskbar. Search each
 // column independently to tolerate camera tilt. This only gates a visual
 // check: a sheet on a dark desk can have exactly the same silhouette.

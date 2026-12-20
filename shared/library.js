@@ -3,6 +3,7 @@ export const categories = {
   portraits: 'Портреты и селфи',
   travel: 'Города и достопримечательности',
   celebrations: 'Праздники',
+  concerts: 'Концерты и выступления',
   tech: 'Техника',
   screens: 'Снимки экранов',
   outdoors: 'Природа',

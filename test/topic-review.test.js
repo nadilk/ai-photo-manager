@@ -25,6 +25,63 @@ function card(label, category, ...extraTopics) {
 
 const topics = (row) => [row.category, ...JSON.parse(row.facts).extraTopics];
 
+test('a phone screenshot can also be a useful document, with independent edge evidence', async () => {
+  const row = {
+    ...card('Страница с реквизитами', 'documents'),
+    kind: 'photo',
+    private: 0,
+    width: 1080,
+    height: 2240,
+  };
+  for (const answer of ['mobile', 'other']) {
+    const result = await refineTopics(row, (key) => {
+      assert.equal(key, 'mobile');
+      return answer;
+    });
+    assert.deepEqual(
+      topics(result),
+      answer === 'mobile' ? ['documents', 'screens'] : ['documents'],
+    );
+    assert.equal(await refineTopics(result, assert.fail), result);
+  }
+  for (const changes of [{ manual_private: 1 }, { kind: 'video' }, { height: 1350 }]) {
+    const input = { ...row, ...changes };
+    assert.equal(await refineTopics(input, assert.fail), input);
+  }
+});
+
+test('a tablet at dinner and a cooking video on a tablet have different subjects', async () => {
+  const row = {
+    ...card('Ребёнок перед планшетом', 'screens', 'food'),
+    kind: 'video',
+    private: 0,
+  };
+  for (const answer of ['meal', 'other']) {
+    const result = await refineTopics(row, (key) => {
+      assert.equal(key, 'meal');
+      return answer;
+    });
+    assert.deepEqual(topics(result), [answer === 'meal' ? 'food' : 'screens']);
+    assert.equal(await refineTopics(result, assert.fail), result);
+  }
+  await refineTopics({ ...row, private: 1 }, assert.fail);
+});
+
+test('live music is discoverable across scenes, without tagging devices or tickets', () => {
+  for (const [category, label] of [
+    ['celebrations', 'Выступление артиста на сцене'],
+    ['everyday', 'Зрители на концерте'],
+    ['screens', 'Концерт с большим экраном и прожекторами'],
+    ['tech', 'Музыкант играет на гитаре на сцене'],
+  ])
+    assert.deepEqual(topicsFor(category, label), ['concerts']);
+  assert.deepEqual(topicsFor('travel', 'На концерте в музее'), ['travel', 'concerts']);
+  assert.deepEqual(topicsFor('screens', 'Концерт на экране телевизора'), ['screens']);
+  assert.deepEqual(topicsFor('documents', 'Билет на концерт'), ['documents']);
+  for (const label of ['Пара на сцене', 'Пустая сцена перед концертом', 'Афиша концерта'])
+    assert.ok(!topicsFor('everyday', label).includes('concerts'));
+});
+
 test('a generic screenshot caption needs support when no observed tag indicates a screen', async () => {
   const input = { ...card('Скриншот с телефона', 'everyday'), kind: 'photo', private: 0 };
   const physical = await refineTopics(input, (key) => {

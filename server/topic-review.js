@@ -6,7 +6,7 @@ import {
   topicsFor,
   wildlifeCandidate,
 } from './topics.js';
-import { needsBacklightCheck, needsGlareCheck } from './photo-quality.js';
+import { needsBacklightCheck, needsGlareCheck, needsStageCheck } from './photo-quality.js';
 import { applySelection, needsScreenCheck } from './selection.js';
 import { needsLensCheck } from './video-quality.js';
 import { needsGroupEyes } from './group-eyes.js';
@@ -65,6 +65,27 @@ function observation(row, facts) {
     Boolean(pose && pose !== 'not_posed') &&
     [primary, ...extras].includes('celebrations');
   const pending = ambiguousTopics(topics, row.label, facts.topicChecks, isPublic, posedEvent);
+  // A phone browser may display a useful document. Preserve both the content
+  // and the medium. Dimensions only bound the cost of the status-bar check.
+  if (
+    isPublic &&
+    row.kind === 'photo' &&
+    primary === 'documents' &&
+    topics[0] === 'documents' &&
+    row.width > 0 &&
+    row.width <= 1600 &&
+    row.height >= row.width * 1.7 &&
+    !facts.topicChecks?.mobile
+  )
+    pending.push('mobile');
+  if (
+    isPublic &&
+    row.kind === 'video' &&
+    topics[0] === 'screens' &&
+    extras.includes('food') &&
+    !facts.topicChecks?.meal
+  )
+    pending.push('meal');
   // A generic screenshot caption can disagree with every proposed topic.
   // Inspect the medium before trusting the caption as the sole evidence.
   if (
@@ -209,6 +230,7 @@ export function refreshTopics(db) {
     if (
       pending.length ||
       needsGlareCheck(updated, facts) ||
+      needsStageCheck(updated, facts) ||
       needsBacklightCheck(updated, facts) ||
       needsScreenCheck(updated, facts) ||
       needsLensCheck(updated, facts) ||
