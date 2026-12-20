@@ -25,7 +25,7 @@ import {
   temporaryPurpose,
 } from './selection.js';
 import { upgradeObservations } from './upgrade-observations.js';
-import { commitTopicReview, refineTopics, videoGroup } from './topic-review.js';
+import { commitTopicReview, refineTopics, standingFace, videoGroup } from './topic-review.js';
 import { possibleTaskbar, reviewBacklight, reviewGlare, reviewMotion } from './photo-quality.js';
 import { reviewDarkClip, reviewLens } from './video-quality.js';
 import { faceBoxes, photoBoxes, groupCrops, reviewEyes } from './group-eyes.js';
@@ -592,6 +592,13 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
         );
   const thumbnail = path.join(previews, previewKey(photo) + '.webp');
   const thumb = topicsOnly || frames ? null : await readFile(thumbnail);
+  const getBoxes = photoBoxes(
+    () => boxes(photo.id),
+    async () => {
+      const detect = await getFaceDetector();
+      return detect(thumb ?? thumbnail);
+    },
+  );
   const base = await refineTopics(
     {
       ...initial,
@@ -601,6 +608,15 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
       manual_private: photo.manual_private,
     },
     async (topic) => {
+      if (topic === 'standingPortrait') {
+        try {
+          if (!standingFace(await getBoxes())) return 'scene';
+        } catch (error) {
+          signal.throwIfAborted();
+          console.warn('Проверка портрета', photo.id, error.code);
+          return 'unavailable';
+        }
+      }
       if (topic === 'desktop') {
         try {
           if (!(await possibleTaskbar(thumb ?? thumbnail))) return 'no_strip';
@@ -624,13 +640,6 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
   async function reviewQuality(result) {
     if (photo.kind === 'photo') {
       let lit = await reviewGlare(photo, result, thumb ?? thumbnail);
-      const getBoxes = photoBoxes(
-        () => boxes(photo.id),
-        async () => {
-          const detect = await getFaceDetector();
-          return detect(thumb ?? thumbnail);
-        },
-      );
       try {
         const checkScene = async (topic) => {
           const samples = await loadImages();
@@ -654,10 +663,12 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
           photo,
           lit,
           getBoxes,
-          async (face) => {
+          async (face, observeOnly) => {
             const file = path.join(previews, previewKey(photo) + '.jpg');
             const detect = await getFaceDetector();
-            return face ? soloCrops(file, face, detect, signal) : groupCrops(file, detect, signal);
+            return face
+              ? soloCrops(file, face, detect, signal, observeOnly)
+              : groupCrops(file, detect, signal);
           },
           (crop) =>
             withRetry(

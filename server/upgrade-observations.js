@@ -37,7 +37,7 @@ function replayPortrait(row, facts, selection) {
 export function upgradeObservations(db) {
   const key = 'catalogRules';
   const version = getSetting(db, key);
-  if (Number(version) >= 27) return;
+  if (Number(version) >= 28) return;
   if (!version || Number(version) < 2) upgradeSelection(db, version);
   transaction(db, () => {
     if (Number(version) < 16) restoreSceneScores(db);
@@ -55,7 +55,7 @@ export function upgradeObservations(db) {
        AND coalesce(manual_private,private)=0 AND (analysis_state='ready' OR
           (analysis_state='retry' AND json_extract(facts,'$.pendingTopics')=1))
        AND json_extract(facts,'$.sampleTimes[#-1]') < duration*0.85;`);
-    setSetting(db, key, '27');
+    setSetting(db, key, '28');
   });
 }
 

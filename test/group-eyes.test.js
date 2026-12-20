@@ -160,6 +160,66 @@ test('only a positive eye check affects review and its decision survives a catal
   assert.equal(commitTopicReview(db, pending, clear), 0);
 });
 
+test('closed eyes on a turned portrait are observable without assuming a missed pose', async () => {
+  const evidence = { ...facts, pose: 'not_posed', observedTopics: ['portraits'], extraTopics: [] };
+  const input = {
+    ...row,
+    label: 'Девушка стоит у стены',
+    category: 'portraits',
+    facts: JSON.stringify(evidence),
+  };
+  const face = { x: 0.53, y: 0.3, w: 0.16, h: 0.17 };
+  const boxes = () => [face];
+  assert.ok(needsEyeCheck(input, evidence, boxes));
+  for (const answer of ['shut', 'unclear', 'visible']) {
+    const result = await reviewEyes(
+      input,
+      input,
+      boxes,
+      (target, observeOnly) => {
+        assert.equal(target, face);
+        assert.equal(observeOnly, true);
+        return ['crop'];
+      },
+      () => answer,
+      signal,
+    );
+    const updated = JSON.parse(result.facts);
+    assert.deepEqual(updated.issues, answer === 'shut' ? ['eyes'] : []);
+    assert.deepEqual(updated.scores, evidence.scores);
+    assert.deepEqual(updated.soloEyes, [answer]);
+    assert.equal(result.score, input.score);
+    assert.equal(result.suggested, 0);
+    assert.equal(needsEyeCheck(result, updated, assert.fail), false);
+  }
+  for (const patch of [
+    { category: 'everyday' },
+    { label: 'Парень стоит в очках' },
+    { private: 1 },
+    { label: 'Ребёнок спит' },
+  ])
+    assert.equal(needsEyeCheck({ ...input, ...patch }, evidence, assert.fail), false);
+  for (const faces of [[], [face, face], [{ ...face, w: 0.025 }]])
+    assert.equal(
+      needsEyeCheck(input, evidence, () => faces),
+      false,
+    );
+});
+
+test('a turned face requires separated landmarks and is never passed to the scoring path', async () => {
+  const preview = await sharp({
+    create: { width: 1000, height: 1000, channels: 3, background: '#888' },
+  })
+    .jpeg()
+    .toBuffer();
+  const face = { x: 0.5, y: 0.4, w: 0.17, h: 0.17 };
+  const detect = async () => [{ landmarks: [160, 275, 300, 281, 150, 400] }];
+  assert.equal((await soloCrops(preview, face, detect, signal, true)).length, 1);
+  assert.deepEqual(await soloCrops(preview, face, detect, signal), []);
+  const profile = async () => [{ landmarks: [200, 270, 250, 280, 170, 390] }];
+  assert.deepEqual(await soloCrops(preview, face, profile, signal, true), []);
+});
+
 test('only a measurable narrow lid on a frontal crop warrants visual inspection', async () => {
   const landmarks = [200, 240, 440, 240, 320, 360];
   const patch = (width, height, grey = 25) => {

@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import { openDatabase, setSetting } from '../server/db.js';
 import { completeAnimalSequence, topicsFor } from '../server/topics.js';
 import { upgradeObservations } from '../server/upgrade-observations.js';
-import { refineTopics, commitTopicReview, videoGroup } from '../server/topic-review.js';
+import {
+  refineTopics,
+  commitTopicReview,
+  standingFace,
+  videoGroup,
+} from '../server/topic-review.js';
 import { rebuildGroups } from '../server/groups.js';
 import { modelResult } from '../server/model.js';
 import { applySelection } from '../server/selection.js';
@@ -446,6 +451,58 @@ test('a borderline composition needs paving evidence and confirmation of a fragm
     { ...row, facts: JSON.stringify({ ...facts, scores: { composition: 6 } }) },
     assert.fail,
   );
+});
+
+test('standing beside gear can be a portrait while working on a device is not a pose', async () => {
+  const pose = 'Мужчина стоит с велосипедом во дворе';
+  assert.deepEqual(topicsFor('tech', pose, [], 'clear'), ['tech', 'portraits']);
+  assert.deepEqual(topicsFor('tech', pose, [], 'not_posed'), ['tech']);
+  for (const label of [
+    'Мужчина работает за ноутбуком',
+    'Велосипед стоит у двери',
+    'Манекен мужчины стоит у велосипеда',
+  ])
+    assert.deepEqual(topicsFor('tech', label, [], 'clear'), ['tech']);
+  const base = card('Хоккеист в форме на льду', 'tech');
+  const athlete = {
+    ...base,
+    kind: 'photo',
+    private: 0,
+    facts: JSON.stringify({ ...JSON.parse(base.facts), pose: 'clear' }),
+  };
+  const revised = await refineTopics(athlete, (key) => {
+    assert.equal(key, 'equipmentPortrait');
+    return 'portrait';
+  });
+  assert.deepEqual(topics(revised), ['portraits']);
+  assert.equal(await refineTopics(revised, assert.fail), revised);
+  assert.deepEqual(topics(await refineTopics(athlete, () => 'gear')), ['tech']);
+  await refineTopics({ ...athlete, manual_private: 1 }, assert.fail);
+});
+
+test('a visible face can contradict a back-view caption but a second check must confirm a portrait', async () => {
+  const face = { w: 0.16, h: 0.15, x: 0.53 };
+  assert.ok(standingFace([face]));
+  for (const boxes of [[], [face, face], [{ ...face, x: 0.05 }], [{ ...face, w: 0.01 }]])
+    assert.equal(standingFace(boxes), false);
+  const input = card('Человек стоит спиной к камере', 'everyday');
+  const row = {
+    ...input,
+    kind: 'photo',
+    private: 0,
+    facts: JSON.stringify({ ...JSON.parse(input.facts), scores: { composition: 7 } }),
+  };
+  for (const answer of ['portrait', 'scene', 'unavailable']) {
+    const result = await refineTopics(row, (key) => {
+      assert.equal(key, 'standingPortrait');
+      return answer;
+    });
+    assert.deepEqual(topics(result), [answer === 'portrait' ? 'portraits' : 'everyday']);
+    assert.deepEqual(JSON.parse(result.facts).observedTopics, ['everyday']);
+    assert.equal(await refineTopics(result, assert.fail), result);
+  }
+  await refineTopics({ ...row, private: 1 }, assert.fail);
+  await refineTopics({ ...row, label: 'Стул стоит у стены' }, assert.fail);
 });
 
 test('a close portrait behind protective gear is distinct from a photo of equipment', async () => {

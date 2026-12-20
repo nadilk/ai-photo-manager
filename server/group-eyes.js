@@ -24,7 +24,7 @@ function eligible(row, facts) {
   return (
     row.kind === 'photo' &&
     (row.manual_private ?? row.private) === 0 &&
-    facts.pose === 'clear' &&
+    (facts.pose === 'clear' || facts.pose === 'not_posed') &&
     facts.scores?.moment <= 7 &&
     facts.selection?.purpose === 'memory' &&
     !row.suggested &&
@@ -40,7 +40,7 @@ function eligible(row, facts) {
 // an established group. The detector supplies geometry without identities.
 function eyeMode(row, facts) {
   if (!eligible(row, facts)) return null;
-  if (row.category === 'together') return 'groupEyes';
+  if (row.category === 'together') return facts.pose === 'clear' ? 'groupEyes' : null;
   const topics = [row.category, ...(facts.extraTopics ?? [])];
   if (
     !topics.includes('portraits') ||
@@ -48,18 +48,25 @@ function eyeMode(row, facts) {
     !(facts.scores.sharpness >= 8)
   )
     return null;
+  // A visible portrait can have intentionally closed eyes. With no
+  // confident pose classification, report the observation without a penalty.
+  if (facts.pose === 'not_posed')
+    return row.category === 'portraits' && /(?:^|\s)(?:стоит|позирует)(?![а-яё])/iu.test(row.label)
+      ? 'observeEyes'
+      : null;
   return 'soloEyes';
 }
 
-function soloFace([face, second]) {
+function soloFace([face, second], mode) {
   if (!face || second || Math.abs(face.x - 0.5) >= 0.26) return null;
   const area = face.w * face.h;
+  if (mode === 'observeEyes') return area >= 0.02 && area <= 0.15 ? face : null;
   return area >= 0.005 && area <= 0.02 ? face : null;
 }
 
 export function needsEyeCheck(row, facts, boxes) {
   const mode = eyeMode(row, facts);
-  return mode === 'groupEyes' || (mode === 'soloEyes' && Boolean(soloFace(boxes(row.id))));
+  return mode === 'groupEyes' || Boolean(mode && soloFace(boxes(row.id), mode));
 }
 
 async function hasEyeContrast(image) {
@@ -123,9 +130,10 @@ export async function reviewEyes(photo, result, boxes, loadCrops, check, signal)
   const facts = JSON.parse(result.facts);
   const source = eyeMode({ ...photo, ...result }, facts);
   if (!source) return result;
-  const face = source === 'soloEyes' ? soloFace(await boxes(photo.id)) : null;
-  if (source === 'soloEyes' && !face) return result;
-  const crops = await loadCrops(face);
+  const face = source === 'groupEyes' ? null : soloFace(await boxes(photo.id), source);
+  if (source !== 'groupEyes' && !face) return result;
+  const observeOnly = source === 'observeEyes';
+  const crops = await loadCrops(face, observeOnly);
   const observations = [];
   // Inspect separately. Asking about multiple faces in a single prompt
   // confuses profile views with closed eyes.
@@ -134,6 +142,12 @@ export async function reviewEyes(photo, result, boxes, loadCrops, check, signal)
     const answer = await check(crop);
     observations.push(answer);
     if (answer === 'shut') break;
+  }
+  if (observeOnly) {
+    facts.soloEyes = observations;
+    facts.issues ??= [];
+    if (observations.includes('shut') && !facts.issues.includes('eyes')) facts.issues.push('eyes');
+    return { ...result, facts: JSON.stringify(facts) };
   }
   const reviewed = { ...result, facts: JSON.stringify({ ...facts, [source]: observations }) };
   if (!observations.includes('shut')) return reviewed;

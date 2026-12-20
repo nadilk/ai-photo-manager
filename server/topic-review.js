@@ -1,7 +1,7 @@
 import {
   ambiguousTopics,
   animalProductOnly,
-  needsGroupCheck,
+  mentionsOnePerson,
   needsSceneryCheck,
   parkedVehicleCandidate,
   topicsFor,
@@ -63,6 +63,15 @@ export async function videoGroup(images, detect, signal, target = 'together') {
 // caption describes someone wearing the equipment, not the item on its own.
 const wornEquipment =
   /(?:^|\s)в (?:[а-яё-]+ ){0,2}(?:шлеме|каске|маске|забрале|респираторе|очках)(?![а-яё])/iu;
+const athlete =
+  /(?:^|\s)(?:спортсмен|хоккеист|футболист|лыжник|сноубордист|велосипедист|вратарь|гонщик|бокс[её]р)(?:ка)?(?![а-яё])/iu;
+
+// A back view and a pose looking over a shoulder can have the same caption.
+// Check a visible, prominent face before asking for a second opinion.
+export function standingFace([face, second]) {
+  return Boolean(face && !second && face.w * face.h >= 0.01 && Math.abs(face.x - 0.5) <= 0.3);
+}
+
 const paving =
   /брусчатк|мостов(?:ая|ой|ую)|асфальт|(?:тротуарн|каменн)[а-яё]+ (?:плит|доро|троп)|(?:мощ[её]н|вымощен)[а-яё]* (?:площад|доро|улиц)|дорожн[а-яё]+ покрыти/iu;
 
@@ -117,10 +126,23 @@ function observation(row, facts) {
     topics.length === 1 &&
     topics[0] === 'tech' &&
     !facts.topicChecks?.equipmentPortrait &&
-    wornEquipment.test(row.label) &&
+    (wornEquipment.test(row.label) || (pose === 'clear' && athlete.test(row.label))) &&
     !/игруш|мультяш|рисунк|изображени|манекен/iu.test(row.label)
   )
     pending.push('equipmentPortrait');
+  if (
+    isPublic &&
+    row.kind === 'photo' &&
+    primary === 'everyday' &&
+    topics[0] === 'everyday' &&
+    pose === 'not_posed' &&
+    !facts.topicChecks?.standingPortrait &&
+    facts.scores?.composition >= 6 &&
+    !facts.issues?.length &&
+    mentionsOnePerson(row.label) &&
+    /(?:^|\s)(?:стоит|позирует)(?![а-яё])/iu.test(row.label)
+  )
+    pending.push('standingPortrait');
   if (
     isPublic &&
     row.kind === 'photo' &&
@@ -239,7 +261,7 @@ function observation(row, facts) {
     isPublic &&
     topics.includes('together') &&
     !facts.topicChecks?.together &&
-    needsGroupCheck(row.label)
+    mentionsOnePerson(row.label)
   )
     pending.push('together');
   if (
@@ -275,7 +297,7 @@ function observation(row, facts) {
     topics[0] === 'everyday' &&
     primary === 'everyday' &&
     !facts.topicChecks?.soloPortrait &&
-    needsGroupCheck(row.label)
+    mentionsOnePerson(row.label)
   )
     pending.push('soloPortrait');
   return {

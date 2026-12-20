@@ -357,6 +357,55 @@ test('veiling glare requires lifted shadows with localized clipping, not a brigh
   }
 });
 
+test('scattered outdoor flare requires lifted blacks and compressed contrast as well as clipping', async () => {
+  const facts = {
+    pose: 'not_posed',
+    scores: { lighting: 6, sharpness: 7, composition: 6, moment: 6 },
+    issues: ['framing'],
+    selection: { purpose: 'memory' },
+  };
+  const row = {
+    kind: 'photo',
+    category: 'outdoors',
+    private: 0,
+    score: 6.3,
+    suggested: 0,
+    facts: JSON.stringify(facts),
+  };
+  const sample = async (floor, step, range) => {
+    const p = Buffer.alloc(120 * 120);
+    for (let i = 0; i < p.length; i++) p[i] = i % step === 0 ? 255 : floor + (i % range);
+    return sharp(p, { raw: { width: 120, height: 120, channels: 1 } })
+      .png()
+      .toBuffer();
+  };
+  const result = await reviewGlare(row, row, await sample(80, 121, 98));
+  const revised = JSON.parse(result.facts);
+  assert.deepEqual(revised.issues, ['framing', 'exposure']);
+  assert.equal(revised.scores.lighting, 5);
+  assert.equal(result.suggested, 0);
+  assert.equal(await reviewGlare(row, result, null), result);
+  for (const args of [
+    [80, 500, 98],
+    [10, 121, 98],
+    [80, 121, 155],
+    [80, 9, 98],
+  ]) {
+    const clear = await reviewGlare(row, row, await sample(...args));
+    assert.equal(clear.score, row.score);
+    assert.deepEqual(JSON.parse(clear.facts).issues, ['framing']);
+  }
+  for (const patch of [
+    { manual_private: 1 },
+    { kind: 'video' },
+    { suggested: 1 },
+    { category: 'documents' },
+  ]) {
+    const skipped = { ...row, ...patch };
+    assert.equal(await reviewGlare(skipped, skipped, null), skipped);
+  }
+});
+
 test('harsh sunlight on an outdoor group lowers lighting without suggesting deletion', async () => {
   const facts = {
     scores: { lighting: 7, sharpness: 8, composition: 8, moment: 8 },

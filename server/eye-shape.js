@@ -51,7 +51,7 @@ export function possibleBlink(pixels, landmarks) {
   return [left, right].some(({ width, height }) => width >= 18 && height <= 7);
 }
 
-export async function soloCrops(file, face, detect, signal) {
+export async function soloCrops(file, face, detect, signal, observeOnly = false) {
   const { width, height } = await sharp(file).metadata();
   const size = Math.min(
     width,
@@ -70,6 +70,12 @@ export async function soloCrops(file, face, detect, signal) {
   signal.throwIfAborted();
   const faces = await detect(crop);
   if (faces.length !== 1) return [];
+  // A slight turn foreshortens one eye. Only allow these crops for
+  // non-scoring observations. A full profile is still ambiguous.
+  if (observeOnly) {
+    const [ax, ay, bx, by] = faces[0].landmarks;
+    return size >= 160 && Math.hypot(bx - ax, by - ay) >= 115 ? [crop] : [];
+  }
   const pixels = await sharp(crop).resize(320, 320).greyscale().raw().toBuffer();
   return possibleBlink(pixels, faces[0].landmarks) ? [crop] : [];
 }

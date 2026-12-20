@@ -294,8 +294,9 @@ export function needsGlareCheck(row, facts) {
   const topics = [row.category, ...(facts.extraTopics ?? [])];
   if (
     !facts.issues?.includes('exposure') &&
-    topics.includes('together') &&
-    topics.includes('outdoors')
+    topics.includes('outdoors') &&
+    (topics.includes('together') ||
+      (facts.pose === 'not_posed' && facts.scores.lighting <= 6 && !row.suggested))
   )
     return true;
   if (!topics.includes('portraits') || facts.scores.lighting > 6) return false;
@@ -337,7 +338,7 @@ export async function veilingGlare(input, severeOnly = false) {
 
 // Veiling glare lifts even the deepest shadows while a small localized
 // source clips. Exclude broad white skies, high-key scenes and silhouettes.
-function liftedShadows(pixels, severeOnly) {
+function liftedShadows(pixels, severeOnly, scenery = false) {
   const grid = 6,
     tileSize = 20,
     side = grid * tileSize;
@@ -360,6 +361,14 @@ function liftedShadows(pixels, severeOnly) {
     const median = pixels[Math.floor(0.5 * pixels.length)];
     return floor >= 80 && median < 170 && median - floor <= 65;
   }
+  // Sunlight through foliage produces scattered highlights. With no
+  // portrait to check, require much stronger evidence of lost contrast.
+  if (scenery) {
+    if (fraction < 0.005 || fraction > 0.06) return false;
+    pixels.sort();
+    const p = (q) => pixels[Math.floor(q * pixels.length)];
+    return p(0.005) >= 65 && p(0.02) >= 70 && p(0.5) < 165 && p(0.9) - p(0.02) < 125;
+  }
   if (fraction < 0.01 || fraction > 0.08 || Math.max(...tiles) < tileSize ** 2 / 4) return false;
   pixels.sort();
   const percentile = (q) => pixels[Math.floor(q * pixels.length)];
@@ -374,8 +383,7 @@ function liftedShadows(pixels, severeOnly) {
 export async function reviewGlare(photo, result, thumbnail) {
   if (photo.kind !== 'photo') return result;
   const facts = JSON.parse(result.facts);
-  if (!needsGlareCheck({ ...photo, category: result.category, private: result.private }, facts))
-    return result;
+  if (!needsGlareCheck({ ...photo, ...result }, facts)) return result;
   let glare, clipped;
   const existing = facts.issues?.includes('exposure');
   try {
@@ -383,7 +391,9 @@ export async function reviewGlare(photo, result, thumbnail) {
     const topics = [result.category, ...(facts.extraTopics ?? [])];
     clipped = !existing && topics.includes('together') && clippedForeground(pixels);
     glare =
-      facts.scores.lighting <= 6 && topics.includes('portraits') && liftedShadows(pixels, existing);
+      facts.scores.lighting <= 6 &&
+      (topics.includes('portraits') || facts.pose === 'not_posed') &&
+      liftedShadows(pixels, existing, !topics.includes('portraits'));
   } catch (error) {
     console.warn('Проверка освещения', photo.id, error.code);
     return result;

@@ -102,7 +102,7 @@ const venue =
 const humanRole =
   /(?:^|\s)(?:младен[а-яё]*|реб[её]н[а-яё]*|малыш[а-яё]*|мальчик[а-яё]*|девочк[а-яё]*|мужчин[а-яё]*|женщин[а-яё]*|парень|парня|парнем|девушк[а-яё]*|взросл[а-яё]*|человек[а-яё]*|мать|отец|мам[а-яё]*|пап[а-яё]*)(?![а-яё])/giu;
 
-export function needsGroupCheck(label) {
+export function mentionsOnePerson(label) {
   return (
     !together(label) &&
     !pluralPeople.test(label) &&
@@ -133,7 +133,8 @@ export function parkedVehicleCandidate(label) {
 
 export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
   if (checks.textCard === 'card') return ['screens'];
-  if (checks.equipmentPortrait === 'portrait') return ['portraits'];
+  if (checks.equipmentPortrait === 'portrait' || checks.standingPortrait === 'portrait')
+    return ['portraits'];
   if (checks.screenPortrait === 'clearFace' || checks.screenPortrait === 'softFace')
     return ['portraits'];
   if (checks.parkedVehicle === 'vehicle') return ['tech'];
@@ -344,7 +345,16 @@ function inferTopics(category, label, extra, pose, checks) {
     main = 'everyday';
   // A rejected statue tag should not suppress independent pose evidence.
   const posedAtExhibit = main === 'animals' && imitation.test(label) && mentionsPeople(label);
+  // A posed person and the vehicle or equipment they stand beside can
+  // both be subjects. A person operating a device isn't enough.
+  const posedWithGear =
+    main === 'tech' &&
+    pose === 'clear' &&
+    mentionsOnePerson(label) &&
+    /(?:^|\s)(?:стоит|позирует) (?:у|с|перед|рядом с|возле|на фоне) /iu.test(label) &&
+    !/игруш|манекен|рисунок|плакат|изображени/iu.test(label);
   if (
+    posedWithGear ||
     selfie.test(label) ||
     /портрет|позиру(?:ет|ют) (?:перед камерой|для фото)/iu.test(label) ||
     (pose &&
