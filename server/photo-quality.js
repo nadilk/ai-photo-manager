@@ -116,7 +116,6 @@ function canCheckLighting(row, facts, maxLighting = 6) {
     row.kind === 'photo' &&
     (row.manual_private ?? row.private) === 0 &&
     facts.selection?.purpose === 'memory' &&
-    !facts.issues?.includes('exposure') &&
     Number.isFinite(facts.scores?.lighting) &&
     facts.scores.lighting <= maxLighting
   );
@@ -124,36 +123,94 @@ function canCheckLighting(row, facts, maxLighting = 6) {
 
 // Backlighting can hide a person even when the face detector fails.
 // Use the caption as well as the tags, and skip previously reviewed files.
-function standingPortrait(row, facts) {
+function standingScene(row, facts) {
   const topics = [row.category, ...(facts.extraTopics ?? [])];
-  return (
-    facts.pose === 'clear' &&
-    topics.includes('portraits') &&
-    !topics.includes('together') &&
-    !topics.includes('outdoors') &&
-    /(?:^|\s)(?:стоит|стоя[щл][а-яё]*|позиру[а-яё]*|в полный рост)(?![а-яё])/iu.test(row.label) &&
-    (topics.includes('travel') ||
-      /окн[аеуоы]|окном|витраж|остекл|стеклянн|панорамн/iu.test(row.label))
-  );
+  if (
+    facts.pose !== 'clear' ||
+    !topics.includes('portraits') ||
+    topics.includes('together') ||
+    !/(?:^|\s)(?:стоит|стоя[щл][а-яё]*|позиру[а-яё]*|в полный рост)(?![а-яё])/iu.test(row.label)
+  )
+    return null;
+  if (topics.includes('outdoors')) return 'outdoors';
+  return topics.includes('travel') ||
+    /окн[аеуоы]|окном|витраж|остекл|стеклянн|панорамн/iu.test(row.label)
+    ? 'window'
+    : null;
 }
 
 export function needsBacklightCheck(row, facts) {
-  if (!canCheckLighting(row, facts, 7) || ['screens', 'documents'].includes(row.category))
+  if (
+    !canCheckLighting(row, facts, 7) ||
+    facts.issues?.includes('exposure') ||
+    ['screens', 'documents'].includes(row.category)
+  )
     return false;
+  const scene = standingScene(row, facts);
   if (facts.backlightCheck)
     return (
       facts.backlightCheck.answer === 'not_candidate' &&
-      !facts.backlightCheck.windowChecked &&
-      standingPortrait(row, facts)
+      Boolean(scene) &&
+      !facts.backlightCheck[scene + 'Checked']
     );
   return (
-    standingPortrait(row, facts) ||
+    Boolean(scene) ||
     (facts.scores.lighting <= 6 &&
       (mentionsPeople(row.label) ||
         [row.category, ...(facts.extraTopics ?? [])].some(
           (tag) => tag === 'portraits' || tag === 'together',
         )))
   );
+}
+
+// A dark shirt can have the same outline. Prefer direct facial exposure
+// when the local detector has a reliable foreground box.
+async function wellLitFace(thumbnail, face) {
+  if (!face || face.w * face.h < 0.003) return false;
+  const size = 120;
+  const grey = await sharp(thumbnail)
+    .resize(size, size, { fit: 'fill' })
+    .greyscale()
+    .raw()
+    .toBuffer();
+  const center = grey.filter(
+    (_, index) =>
+      Math.abs((index % size) / size - face.x) < face.w / 3 &&
+      Math.abs(Math.floor(index / size) / size - face.y) < face.h / 3,
+  );
+  return center.length >= 8 && center.reduce((a, b) => a + b, 0) / center.length >= 90;
+}
+
+// At a distance the head may be only one cell wide. Look for a continuous
+// dark figure with light above and to either side, then verify the exposure
+// visually: a well-lit skier in dark clothes can produce the same pattern.
+async function possibleSilhouette(thumbnail, getFace) {
+  const size = 20;
+  const pixels = await sharp(thumbnail)
+    .resize(size, size, { fit: 'fill' })
+    .greyscale()
+    .raw()
+    .toBuffer();
+  for (let y = 3; y <= 10; y++) {
+    for (let x = 4; x <= 15; x++) {
+      const i = y * size + x;
+      // The head should still separate from the near-black torso. A solid
+      // stripe without that transition is often a pole, tree or frame.
+      if (pixels[i] < 25 || pixels[i] > 65) continue;
+      const torso = [1, 2, 3, 4].map((offset) => pixels[i + offset * size]);
+      if (
+        Math.max(...torso) > 40 ||
+        torso.reduce((sum, value) => sum + value, 0) / torso.length > 25
+      )
+        continue;
+      if (Math.max(pixels[i - size], pixels[i - 2 * size]) < 110) continue;
+      for (let offset = 1; offset <= 3; offset++) {
+        if (Math.max(pixels[i - offset], pixels[i + offset]) < 130) continue;
+        return !(await wellLitFace(thumbnail, getFace?.()));
+      }
+    }
+  }
+  return false;
 }
 
 // A full-length subject can be much smaller than the central foreground.
@@ -210,33 +267,40 @@ export async function possibleBacklight(thumbnail) {
   return subjectDark > (40 * 35) / 2;
 }
 
-export async function reviewBacklight(photo, result, thumbnail, verify) {
+export async function reviewBacklight(photo, result, thumbnail, verify, getFace) {
   const facts = JSON.parse(result.facts);
   const row = { ...photo, ...result };
   if (!needsBacklightCheck(row, facts)) return result;
-  const windowChecked = standingPortrait(row, facts);
+  const scene = standingScene(row, facts);
   let answer = 'not_candidate';
-  if (windowChecked && (await possibleWindowPortrait(thumbnail)))
+  if (scene === 'window' && (await possibleWindowPortrait(thumbnail)))
     answer = await verify('windowBackground');
   else if (
-    !facts.backlightCheck &&
-    facts.scores.lighting <= 6 &&
-    (await possibleBacklight(thumbnail))
+    (scene === 'outdoors' && (await possibleSilhouette(thumbnail, getFace))) ||
+    (!facts.backlightCheck && facts.scores.lighting <= 6 && (await possibleBacklight(thumbnail)))
   )
     answer = await verify('backlight');
-  facts.backlightCheck = { answer, windowChecked, originalLighting: facts.scores.lighting };
+  facts.backlightCheck = {
+    ...facts.backlightCheck,
+    answer,
+    originalLighting: facts.scores.lighting,
+  };
+  if (scene) facts.backlightCheck[scene + 'Checked'] = true;
   return lightingResult(result, facts, answer === 'backlit' || answer === 'glass');
 }
 
 export function needsGlareCheck(row, facts) {
   if (!canCheckLighting(row, facts) || facts.glareCheck || facts.portrait) return false;
   const topics = [row.category, ...(facts.extraTopics ?? [])];
-  return topics.includes('portraits') && topics.includes('outdoors');
+  if (!topics.includes('portraits')) return false;
+  if (facts.issues?.includes('exposure'))
+    return facts.observedIssues?.includes('exposure') && facts.scores.lighting <= 5;
+  return topics.includes('outdoors');
 }
 
 // Veiling glare lifts even the deepest shadows while a small localized
 // source clips. Exclude broad white skies, high-key scenes and silhouettes.
-export async function veilingGlare(input) {
+export async function veilingGlare(input, severeOnly = false) {
   const grid = 6,
     tileSize = 20,
     side = grid * tileSize;
@@ -255,6 +319,15 @@ export async function veilingGlare(input) {
     tiles[y * grid + x]++;
   }
   const fraction = clipped / pixels.length;
+  // A large clipped sky alone says little. For an already reported exposure
+  // problem, require both missing blacks and compressed midtones as well.
+  if (severeOnly) {
+    if (fraction < 0.1) return false;
+    pixels.sort();
+    const floor = pixels[Math.floor(0.01 * pixels.length)];
+    const median = pixels[Math.floor(0.5 * pixels.length)];
+    return floor >= 80 && median < 170 && median - floor <= 65;
+  }
   if (fraction < 0.01 || fraction > 0.08 || Math.max(...tiles) < tileSize ** 2 / 4) return false;
   pixels.sort();
   const percentile = (q) => pixels[Math.floor(q * pixels.length)];
@@ -272,21 +345,22 @@ export async function reviewGlare(photo, result, thumbnail) {
   if (!needsGlareCheck({ ...photo, category: result.category, private: result.private }, facts))
     return result;
   let glare;
+  const existing = facts.issues?.includes('exposure');
   try {
-    glare = await veilingGlare(thumbnail);
+    glare = await veilingGlare(thumbnail, existing);
   } catch (error) {
     console.warn('Проверка освещения', photo.id, error.code);
     return result;
   }
   facts.glareCheck = { glare, originalLighting: facts.scores.lighting };
-  return lightingResult(result, facts, glare);
+  return lightingResult(result, facts, glare, existing ? 3 : 5);
 }
 
 // A lighting warning alone is not grounds for recommending deletion.
-function lightingResult(result, facts, warning) {
+function lightingResult(result, facts, warning, limit = 5) {
   if (warning) {
-    facts.issues = [...(facts.issues ?? []), 'exposure'];
-    facts.scores.lighting = Math.min(5, facts.scores.lighting);
+    if (!facts.issues?.includes('exposure')) facts.issues = [...(facts.issues ?? []), 'exposure'];
+    facts.scores.lighting = Math.min(limit, facts.scores.lighting);
   }
   return {
     ...result,

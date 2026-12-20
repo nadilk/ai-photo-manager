@@ -357,6 +357,87 @@ test('veiling glare requires lifted shadows with localized clipping, not a brigh
   }
 });
 
+test('severe haze reduces lighting only with confirmed exposure, lifted blacks and broad clipping', async () => {
+  const facts = {
+    scores: { lighting: 5, sharpness: 6, composition: 7, moment: 6 },
+    selection: { purpose: 'memory' },
+    issues: ['exposure'],
+    observedIssues: ['exposure'],
+  };
+  const row = {
+    kind: 'photo',
+    category: 'portraits',
+    private: 0,
+    score: 6,
+    suggested: 0,
+    facts: JSON.stringify(facts),
+  };
+  const haze = await lightingSample(90, 45);
+  const result = await reviewGlare(row, row, haze);
+  const revised = JSON.parse(result.facts);
+  assert.equal(revised.scores.lighting, 3);
+  assert.deepEqual(revised.issues, ['exposure']);
+  assert.equal(revised.glareCheck.originalLighting, 5);
+  assert.ok(result.score <= 5.5);
+  assert.equal(result.suggested, 0);
+  assert.equal(await reviewGlare(row, result, null), result);
+  for (const [floor, width] of [
+    [15, 45],
+    [90, 15],
+    [185, 45],
+  ])
+    assert.equal((await reviewGlare(row, row, await lightingSample(floor, width))).score, 6);
+  const clear = { ...row, facts: JSON.stringify({ ...facts, issues: [], observedIssues: [] }) };
+  assert.equal(await reviewGlare(clear, clear, haze), clear);
+});
+
+test('a small outdoor subject requires both deep shadow and visual confirmation, including on replay', async () => {
+  const pixels = Buffer.alloc(400, 160);
+  pixels[20 * 5 + 7] = 45;
+  for (let y = 6; y < 10; y++) pixels[20 * y + 7] = 20;
+  const image = () =>
+    sharp(pixels, { raw: { width: 20, height: 20, channels: 1 } })
+      .png()
+      .toBuffer();
+  const facts = {
+    scores: { lighting: 7, composition: 7, sharpness: 8, moment: 6 },
+    selection: { purpose: 'memory' },
+    pose: 'clear',
+    issues: [],
+    extraTopics: ['portraits'],
+    backlightCheck: { answer: 'not_candidate' },
+  };
+  const row = {
+    kind: 'photo',
+    category: 'outdoors',
+    private: 0,
+    label: 'Человек стоит у водопада',
+    score: 7.1,
+    suggested: 0,
+    facts: JSON.stringify(facts),
+  };
+  for (const answer of ['backlit', 'balanced']) {
+    const result = await reviewBacklight(row, row, await image(), (key) => {
+      assert.equal(key, 'backlight');
+      return answer;
+    });
+    assert.equal(result.suggested, 0);
+    assert.deepEqual(JSON.parse(result.facts).issues, answer === 'backlit' ? ['exposure'] : []);
+    assert.equal(await reviewBacklight(row, result, null, assert.fail), result);
+  }
+  const clearFace = await reviewBacklight(row, row, await image(), assert.fail, () => ({
+    x: 0.4,
+    y: 0.16,
+    w: 0.1,
+    h: 0.1,
+  }));
+  assert.equal(clearFace.score, row.score);
+  for (let y = 6; y < 10; y++) pixels[20 * y + 7] = 34;
+  const normal = await reviewBacklight(row, row, await image(), assert.fail);
+  assert.equal(normal.score, row.score);
+  assert.equal(await reviewBacklight(row, normal, null, assert.fail), normal);
+});
+
 test('a small standing subject needs local contrast and a verified bright window', async () => {
   async function sample(head, torso, right) {
     const pixels = Buffer.alloc(400, 190);

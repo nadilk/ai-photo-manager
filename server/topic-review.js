@@ -59,6 +59,13 @@ export async function videoGroup(images, detect, signal, target = 'together') {
   return 'unconfirmed';
 }
 
+// A visor can obscure the face detector. Ask about the subject only when the
+// caption describes someone wearing the equipment, not the item on its own.
+const wornEquipment =
+  /(?:^|\s)в (?:[а-яё-]+ ){0,2}(?:шлеме|каске|маске|забрале|респираторе|очках)(?![а-яё])/iu;
+const paving =
+  /брусчатк|мостов(?:ая|ой|ую)|асфальт|(?:тротуарн|каменн)[а-яё]+ (?:плит|доро|троп)|(?:мощ[её]н|вымощен)[а-яё]* (?:площад|доро|улиц)|дорожн[а-яё]+ покрыти/iu;
+
 // Always start with the model's own tags. Re-running the rules on already
 // filtered tags would lose evidence and could make a past rejection permanent.
 function observation(row, facts) {
@@ -71,6 +78,16 @@ function observation(row, facts) {
     Boolean(pose && pose !== 'not_posed') &&
     [primary, ...extras].includes('celebrations');
   const pending = ambiguousTopics(topics, row.label, facts.topicChecks, isPublic, posedEvent);
+  if (
+    isPublic &&
+    row.kind === 'photo' &&
+    topics.length === 1 &&
+    topics[0] === 'tech' &&
+    !facts.topicChecks?.equipmentPortrait &&
+    wornEquipment.test(row.label) &&
+    !/игруш|мультяш|рисунк|изображени|манекен/iu.test(row.label)
+  )
+    pending.push('equipmentPortrait');
   if (
     isPublic &&
     row.kind === 'photo' &&
@@ -131,7 +148,8 @@ function observation(row, facts) {
     !facts.topicChecks?.surface &&
     pose === 'not_posed' &&
     facts.issues?.includes('framing') &&
-    facts.scores?.composition <= 4 &&
+    (facts.scores?.composition <= 4 ||
+      (facts.scores?.composition === 5 && paving.test(row.label))) &&
     !topics.includes('portraits') &&
     !topics.includes('together') &&
     (!facts.selection || facts.selection.purpose === 'memory') &&

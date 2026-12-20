@@ -124,6 +124,7 @@ export function parkedVehicleCandidate(label) {
 }
 
 export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
+  if (checks.equipmentPortrait === 'portrait') return ['portraits'];
   if (checks.screenPortrait === 'clearFace' || checks.screenPortrait === 'softFace')
     return ['portraits'];
   if (checks.parkedVehicle === 'vehicle') return ['tech'];

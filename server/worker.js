@@ -615,7 +615,11 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
           const samples = await loadImages();
           return withRetry(() => modelService.checkTopic(name, samples, signal, topic), signal);
         };
-        lit = await reviewBacklight(photo, lit, thumb ?? thumbnail, checkScene);
+        lit = await reviewBacklight(photo, lit, thumb ?? thumbnail, checkScene, () =>
+          db
+            .prepare('SELECT x,y,w,h FROM faces WHERE photo=? ORDER BY w*h DESC LIMIT 1')
+            .get(photo.id),
+        );
         lit = await reviewMotion(photo, lit, checkScene);
       } catch (error) {
         signal.throwIfAborted();

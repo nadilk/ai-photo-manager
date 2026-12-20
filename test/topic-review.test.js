@@ -222,6 +222,44 @@ test('a surface needs visual confirmation before a poorly framed view becomes a 
   }
 });
 
+test('a borderline composition needs paving evidence and confirmation of a fragment', async () => {
+  const base = card('Старая мощёная дорога', 'travel');
+  const facts = { ...JSON.parse(base.facts), issues: ['framing'], scores: { composition: 5 } };
+  const row = { ...base, kind: 'photo', private: 0, facts: JSON.stringify(facts) };
+  const fragment = await refineTopics(row, (key) => {
+    assert.equal(key, 'surface');
+    return 'fragment';
+  });
+  assert.deepEqual(topics(fragment), ['everyday']);
+  assert.deepEqual(topics(await refineTopics(row, () => 'scene')), ['travel']);
+  for (const label of ['Дорога через лес', 'След на земле', 'Руины старой стены'])
+    await refineTopics({ ...row, label }, assert.fail);
+  await refineTopics(
+    { ...row, facts: JSON.stringify({ ...facts, scores: { composition: 6 } }) },
+    assert.fail,
+  );
+});
+
+test('a close portrait behind protective gear is distinct from a photo of equipment', async () => {
+  const row = { ...card('Спортсмен в защитном шлеме', 'tech'), kind: 'photo', private: 0 };
+  for (const answer of ['portrait', 'other', 'gear']) {
+    const result = await refineTopics(row, (key) => {
+      assert.equal(key, 'equipmentPortrait');
+      return answer;
+    });
+    assert.deepEqual(topics(result), answer === 'portrait' ? ['portraits'] : ['tech']);
+    assert.deepEqual(JSON.parse(result.facts).observedTopics, ['tech']);
+    assert.equal(await refineTopics(result, assert.fail), result);
+  }
+  for (const patch of [
+    { kind: 'video' },
+    { private: 1 },
+    { label: 'Белый шлем на кресле' },
+    { label: 'Игрушка в маске' },
+  ])
+    await refineTopics({ ...row, ...patch }, assert.fail);
+});
+
 test('a drawing of a dish is not a meal, and an exhibit hall is not a landscape', () => {
   for (const text of ['Рисунок с чашкой чая', 'Ручная иллюстрация торта', 'Нарисованная пицца'])
     assert.deepEqual(topicsFor('food', text, ['everyday']), ['everyday']);
