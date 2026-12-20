@@ -82,6 +82,7 @@ export function needsGroupCheck(label) {
 }
 
 export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
+  if (checks.desktop === 'desktop') return ['screens'];
   if (checks.workout === 'readout') return ['screens', 'tech'];
   const topics = inferTopics(category, label, extra, pose).filter(
     (topic) =>
@@ -102,6 +103,16 @@ export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
   )
     topics.push('portraits');
   return topics.length ? topics : ['everyday'];
+}
+
+// A product's intended use does not establish that the animal is in frame.
+// Keep an independent mention ("кошка у пакета корма для кошек") intact.
+export function animalProductOnly(label) {
+  const rest = label.replace(
+    /(?:^|\s)(?:для|от|против)\s+(?:домашних\s+)?(?:насеком|комар|животн|кошк|кошек|котят|котов|собак|щенк|птиц|рыб)[а-яё]*/giu,
+    ' ',
+  );
+  return rest !== label && !animal.test(rest);
 }
 
 // A secondary tag with no matching subject in the caption can be genuine,
@@ -128,7 +139,7 @@ export function ambiguousTopics(topics, label, checks = {}, isPublic = false) {
   if (
     topics.includes('animals') &&
     !checks.animals &&
-    (topics[0] !== 'animals' || !animal.test(label))
+    (topics[0] !== 'animals' || !animal.test(label) || (isPublic && animalProductOnly(label)))
   )
     pending.push('animals');
   if (

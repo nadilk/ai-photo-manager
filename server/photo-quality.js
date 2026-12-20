@@ -1,5 +1,30 @@
 import sharp from 'sharp';
 
+// A dark strip under a bright page can be a desktop taskbar. Search each
+// column independently to tolerate camera tilt. This only gates a visual
+// check: a sheet on a dark desk can have exactly the same silhouette.
+export async function possibleTaskbar(thumbnail) {
+  const width = 120,
+    height = 90;
+  const pixels = await sharp(thumbnail)
+    .resize(width, height, { fit: 'fill' })
+    .greyscale()
+    .raw()
+    .toBuffer();
+  let columns = 0;
+  for (let x = 0; x < width; x++) {
+    const at = (y) => pixels[y * width + x];
+    if (at(height - 2) >= 90) continue;
+    for (let y = height - 14; y < height - 2; y++) {
+      if (at(y) > 140 && at(y) - at(y + 2) > 78) {
+        columns++;
+        break;
+      }
+    }
+  }
+  return columns >= width * 0.65;
+}
+
 export function weightedScore({ sharpness, lighting, composition, moment }) {
   return (
     Math.round((sharpness * 0.3 + lighting * 0.25 + composition * 0.2 + moment * 0.25) * 10) / 10

@@ -25,7 +25,7 @@ import {
 } from './selection.js';
 import { upgradeObservations } from './upgrade-observations.js';
 import { commitTopicReview, refineTopics, videoGroup } from './topic-review.js';
-import { reviewGlare } from './photo-quality.js';
+import { possibleTaskbar, reviewGlare } from './photo-quality.js';
 import { reviewLens } from './video-quality.js';
 import { preferenceQueue } from './personal.js';
 import { nameStories, storiesFor } from './stories.js';
@@ -570,17 +570,34 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
         (retry) => modelService.analyze(name, images, photo.kind, signal, retry),
         signal,
       );
+  const thumbnail = path.join(previews, previewKey(photo) + '.webp');
+  const thumb = topicsOnly || frames ? null : await readFile(thumbnail);
   const base = await refineTopics(
-    { ...initial, kind: photo.kind, manual_private: photo.manual_private },
+    {
+      ...initial,
+      kind: photo.kind,
+      width: photo.width,
+      height: photo.height,
+      manual_private: photo.manual_private,
+    },
     async (topic) => {
-      if (photo.kind === 'video' && (topic === 'together' || topic === 'portraits'))
+      if (topic === 'desktop') {
+        try {
+          if (!(await possibleTaskbar(thumb ?? thumbnail))) return 'no_strip';
+          await loadImages();
+        } catch (error) {
+          signal.throwIfAborted();
+          console.warn('Проверка экрана', photo.id, error.code);
+          return 'unavailable';
+        }
+      } else if (photo.kind === 'video' && (topic === 'together' || topic === 'portraits')) {
         return checkVideoGroup(loadImages, signal, topic);
-      await loadImages();
+      } else {
+        await loadImages();
+      }
       return withRetry(() => modelService.checkTopic(name, images, signal, topic), signal);
     },
   );
-  const thumbnail = path.join(previews, previewKey(photo) + '.webp');
-  const thumb = topicsOnly || frames ? null : await readFile(thumbnail);
   async function reviewQuality(result) {
     if (photo.kind === 'photo') return reviewGlare(photo, result, thumb ?? thumbnail);
     try {

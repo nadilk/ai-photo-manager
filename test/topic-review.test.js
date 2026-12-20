@@ -6,6 +6,8 @@ import { upgradeObservations } from '../server/upgrade-observations.js';
 import { refineTopics, commitTopicReview, videoGroup } from '../server/topic-review.js';
 import { rebuildGroups } from '../server/groups.js';
 import { modelResult } from '../server/model.js';
+import { possibleTaskbar } from '../server/photo-quality.js';
+import sharp from 'sharp';
 
 function card(label, category, ...extraTopics) {
   return {
@@ -21,6 +23,76 @@ function card(label, category, ...extraTopics) {
 }
 
 const topics = (row) => [row.category, ...JSON.parse(row.facts).extraTopics];
+
+test('a slanted dark strip under a bright page only shortlists a desktop check', async () => {
+  const strip = async (background, length) => {
+    const pixels = Buffer.alloc(120 * 90, background);
+    for (let x = 0; x < length; x++) {
+      for (let y = 78 + Math.floor(x / 16); y < 90; y++) pixels[y * 120 + x] = 22;
+    }
+    return sharp(pixels, { raw: { width: 120, height: 90, channels: 1 } })
+      .png()
+      .toBuffer();
+  };
+  assert.equal(await possibleTaskbar(await strip(215, 110)), true);
+  assert.equal(await possibleTaskbar(await strip(215, 36)), false);
+  assert.equal(await possibleTaskbar(await strip(85, 120)), false);
+  assert.equal(await possibleTaskbar(await strip(215, 0)), false);
+});
+
+test('a browser surrounding a photo is different from a real scene with a dark edge', async () => {
+  const item = {
+    ...card('Человек на работе', 'everyday'),
+    kind: 'photo',
+    private: 0,
+    width: 1440,
+    height: 810,
+  };
+  const page = await refineTopics(item, (key) => {
+    assert.equal(key, 'desktop');
+    return 'desktop';
+  });
+  assert.deepEqual(topics(page), ['screens']);
+  assert.deepEqual(JSON.parse(page.facts).observedTopics, ['everyday']);
+  assert.equal(await refineTopics(page, assert.fail), page);
+  for (const answer of ['physical', 'no_strip']) {
+    const real = await refineTopics(item, () => answer);
+    assert.deepEqual(topics(real), ['everyday']);
+    assert.equal(await refineTopics(real, assert.fail), real);
+  }
+  for (const variant of [
+    { kind: 'video' },
+    { manual_private: 1 },
+    { private: 1 },
+    { width: 500 },
+    card('Текст на бумаге', 'documents'),
+  ]) {
+    const skip = { ...item, ...variant };
+    assert.equal(await refineTopics(skip, assert.fail), skip);
+  }
+});
+
+test('animal supplies require visual evidence even when the inferred primary tag is animals', async () => {
+  const photo = { ...card('Упаковка корма для кошки', 'everyday'), kind: 'photo', private: 0 };
+  const visible = await refineTopics(photo, () => 'cat');
+  assert.deepEqual(topics(visible), ['animals']);
+  assert.equal(await refineTopics(visible, assert.fail), visible);
+  const empty = await refineTopics(photo, (key) => (key === 'animals' ? 'bird' : 'cat'));
+  assert.deepEqual(topics(empty), ['everyday']);
+  assert.equal(await refineTopics(empty, assert.fail), empty);
+  const shelf = { ...photo, label: 'Спрей от насекомых на полке' };
+  assert.deepEqual(
+    topics(
+      await refineTopics(shelf, (key) => {
+        assert.equal(key, 'animals');
+        return 'none';
+      }),
+    ),
+    ['everyday'],
+  );
+  const pet = { ...photo, ...card('Кошка возле миски для кошек', 'animals') };
+  assert.equal(await refineTopics(pet, assert.fail), pet);
+});
 
 test('video quality cannot create a portrait tag without evidence of a pose', () => {
   const clip = {

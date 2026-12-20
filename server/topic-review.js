@@ -1,4 +1,4 @@
-import { ambiguousTopics, needsGroupCheck, topicsFor } from './topics.js';
+import { ambiguousTopics, animalProductOnly, needsGroupCheck, topicsFor } from './topics.js';
 import { needsGlareCheck } from './photo-quality.js';
 import { needsLensCheck } from './video-quality.js';
 import { needsWorkoutCheck } from './instruments.js';
@@ -40,6 +40,17 @@ function observation(row, facts) {
   const topics = topicsFor(primary, row.label, extras, pose, facts.topicChecks);
   const isPublic = (row.manual_private ?? row.private) === 0;
   const pending = ambiguousTopics(topics, row.label, facts.topicChecks, isPublic);
+  if (
+    isPublic &&
+    row.kind === 'photo' &&
+    row.width > row.height &&
+    pose === 'not_posed' &&
+    primary === 'everyday' &&
+    !extras.length &&
+    topics[0] === 'everyday' &&
+    !facts.topicChecks?.desktop
+  )
+    pending.push('desktop');
   if (
     row.kind === 'photo' &&
     isPublic &&
@@ -92,7 +103,7 @@ function withDynamicTopics(row, previous, topics) {
 
 export function refreshTopics(db) {
   const rows =
-    db.prepare(`SELECT id, kind, category, label, facts, topics, private, manual_private FROM photos
+    db.prepare(`SELECT id, kind, width, height, category, label, facts, topics, private, manual_private FROM photos
     WHERE analysis_state='ready' AND label IS NOT NULL AND category IS NOT NULL AND facts IS NOT NULL`);
   const queue = db.prepare(`UPDATE photos SET analysis_state='retry',
     facts=json_set(facts,'$.pendingTopics',1) WHERE id=?`);
@@ -117,7 +128,23 @@ export async function refineTopics(row, check) {
   const { primary, extras, pose, pending } = observation(row, facts);
   if (!pending.length && !facts.pendingTopics) return row;
   facts.topicChecks ??= {};
-  for (const topic of pending) facts.topicChecks[topic] = await check(topic);
+  for (const topic of pending) {
+    const answer = await check(topic);
+    facts.topicChecks[topic] = answer;
+    if (
+      topic === 'animals' &&
+      answer !== 'none' &&
+      (row.manual_private ?? row.private) === 0 &&
+      animalProductOnly(row.label)
+    ) {
+      // With no animal mentioned independently of its supplies, require
+      // agreement across two visual questions before tagging the photo.
+      const product = await check('animalProduct');
+      const family = ['cat', 'dog'].includes(answer) ? answer : 'other_animal';
+      facts.topicChecks.animalProduct = { answer, product };
+      if (family !== product) facts.topicChecks.animals = 'none';
+    }
+  }
   delete facts.pendingTopics;
   facts.observedTopics = [primary, ...extras];
   const [category, ...other] = topicsFor(primary, row.label, extras, pose, facts.topicChecks);
