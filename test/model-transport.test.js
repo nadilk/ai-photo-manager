@@ -4,6 +4,22 @@ import { ollama, ModelUnavailable } from '../server/model.js';
 
 const api = ollama('http://127.0.0.1:11434');
 
+test('a rejected screenshot needs a replacement description or stays uncertain', async (t) => {
+  const answers = [
+    { scene: 'physical', caption: '  Фрукты на столе  ' },
+    { scene: 'physical', caption: ' ' },
+    { scene: 'screen', caption: 'Игнорировать' },
+  ];
+  t.mock.method(globalThis, 'fetch', async (url, { body }) => {
+    assert.deepEqual(JSON.parse(body).format.required, ['scene', 'caption']);
+    return Response.json({ done: true, message: { content: JSON.stringify(answers.shift()) } });
+  });
+  const check = () => api.checkTopic('local', ['abc'], new AbortController().signal, 'medium');
+  assert.deepEqual(await check(), { scene: 'physical', caption: 'Фрукты на столе' });
+  assert.deepEqual(await check(), { scene: 'unclear' });
+  assert.deepEqual(await check(), { scene: 'screen' });
+});
+
 test('recover a dropped inference without resending earlier analysis or changing the payload', async (t) => {
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (url, { body }) => {

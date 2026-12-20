@@ -8,7 +8,12 @@ import { checkSeriesFocus, eyeDetail, visiblyBlurred } from '../server/portrait-
 import { upgradeObservations } from '../server/upgrade-observations.js';
 import { needsFramingCheck } from '../server/selection.js';
 import { modelResult } from '../server/model.js';
-import { reviewGlare, veilingGlare } from '../server/photo-quality.js';
+import {
+  reviewGlare,
+  veilingGlare,
+  reviewBacklight,
+  possibleBacklight,
+} from '../server/photo-quality.js';
 import { commitTopicReview, refineTopics } from '../server/topic-review.js';
 import { rebuildGroups } from '../server/groups.js';
 
@@ -244,6 +249,81 @@ test('veiling glare requires lifted shadows with localized clipping, not a brigh
   ]) {
     assert.equal(await veilingGlare(await lightingSample(...sample)), false);
   }
+});
+
+test('bright windows only shortlist dim people for visual verification', async () => {
+  const window = await lightingSample(42, 32);
+  assert.equal(await possibleBacklight(window), true);
+  for (const [shadows, highlight] of [
+    [42, 0],
+    [42, 12],
+    [133, 32],
+    [42, 80],
+  ])
+    assert.equal(await possibleBacklight(await lightingSample(shadows, highlight)), false);
+  const row = {
+    kind: 'photo',
+    private: 0,
+    label: 'Ребёнок на ковре',
+    category: 'everyday',
+    suggested: 0,
+    score: 7,
+    facts: JSON.stringify({
+      scores: { lighting: 6, sharpness: 7, composition: 7, moment: 8 },
+      selection: { purpose: 'memory' },
+      issues: [],
+      observedIssues: [],
+    }),
+  };
+  for (const extra of [
+    { manual_private: 1 },
+    { category: 'screens' },
+    { kind: 'video' },
+    { label: 'Тёмная комната' },
+  ]) {
+    const skip = { ...row, ...extra };
+    assert.equal(await reviewBacklight(skip, skip, null, assert.fail), skip);
+  }
+  const balanced = await reviewBacklight(row, row, window, async () => 'balanced');
+  assert.deepEqual(JSON.parse(balanced.facts).issues, []);
+  assert.equal(await reviewBacklight(balanced, balanced, null, assert.fail), balanced);
+  const normal = await reviewBacklight(row, row, await lightingSample(105, 32), assert.fail);
+  assert.equal(normal.score, 7);
+  const result = await reviewBacklight(row, row, window, async () => 'backlit');
+  const facts = JSON.parse(result.facts);
+  assert.deepEqual(facts.issues, ['exposure']);
+  assert.deepEqual(facts.observedIssues, []);
+  assert.equal(facts.backlightCheck.originalLighting, 6);
+  assert.equal(facts.scores.lighting, 5);
+  assert.equal(result.suggested, 0);
+  assert.ok(result.score < 7);
+  assert.equal(await reviewBacklight(result, result, null, assert.fail), result);
+});
+
+test('backlighting can coexist with blur without undoing the existing review', async () => {
+  const row = {
+    kind: 'photo',
+    private: 0,
+    label: 'Малыш у окна',
+    category: 'everyday',
+    suggested: 1,
+    score: 4.5,
+    facts: JSON.stringify({
+      scores: { lighting: 5, sharpness: 3, composition: 7, moment: 8 },
+      selection: { purpose: 'memory' },
+      portrait: { source: 'model' },
+      issues: ['blur'],
+    }),
+  };
+  const result = await reviewBacklight(
+    row,
+    row,
+    await lightingSample(42, 32),
+    async () => 'backlit',
+  );
+  assert.deepEqual(JSON.parse(result.facts).issues, ['blur', 'exposure']);
+  assert.equal(result.suggested, 1);
+  assert.equal(result.score, 4.5);
 });
 
 test('lighting replay flags a washed-out portrait once and preserves the original observation and decisions', async (t) => {

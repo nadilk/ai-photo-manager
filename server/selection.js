@@ -64,7 +64,10 @@ export function needsAttireCheck({ attire, setting }) {
 export function applySelection(photo, observation, model, verification = null) {
   const facts = JSON.parse(photo.facts);
   const { attire, setting, purpose: observedPurpose } = validateSelection(observation);
-  const purpose = resolvePurpose(photo, observedPurpose);
+  const purpose =
+    observedPurpose === 'memory' && facts.topicChecks?.surface === 'fragment'
+      ? 'fragment'
+      : resolvePurpose(photo, observedPurpose);
   const previous = facts.selection?.original ?? {
     score: photo.score,
     privacy: facts.privacy,
@@ -115,6 +118,7 @@ export function needsFramingCheck(kind, category, facts, purpose) {
   return (
     kind === 'photo' &&
     category === 'everyday' &&
+    !facts.topicChecks?.surface &&
     purpose === 'memory' &&
     facts.pose === 'not_posed' &&
     facts.issues?.includes('framing')

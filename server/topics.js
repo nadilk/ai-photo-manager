@@ -91,7 +91,12 @@ export function needsGroupCheck(label) {
   );
 }
 
+export function mentionsPeople(label) {
+  return Boolean(label?.match(humanRole) || pluralPeople.test(label) || gathering.test(label));
+}
+
 export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
+  if (checks.surface === 'fragment') return ['everyday'];
   if (checks.desktop === 'desktop') return ['screens'];
   if (checks.workout === 'readout') return ['screens', 'tech'];
   if (checks.scale === 'readout') return ['tech'];

@@ -1,4 +1,5 @@
 import sharp from 'sharp';
+import { mentionsPeople } from './topics.js';
 
 // A dark strip under a bright page can be a desktop taskbar. Search each
 // column independently to tolerate camera tilt. This only gates a visual
@@ -31,18 +32,64 @@ export function weightedScore({ sharpness, lighting, composition, moment }) {
   );
 }
 
+function canCheckLighting(row, facts) {
+  return (
+    row.kind === 'photo' &&
+    (row.manual_private ?? row.private) === 0 &&
+    facts.selection?.purpose === 'memory' &&
+    !facts.issues?.includes('exposure') &&
+    Number.isFinite(facts.scores?.lighting) &&
+    facts.scores.lighting <= 6
+  );
+}
+
+// Backlighting can hide a person even when the face detector fails.
+// Use the caption as well as the tags, and skip previously reviewed files.
+export function needsBacklightCheck(row, facts) {
+  return (
+    canCheckLighting(row, facts) &&
+    !facts.backlightCheck &&
+    !['screens', 'documents'].includes(row.category) &&
+    (mentionsPeople(row.label) ||
+      [row.category, ...(facts.extraTopics ?? [])].some(
+        (tag) => tag === 'portraits' || tag === 'together',
+      ))
+  );
+}
+
+// Shortlist a blown-out light source above a dark foreground. A well-lit
+// central subject in a dark coat can still have a bright sky behind them.
+export async function possibleBacklight(thumbnail) {
+  const size = 120;
+  const pixels = await sharp(thumbnail)
+    .resize(size, size, { fit: 'fill' })
+    .greyscale()
+    .raw()
+    .toBuffer();
+  let highlights = 0,
+    lowerBright = 0,
+    subjectDark = 0;
+  const half = pixels.length / 2;
+  for (let i = 0; i < half; i++) {
+    if (pixels[i] >= 245) highlights++;
+    if (pixels[i + half] >= 230) lowerBright++;
+  }
+  if (highlights < half * 0.05 || lowerBright > half * 0.02) return false;
+  for (let y = 30; y < 65; y++)
+    for (let x = 40; x < 80; x++) if (pixels[y * size + x] < 85) subjectDark++;
+  return subjectDark > (40 * 35) / 2;
+}
+
+export async function reviewBacklight(photo, result, thumbnail, verify) {
+  const facts = JSON.parse(result.facts);
+  if (!needsBacklightCheck({ ...photo, ...result }, facts)) return result;
+  const answer = (await possibleBacklight(thumbnail)) ? await verify() : 'not_candidate';
+  facts.backlightCheck = { answer, originalLighting: facts.scores.lighting };
+  return lightingResult(result, facts, answer === 'backlit');
+}
+
 export function needsGlareCheck(row, facts) {
-  if (
-    row.kind !== 'photo' ||
-    (row.manual_private ?? row.private) !== 0 ||
-    facts.glareCheck ||
-    facts.portrait ||
-    facts.issues?.includes('exposure') ||
-    facts.selection?.purpose !== 'memory' ||
-    !Number.isFinite(facts.scores?.lighting) ||
-    facts.scores.lighting > 6
-  )
-    return false;
+  if (!canCheckLighting(row, facts) || facts.glareCheck || facts.portrait) return false;
   const topics = [row.category, ...(facts.extraTopics ?? [])];
   return topics.includes('portraits') && topics.includes('outdoors');
 }
@@ -79,7 +126,6 @@ export async function veilingGlare(input) {
   );
 }
 
-// A lighting warning alone is not grounds for recommending deletion.
 export async function reviewGlare(photo, result, thumbnail) {
   if (photo.kind !== 'photo') return result;
   const facts = JSON.parse(result.facts);
@@ -93,13 +139,18 @@ export async function reviewGlare(photo, result, thumbnail) {
     return result;
   }
   facts.glareCheck = { glare, originalLighting: facts.scores.lighting };
-  if (glare) {
+  return lightingResult(result, facts, glare);
+}
+
+// A lighting warning alone is not grounds for recommending deletion.
+function lightingResult(result, facts, warning) {
+  if (warning) {
     facts.issues = [...(facts.issues ?? []), 'exposure'];
     facts.scores.lighting = Math.min(5, facts.scores.lighting);
   }
   return {
     ...result,
-    score: glare ? Math.min(result.score, weightedScore(facts.scores)) : result.score,
+    score: warning ? Math.min(result.score, weightedScore(facts.scores)) : result.score,
     facts: JSON.stringify(facts),
   };
 }

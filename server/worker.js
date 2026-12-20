@@ -25,7 +25,7 @@ import {
 } from './selection.js';
 import { upgradeObservations } from './upgrade-observations.js';
 import { commitTopicReview, refineTopics, videoGroup } from './topic-review.js';
-import { possibleTaskbar, reviewGlare } from './photo-quality.js';
+import { possibleTaskbar, reviewBacklight, reviewGlare } from './photo-quality.js';
 import { reviewLens } from './video-quality.js';
 import { groupCrops, reviewGroupEyes } from './group-eyes.js';
 import { preferenceQueue } from './personal.js';
@@ -608,7 +608,20 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
   );
   async function reviewQuality(result) {
     if (photo.kind === 'photo') {
-      const lit = await reviewGlare(photo, result, thumb ?? thumbnail);
+      let lit = await reviewGlare(photo, result, thumb ?? thumbnail);
+      try {
+        lit = await reviewBacklight(photo, lit, thumb ?? thumbnail, async () => {
+          await loadImages();
+          return withRetry(
+            () => modelService.checkTopic(name, images, signal, 'backlight'),
+            signal,
+          );
+        });
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error instanceof ModelUnavailable) throw error;
+        console.warn('Проверка контрового света', photo.id, error.message);
+      }
       try {
         return await reviewGroupEyes(
           photo,

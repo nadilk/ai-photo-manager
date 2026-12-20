@@ -25,6 +25,63 @@ function card(label, category, ...extraTopics) {
 
 const topics = (row) => [row.category, ...JSON.parse(row.facts).extraTopics];
 
+test('a generic screenshot caption needs support when no observed tag indicates a screen', async () => {
+  const input = { ...card('Скриншот с телефона', 'everyday'), kind: 'photo', private: 0 };
+  const physical = await refineTopics(input, (key) => {
+    assert.equal(key, 'medium');
+    return { scene: 'physical', caption: 'Рука на подлокотнике' };
+  });
+  assert.equal(physical.label, 'Рука на подлокотнике');
+  assert.deepEqual(topics(physical), ['everyday']);
+  assert.equal(JSON.parse(physical.facts).observedLabel, input.label);
+  assert.equal(await refineTopics(physical, assert.fail), physical);
+  for (const scene of ['unclear', 'screen']) {
+    const kept = await refineTopics(input, async () => ({ scene }));
+    assert.deepEqual(topics(kept), ['screens']);
+    assert.equal(kept.label, input.label);
+    assert.equal(await refineTopics(kept, assert.fail), kept);
+  }
+  await refineTopics({ ...input, private: 1 }, assert.fail);
+  await refineTopics({ ...input, ...card(input.label, 'screens') }, assert.fail);
+});
+
+test('a surface needs visual confirmation before a poorly framed view becomes a fragment', async () => {
+  const initial = card('Каменная стена вблизи', 'outdoors');
+  const row = { ...initial, kind: 'photo', private: 0, score: 5, suggested: 0 };
+  const base = {
+    ...JSON.parse(row.facts),
+    issues: ['framing'],
+    scores: { composition: 3 },
+    privacy: 'public',
+  };
+  const observation = { purpose: 'memory', attire: 'ordinary', setting: 'other' };
+  const prepared = { ...row, facts: JSON.stringify(base) };
+  const check = (key) => {
+    assert.equal(key, 'surface');
+    return 'fragment';
+  };
+  const fresh = await refineTopics(prepared, check);
+  const selected = applySelection(fresh, observation, 'local');
+  assert.equal(selected.suggested, 1);
+  assert.equal(selected.score, 2.5);
+  const cached = { ...prepared, ...applySelection(prepared, observation, 'local') };
+  const replay = await refineTopics(cached, check);
+  assert.equal(replay.score, selected.score);
+  assert.equal(replay.suggested, selected.suggested);
+  assert.deepEqual(topics(replay), ['everyday']);
+  assert.equal(JSON.parse(replay.facts).selection.observedPurpose, 'memory');
+  assert.equal(JSON.parse(replay.facts).selection.purpose, 'fragment');
+  assert.equal(await refineTopics(replay, assert.fail), replay);
+  const scene = await refineTopics(cached, async () => 'scene');
+  assert.deepEqual(topics(scene), ['outdoors']);
+  assert.equal(scene.suggested, 0);
+  assert.equal(await refineTopics(scene, assert.fail), scene);
+  await refineTopics({ ...prepared, private: 1 }, assert.fail);
+  for (const changes of [{ pose: 'clear' }, { scores: { composition: 7 } }, { issues: [] }]) {
+    await refineTopics({ ...row, facts: JSON.stringify({ ...base, ...changes }) }, assert.fail);
+  }
+});
+
 test('a drawing of a dish is not a meal, and an exhibit hall is not a landscape', () => {
   for (const text of ['Рисунок с чашкой чая', 'Ручная иллюстрация торта', 'Нарисованная пицца'])
     assert.deepEqual(topicsFor('food', text, ['everyday']), ['everyday']);

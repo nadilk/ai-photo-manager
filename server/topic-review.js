@@ -6,7 +6,8 @@ import {
   topicsFor,
   wildlifeCandidate,
 } from './topics.js';
-import { needsGlareCheck } from './photo-quality.js';
+import { needsBacklightCheck, needsGlareCheck } from './photo-quality.js';
+import { applySelection } from './selection.js';
 import { needsLensCheck } from './video-quality.js';
 import { needsGroupEyes } from './group-eyes.js';
 import { needsWorkoutCheck, weighingScale } from './instruments.js';
@@ -60,6 +61,32 @@ function observation(row, facts) {
   const topics = topicsFor(primary, row.label, extras, pose, facts.topicChecks);
   const isPublic = (row.manual_private ?? row.private) === 0;
   const pending = ambiguousTopics(topics, row.label, facts.topicChecks, isPublic);
+  // A generic screenshot caption can disagree with every proposed topic.
+  // Inspect the medium before trusting the caption as the sole evidence.
+  if (
+    isPublic &&
+    row.kind === 'photo' &&
+    topics[0] === 'screens' &&
+    ![primary, ...extras].includes('screens') &&
+    !facts.topicChecks?.medium &&
+    !facts.topicChecks?.desktop &&
+    /^(?:скриншот|снимок экрана)/iu.test(row.label)
+  )
+    pending.push('medium');
+  if (
+    isPublic &&
+    row.kind === 'photo' &&
+    ['outdoors', 'travel'].includes(topics[0]) &&
+    !facts.topicChecks?.surface &&
+    pose === 'not_posed' &&
+    facts.issues?.includes('framing') &&
+    facts.scores?.composition <= 4 &&
+    !topics.includes('portraits') &&
+    !topics.includes('together') &&
+    (!facts.selection || facts.selection.purpose === 'memory') &&
+    !facts.issues.includes('truncated')
+  )
+    pending.push('surface');
   if (
     isPublic &&
     !facts.topicChecks?.wildlife &&
@@ -178,6 +205,7 @@ export function refreshTopics(db) {
     if (
       pending.length ||
       needsGlareCheck(updated, facts) ||
+      needsBacklightCheck(updated, facts) ||
       needsLensCheck(updated, facts) ||
       needsGroupEyes(updated, facts)
     )
@@ -216,14 +244,33 @@ export async function refineTopics(row, check) {
   }
   delete facts.pendingTopics;
   facts.observedTopics = [primary, ...extras];
-  const [category, ...other] = topicsFor(primary, row.label, extras, pose, facts.topicChecks);
-  facts.extraTopics = other;
   let label = row.label;
+  if (facts.topicChecks.medium?.scene === 'physical') {
+    facts.observedLabel ??= label;
+    label = facts.topicChecks.medium.caption;
+  }
+  const [category, ...other] = topicsFor(primary, label, extras, pose, facts.topicChecks);
+  facts.extraTopics = other;
   if (facts.topicChecks.food === 'cleaning') {
     facts.observedLabel ??= label;
     label = 'Средство для уборки или мытья посуды';
   }
-  return { ...row, label, category, facts: JSON.stringify(facts) };
+  const result = { ...row, label, category, facts: JSON.stringify(facts) };
+  // A fresh analysis runs selection after this pass. Replay the same
+  // policy on cached observations without replacing a stronger penalty.
+  const selection = facts.selection;
+  if (
+    facts.topicChecks.surface === 'fragment' &&
+    selection?.purpose === 'memory' &&
+    selection.original &&
+    !row.truncated
+  ) {
+    const revised = applySelection(result, selection, selection.model, selection.verification);
+    result.score = Math.min(result.score, revised.score);
+    result.suggested = revised.suggested;
+    result.facts = revised.facts;
+  }
+  return result;
 }
 
 // Keep privacy and manual decisions intact. Invalidate a prompt
