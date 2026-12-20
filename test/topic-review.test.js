@@ -6,6 +6,7 @@ import { upgradeObservations } from '../server/upgrade-observations.js';
 import { refineTopics, commitTopicReview, videoGroup } from '../server/topic-review.js';
 import { rebuildGroups } from '../server/groups.js';
 import { modelResult } from '../server/model.js';
+import { applySelection } from '../server/selection.js';
 import { possibleTaskbar } from '../server/photo-quality.js';
 import sharp from 'sharp';
 
@@ -23,6 +24,97 @@ function card(label, category, ...extraTopics) {
 }
 
 const topics = (row) => [row.category, ...JSON.parse(row.facts).extraTopics];
+
+test('secondary nature tags require scenery, not a similar word or just a trip', () => {
+  for (const label of ['Мост над рекой', 'Замок на холме', 'Дорога среди холмов']) {
+    assert.deepEqual(topicsFor('travel', label, ['outdoors']), ['travel', 'outdoors']);
+    assert.deepEqual(topicsFor('travel', label), ['travel']);
+  }
+  assert.deepEqual(topicsFor('travel', 'Реклама у здания', ['outdoors']), ['travel']);
+});
+
+test('an excursion can have a prominent uncaptioned landscape, with a cached public check', async () => {
+  for (const kind of ['photo', 'video']) {
+    const row = { ...card('Туристы у крепости', 'travel', 'outdoors'), kind, private: 0 };
+    for (const answer of ['landscape', 'incidental']) {
+      const result = await refineTopics(row, (key) => {
+        assert.equal(key, 'scenery');
+        return answer;
+      });
+      assert.deepEqual(
+        topics(result),
+        answer === 'landscape' ? ['travel', 'outdoors'] : ['travel'],
+      );
+      assert.equal(JSON.parse(result.facts).topicChecks.scenery, answer);
+      assert.equal(await refineTopics(result, assert.fail), result);
+    }
+    await refineTopics({ ...row, manual_private: 1 }, assert.fail);
+    await refineTopics({ ...row, label: 'Площадь перед магазином' }, assert.fail);
+    await refineTopics({ ...row, ...card('Туристы у крепости', 'travel') }, assert.fail);
+    await refineTopics({ ...row, label: 'Вид на замок с холма' }, assert.fail);
+  }
+});
+
+test('historical displays are visits, without shielding sales, repairs or failed photos', () => {
+  const label = 'Выставка старинных инструментов';
+  const category = topicsFor('tech', label)[0];
+  assert.equal(category, 'travel');
+  assert.deepEqual(topicsFor('everyday', 'Экспонаты в музее'), ['travel']);
+  for (const text of [
+    'Выставка электроники',
+    'Ремонт старинного оборудования в музее',
+    'Выставка-продажа старинных часов',
+  ])
+    assert.deepEqual(topicsFor('tech', text), ['tech']);
+  assert.deepEqual(topicsFor('documents', label), ['documents']);
+  const photo = { label, category, score: 7, suggested: 0, facts: '{"privacy":"public"}' };
+  const observation = { attire: 'ordinary', setting: 'other', purpose: 'inspection' };
+  assert.equal(applySelection(photo, observation, 'local').suggested, 0);
+  assert.equal(applySelection({ ...photo, suggested: 1 }, observation, 'local').suggested, 1);
+  assert.equal(
+    applySelection(photo, { ...observation, purpose: 'accidental' }, 'local').suggested,
+    1,
+  );
+});
+
+test('upgrade lifts the inspection cap once without changing manual choices or evidence', (t) => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  setSetting(db, 'catalogRules', '14');
+  db.exec("INSERT INTO sources(path) VALUES('library')");
+  const exhibit = card('Старинные приборы в музее', 'tech', 'documents');
+  const selected = applySelection(
+    {
+      ...exhibit,
+      score: 7,
+      suggested: 0,
+      facts: JSON.stringify({ ...JSON.parse(exhibit.facts), privacy: 'public' }),
+    },
+    { attire: 'ordinary', setting: 'other', purpose: 'inspection' },
+    'local',
+  );
+  assert.equal(selected.score, 3.5);
+  const insert =
+    db.prepare(`INSERT INTO photos(source_id,path,name,kind,size,modified,media_state,analysis_state,
+    label,category,topics,facts,private,manual_category,decision,personal,score,suggested,truncated)
+    VALUES(1,?,'img','photo',1,2,'ready','ready',?,'tech','["tech"]',?,0,'everyday','keep','default',3.5,1,?)`);
+  for (const broken of [0, 1]) insert.run(String(broken), exhibit.label, selected.facts, broken);
+  upgradeObservations(db);
+  const read = () => db.prepare('SELECT * FROM photos ORDER BY id').all();
+  const [updated, broken] = read();
+  assert.equal(updated.category, 'travel');
+  assert.equal(updated.score, 7);
+  assert.equal(updated.suggested, 0);
+  assert.equal(updated.manual_category, 'everyday');
+  assert.equal(updated.personal, 'default');
+  assert.equal(updated.decision, 'keep');
+  assert.equal(JSON.parse(updated.facts).selection.observedPurpose, 'inspection');
+  assert.equal(JSON.parse(updated.facts).selection.purpose, 'memory');
+  assert.deepEqual(JSON.parse(updated.facts).observedTopics, ['tech', 'documents']);
+  assert.equal(broken.suggested, 1);
+  upgradeObservations(db);
+  assert.deepEqual(read(), [updated, broken]);
+});
 
 test('a slanted dark strip under a bright page only shortlists a desktop check', async () => {
   const strip = async (background, length) => {

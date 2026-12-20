@@ -1,4 +1,10 @@
-import { ambiguousTopics, animalProductOnly, needsGroupCheck, topicsFor } from './topics.js';
+import {
+  ambiguousTopics,
+  animalProductOnly,
+  needsGroupCheck,
+  needsSceneryCheck,
+  topicsFor,
+} from './topics.js';
 import { needsGlareCheck } from './photo-quality.js';
 import { needsLensCheck } from './video-quality.js';
 import { needsWorkoutCheck } from './instruments.js';
@@ -40,6 +46,8 @@ function observation(row, facts) {
   const topics = topicsFor(primary, row.label, extras, pose, facts.topicChecks);
   const isPublic = (row.manual_private ?? row.private) === 0;
   const pending = ambiguousTopics(topics, row.label, facts.topicChecks, isPublic);
+  if (isPublic && needsSceneryCheck(primary, extras, topics, row.label, facts.topicChecks))
+    pending.push('scenery');
   if (
     isPublic &&
     row.kind === 'photo' &&

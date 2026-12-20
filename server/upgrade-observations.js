@@ -36,13 +36,35 @@ function replayPortrait(row, facts, selection) {
 export function upgradeObservations(db) {
   const key = 'catalogRules';
   const version = getSetting(db, key);
-  if (Number(version) >= 14) return;
+  if (Number(version) >= 15) return;
   if (!version || Number(version) < 2) upgradeSelection(db, version);
   transaction(db, () => {
     refreshTopics(db);
+    restoreExhibits(db);
     if (Number(version) < 8) revisitReadouts(db);
-    setSetting(db, key, '14');
+    setSetting(db, key, '15');
   });
+}
+
+// Undo only the inspection cap. Other quality checks and user choices win.
+function restoreExhibits(db) {
+  const rows = db.prepare(`SELECT id,kind,category,label,facts FROM photos
+    WHERE analysis_state IN ('ready','retry') AND category='travel' AND kind='photo'
+      AND coalesce(manual_private,private)=0 AND NOT truncated
+      AND json_extract(facts,'$.selection.purpose')='inspection'`);
+  const save = db.prepare('UPDATE photos SET score=?,suggested=?,facts=? WHERE id=?');
+  for (const row of rows.all()) {
+    const { selection, portrait, glareCheck } = JSON.parse(row.facts);
+    if (
+      !selection.original ||
+      portrait ||
+      glareCheck ||
+      resolvePurpose(row, selection.purpose) !== 'memory'
+    )
+      continue;
+    const result = applySelection(row, selection, selection.model, selection.verification);
+    save.run(result.score, result.suggested, result.facts, row.id);
+  }
 }
 
 function upgradeSelection(db, version) {

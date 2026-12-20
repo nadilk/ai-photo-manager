@@ -1,3 +1,5 @@
+import { museumExhibit } from './topics.js';
+
 const fields = {
   attire: ['ordinary', 'underwear', 'swimwear', 'ambiguous', 'intimate'],
   setting: ['waterfront', 'other'],
@@ -38,6 +40,8 @@ export function temporaryPurpose(purpose) {
 
 export function resolvePurpose(photo, observed) {
   if (photo.category === 'documents' && observed === 'inspection') return 'record';
+  if (photo.category === 'travel' && observed === 'inspection' && museumExhibit(photo.label))
+    return 'memory';
   return observed;
 }
 

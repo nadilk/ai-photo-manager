@@ -13,7 +13,7 @@ const screen =
   /скриншот|снимок экрана|(?:экран|дисплей|табло) тренаж[её]ра|экран[ае]? (?:ноутбука|компьютера|телефона|монитора|смартфона|телевизора)|интерфейс|(?:настройк[аи]|меню|экран|параметры) (?:bios|uefi)\b|рабочий стол windows|окно программы|результаты матча в игре/iu;
 const record = /прейскурант|меню (?:ресторана|кафе|с ценами)|меню .*цен|кассовый чек|квитанци/iu;
 const landscape =
-  /(?:^|[^а-яё])(?:лес[ауе]?|лесн\S+|пруд\S*|рек[аиуе]|озер\S*|озёр\S*|мор[еяю]|побереж\S*|пляж\S*|гор(?:[ауы]|ой|ам|ами|ах)?|горн\S+|водопад\S*|вулкан\S*|пейзаж\S*|пол[ея]|долин\S+|скал\S*|роща|парк[аеу]?|деревь\S+|океан\S*|природ\S*|закат\S*|рассвет\S*|пальм\S*|тропическ\S+ растительност\S*|снежн\S+ склон\S*)(?![а-яё])/iu;
+  /(?:^|[^а-яё])(?:лес[ауе]?|лесн\S+|пруд\S*|рек(?:[аиуе]|о[йю]|ам|ами|ах)|холм(?:[аеуы]|ом|ов|ам|ами|ах|ист[а-яё]+)?|озер\S*|озёр\S*|мор[еяю]|побереж\S*|пляж\S*|гор(?:[ауы]|ой|ам|ами|ах)?|горн\S+|водопад\S*|вулкан\S*|пейзаж\S*|пол[ея]|долин\S+|скал\S*|роща|парк[аеу]?|деревь\S+|океан\S*|природ\S*|закат\S*|рассвет\S*|пальм\S*|тропическ\S+ растительност\S*|снежн\S+ склон\S*)(?![а-яё])/iu;
 const interior =
   /(?:^|\s)(?:в (?:комнате|квартире|офисе|спальне|ванной|помещении|гостиной|коридоре)|на кухне|за (?:рабочим столом|компьютером)|интерьер\S*|на (?:диване|кровати))(?![а-яё])/iu;
 // A room may be the subject rather than a prepositional phrase in a caption.
@@ -29,6 +29,16 @@ const residential =
   /(?:^|\s)(?:у дома|возле дома|во дворе дома|на даче|(?:частн|дачн)(?:ый дом|ого дома|ом доме))(?![-а-яё])/iu;
 const landmark =
   /музе[йяеюи]|памятник|достопримечательност|историческ|дворе?ц|храм|собор|замок|замк[аеу]|крепост/iu;
+const excursion =
+  /(?:^|[^а-яё])(?:турист|поход[аеуы]?(?![а-яё])|смотров|троп[аеыу](?![а-яё])|крепост|перевал|канатн|фуникул|экскурс)/iu;
+
+// A technical object on display can be the subject of a museum visit.
+export function museumExhibit(label) {
+  if (/магазин|продаж|ценник|ремонт|поломк|поврежден|неисправ|ярмарк/iu.test(label)) return false;
+  const exhibit = /выставк|экспозиц|экспонат/iu.test(label);
+  const historic = /старинн|древн|античн|археологическ/iu.test(label);
+  return (exhibit && historic) || ((exhibit || historic) && /музе[йяеюи]/iu.test(label));
+}
 const selfie = /селфи|фотографиру(?:ет|ют) себя|снима(?:ет|ют) себя в зеркале/iu;
 const gathering =
   /(?:^|\s)(?:пара|вдво[её]м|группа (?:друзей|людей|детей|взрослых)|(?:два|три|четыре) (?:человека|мужчины|парня|мальчика|реб[её]нка)|(?:две|три|четыре) (?:девушки|женщины|девочки)|семья)(?![а-яё])/iu;
@@ -84,7 +94,7 @@ export function needsGroupCheck(label) {
 export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
   if (checks.desktop === 'desktop') return ['screens'];
   if (checks.workout === 'readout') return ['screens', 'tech'];
-  const topics = inferTopics(category, label, extra, pose).filter(
+  const topics = inferTopics(category, label, extra, pose, checks).filter(
     (topic) =>
       !(topic === 'animals' && checks.animals === 'none') &&
       !(topic === 'together' && checks.together === 'solo') &&
@@ -154,7 +164,19 @@ export function ambiguousTopics(topics, label, checks = {}, isPublic = false) {
   return pending;
 }
 
-function inferTopics(category, label, extra, pose) {
+export function needsSceneryCheck(primary, extras, topics, label, checks = {}) {
+  return (
+    primary === 'travel' &&
+    extras.includes('outdoors') &&
+    topics.includes('travel') &&
+    !topics.includes('outdoors') &&
+    !checks.scenery &&
+    !checks.outdoors &&
+    excursion.test(label)
+  );
+}
+
+function inferTopics(category, label, extra, pose, checks) {
   let main = previousNames[category] ?? category;
   const tags = new Set(extra.filter((key) => Object.hasOwn(categories, key) && key !== 'everyday'));
   // Distinguish the medium from the scene it depicts. A photographed photo
@@ -170,6 +192,7 @@ function inferTopics(category, label, extra, pose) {
     return wildlife ? ['screens', 'animals'] : ['screens'];
   }
   if (main === 'documents' || record.test(label)) return ['documents'];
+  if (['tech', 'everyday'].includes(main) && museumExhibit(label)) main = 'travel';
   // Limit secondary tags to visible subjects, not incidental props or inferred intentions.
   for (const tag of ['food', 'tech', 'screens', 'documents']) tags.delete(tag);
   if (!party.test(label)) tags.delete('celebrations');
@@ -177,7 +200,7 @@ function inferTopics(category, label, extra, pose) {
   // scenery. A separate forest, lake or urban park remains valid evidence.
   const withoutPlayArea = label.replace(playArea, ' ');
   const surroundings = withoutPlayArea.replace(amusementVenue, ' ');
-  const scenery = landscape.test(surroundings);
+  const scenery = landscape.test(surroundings) || checks.scenery === 'landscape';
   const furnishedRoom = !scenery && room.test(label);
   if (!scenery) {
     tags.delete('outdoors');
