@@ -10,7 +10,7 @@ import {
 import {
   needsBacklightCheck,
   needsGlareCheck,
-  needsStageCheck,
+  motionReviewFor,
   reviewScreenPortrait,
 } from './photo-quality.js';
 import { applySelection, needsScreenCheck } from './selection.js';
@@ -256,7 +256,7 @@ export function refreshTopics(db) {
     if (
       pending.length ||
       needsGlareCheck(updated, facts) ||
-      needsStageCheck(updated, facts) ||
+      motionReviewFor(updated, facts) ||
       needsBacklightCheck(updated, facts) ||
       needsScreenCheck(updated, facts) ||
       needsLensCheck(updated, facts) ||

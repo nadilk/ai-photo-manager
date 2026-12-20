@@ -62,7 +62,9 @@ const companion =
 function together(label) {
   if (gathering.test(label)) return true;
   if (pluralPeople.test(label) && sharedActivity.test(label)) return true;
-  const parts = label.split(/\s+и\s+/iu);
+  // Captions can place the second person behind or next to the first.
+  // Each side still needs a human subject, not a car, pet or reflection.
+  const parts = label.split(/\s+(?:и|(?:рядом с|за|перед) н(?:им|ей)|позади н(?:его|е[её]))\s+/iu);
   if (parts.length > 1 && parts.filter((part) => subject.test(part)).length > 1) return true;
   const at = label.search(companion);
   if (at < 0) return false;

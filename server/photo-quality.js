@@ -41,30 +41,39 @@ export function reviewScreenPortrait(result, facts) {
   restoreModelBlur(result, facts);
 }
 
-export function needsStageCheck(row, facts) {
+export function motionReviewFor(row, facts) {
   const scores = facts.portrait?.originalScores;
-  return (
-    row.category === 'concerts' &&
-    !facts.stageCheck &&
-    facts.selection?.purpose === 'memory' &&
-    facts.selection.original &&
-    modelBlurOnly(row, facts) &&
-    scores?.sharpness >= 4 &&
-    scores.composition >= 6 &&
-    scores.moment >= 7
-  );
+  if (
+    facts.selection?.purpose !== 'memory' ||
+    !facts.selection.original ||
+    !modelBlurOnly(row, facts) ||
+    !(scores?.composition >= 6 && scores.moment >= 7)
+  )
+    return null;
+  if (row.category === 'concerts' && !facts.stageCheck && scores.sharpness >= 4) return 'stage';
+  if (
+    row.category === 'animals' &&
+    !facts.animalMotionCheck &&
+    scores.sharpness >= 6 &&
+    facts.portrait.originalSuggested === 0 &&
+    !facts.extraTopics?.includes('portraits')
+  )
+    return 'animalMotion';
+  return null;
 }
 
-// Only lift the automatic portrait cap on a clearly outlined performer.
-// Preserve the original sharpness score and blur warning for comparison.
-export async function reviewStage(photo, result, verify) {
-  if (result.category !== 'concerts') return result;
+// Movement in one part of the scene does not always spoil the whole shot.
+// Keep the original sharpness and warning even when lifting the portrait cap.
+export async function reviewMotion(photo, result, verify) {
+  if (!['concerts', 'animals'].includes(result.category)) return result;
   const facts = JSON.parse(result.facts);
-  if (!needsStageCheck({ ...photo, ...result }, facts)) return result;
-  const answer = await verify();
-  facts.stageCheck = { answer };
-  if (answer === 'outline') {
-    facts.stageCheck.previous = facts.portrait;
+  const topic = motionReviewFor({ ...photo, ...result }, facts);
+  if (!topic) return result;
+  const answer = await verify(topic);
+  const check = { answer };
+  facts[topic + 'Check'] = check;
+  if (answer === (topic === 'stage' ? 'outline' : 'partial')) {
+    check.previous = facts.portrait;
     result = { ...result };
     restoreModelBlur(result, facts);
   }
@@ -102,29 +111,80 @@ export function weightedScore({ sharpness, lighting, composition, moment }) {
   );
 }
 
-function canCheckLighting(row, facts) {
+function canCheckLighting(row, facts, maxLighting = 6) {
   return (
     row.kind === 'photo' &&
     (row.manual_private ?? row.private) === 0 &&
     facts.selection?.purpose === 'memory' &&
     !facts.issues?.includes('exposure') &&
     Number.isFinite(facts.scores?.lighting) &&
-    facts.scores.lighting <= 6
+    facts.scores.lighting <= maxLighting
   );
 }
 
 // Backlighting can hide a person even when the face detector fails.
 // Use the caption as well as the tags, and skip previously reviewed files.
-export function needsBacklightCheck(row, facts) {
+function standingPortrait(row, facts) {
+  const topics = [row.category, ...(facts.extraTopics ?? [])];
   return (
-    canCheckLighting(row, facts) &&
-    !facts.backlightCheck &&
-    !['screens', 'documents'].includes(row.category) &&
-    (mentionsPeople(row.label) ||
-      [row.category, ...(facts.extraTopics ?? [])].some(
-        (tag) => tag === 'portraits' || tag === 'together',
-      ))
+    facts.pose === 'clear' &&
+    topics.includes('portraits') &&
+    !topics.includes('together') &&
+    !topics.includes('outdoors') &&
+    /(?:^|\s)(?:стоит|стоя[щл][а-яё]*|позиру[а-яё]*|в полный рост)(?![а-яё])/iu.test(row.label) &&
+    (topics.includes('travel') ||
+      /окн[аеуоы]|окном|витраж|остекл|стеклянн|панорамн/iu.test(row.label))
   );
+}
+
+export function needsBacklightCheck(row, facts) {
+  if (!canCheckLighting(row, facts, 7) || ['screens', 'documents'].includes(row.category))
+    return false;
+  if (facts.backlightCheck)
+    return (
+      facts.backlightCheck.answer === 'not_candidate' &&
+      !facts.backlightCheck.windowChecked &&
+      standingPortrait(row, facts)
+    );
+  return (
+    standingPortrait(row, facts) ||
+    (facts.scores.lighting <= 6 &&
+      (mentionsPeople(row.label) ||
+        [row.category, ...(facts.extraTopics ?? [])].some(
+          (tag) => tag === 'portraits' || tag === 'together',
+        )))
+  );
+}
+
+// A full-length subject can be much smaller than the central foreground.
+// Compare a dark head and torso with both sides at head height. This is a
+// shortlist only: the model must also see bright glass behind the person.
+export async function possibleWindowPortrait(thumbnail) {
+  const size = 20;
+  const pixels = await sharp(thumbnail)
+    .resize(size, size, { fit: 'fill' })
+    .greyscale()
+    .raw()
+    .toBuffer();
+  const tile = (x, y) => {
+    const i = y * size + x;
+    return (pixels[i] + pixels[i + 1] + pixels[i + size] + pixels[i + size + 1]) / 4;
+  };
+  for (let y = 4; y <= 9; y++) {
+    for (let x = 5; x <= 13; x++) {
+      const head = tile(x, y);
+      if (head > 95 || tile(x, y + 3) > 90) continue;
+      const left = Math.max(tile(x - 2, y), tile(x - 3, y));
+      const right = Math.max(tile(x + 2, y), tile(x + 3, y));
+      const background = (left + right) / 2;
+      // A narrow dark strip alone may just be a window frame. Expect a
+      // wider shadow across the shoulders below the narrower head.
+      const shoulders = (tile(x - 2, y + 3) + tile(x + 2, y + 3)) / 2;
+      if (Math.min(left, right) >= 140 && background - head >= 80 && background - shoulders >= 40)
+        return true;
+    }
+  }
+  return false;
 }
 
 // Shortlist a blown-out light source above a dark foreground. A well-lit
@@ -152,10 +212,20 @@ export async function possibleBacklight(thumbnail) {
 
 export async function reviewBacklight(photo, result, thumbnail, verify) {
   const facts = JSON.parse(result.facts);
-  if (!needsBacklightCheck({ ...photo, ...result }, facts)) return result;
-  const answer = (await possibleBacklight(thumbnail)) ? await verify() : 'not_candidate';
-  facts.backlightCheck = { answer, originalLighting: facts.scores.lighting };
-  return lightingResult(result, facts, answer === 'backlit');
+  const row = { ...photo, ...result };
+  if (!needsBacklightCheck(row, facts)) return result;
+  const windowChecked = standingPortrait(row, facts);
+  let answer = 'not_candidate';
+  if (windowChecked && (await possibleWindowPortrait(thumbnail)))
+    answer = await verify('windowBackground');
+  else if (
+    !facts.backlightCheck &&
+    facts.scores.lighting <= 6 &&
+    (await possibleBacklight(thumbnail))
+  )
+    answer = await verify('backlight');
+  facts.backlightCheck = { answer, windowChecked, originalLighting: facts.scores.lighting };
+  return lightingResult(result, facts, answer === 'backlit' || answer === 'glass');
 }
 
 export function needsGlareCheck(row, facts) {

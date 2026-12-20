@@ -10,7 +10,8 @@ import { applySelection, needsFramingCheck } from '../server/selection.js';
 import { modelResult } from '../server/model.js';
 import {
   reviewGlare,
-  reviewStage,
+  reviewMotion,
+  possibleWindowPortrait,
   veilingGlare,
   reviewBacklight,
   possibleBacklight,
@@ -38,15 +39,18 @@ test('a distinct stage silhouette can keep the original score without erasing bl
   }
   const shot = selected();
   assert.equal(shot.suggested, 1);
-  const restored = await reviewStage(shot, shot, () => 'outline');
+  const restored = await reviewMotion(shot, shot, (topic) => {
+    assert.equal(topic, 'stage');
+    return 'outline';
+  });
   const facts = JSON.parse(restored.facts);
   assert.equal(restored.score, facts.stageCheck.previous.originalScore);
   assert.equal(restored.suggested, 0);
   assert.deepEqual(facts.issues, ['blur']);
   assert.equal(facts.scores.sharpness, 4);
-  assert.equal(await reviewStage(shot, restored, assert.fail), restored);
+  assert.equal(await reviewMotion(shot, restored, assert.fail), restored);
   for (const verdict of ['lit', 'haze', 'other']) {
-    const blurred = await reviewStage(shot, shot, () => verdict);
+    const blurred = await reviewMotion(shot, shot, () => verdict);
     assert.equal(blurred.score, 4.5);
     assert.equal(blurred.suggested, 1);
   }
@@ -56,7 +60,48 @@ test('a distinct stage silhouette can keep the original score without erasing bl
     selected({ scores: { ...raw.scores, sharpness: 2 } }),
     selected({ portrait: 'smear' }),
   ])
-    assert.equal(await reviewStage(input, input, assert.fail), input);
+    assert.equal(await reviewMotion(input, input, assert.fail), input);
+});
+
+test('partial animal movement needs a second distinct subject in focus', async () => {
+  const shot = (sharpness, issues = ['blur']) => {
+    const row = {
+      kind: 'photo',
+      ...modelResult(
+        {
+          category: 'animals',
+          extraTopics: [],
+          portrait: 'not_posed',
+          caption: 'Собаки в саду',
+          event: '',
+          privacy: 'public',
+          issues,
+          scores: { sharpness, lighting: 7, composition: 7, moment: 8 },
+        },
+        'photo',
+      ),
+    };
+    return {
+      ...row,
+      ...applySelection(row, { purpose: 'memory', setting: 'other', attire: 'ordinary' }, 'local'),
+    };
+  };
+  const input = shot(6);
+  assert.equal(input.suggested, 1);
+  for (const verdict of ['partial', 'soft', 'other']) {
+    const result = await reviewMotion(input, input, (topic) => {
+      assert.equal(topic, 'animalMotion');
+      return verdict;
+    });
+    const facts = JSON.parse(result.facts);
+    assert.deepEqual(facts.issues, ['blur']);
+    assert.equal(result.suggested, verdict === 'partial' ? 0 : 1);
+    assert.equal(result.score, facts.selection.original.score);
+    assert.equal(facts.scores.sharpness, verdict === 'partial' ? 6 : 3);
+    assert.equal(await reviewMotion(input, result, assert.fail), result);
+  }
+  for (const row of [shot(4), shot(6, ['blur', 'exposure']), { ...input, manual_private: 1 }])
+    assert.equal(await reviewMotion(row, row, assert.fail), row);
 });
 
 test('a sharp scene can retain a blur warning without receiving a portrait penalty', () => {
@@ -309,6 +354,59 @@ test('veiling glare requires lifted shadows with localized clipping, not a brigh
     [186, 17],
   ]) {
     assert.equal(await veilingGlare(await lightingSample(...sample)), false);
+  }
+});
+
+test('a small standing subject needs local contrast and a verified bright window', async () => {
+  async function sample(head, torso, right) {
+    const pixels = Buffer.alloc(400, 190);
+    for (let y = 0; y < 20; y++) pixels.fill(right, y * 20 + 11, y * 20 + 20);
+    for (let y = 7; y < 9; y++) pixels.fill(head, y * 20 + 9, y * 20 + 11);
+    for (let y = 9; y < 14; y++) pixels.fill(torso, y * 20 + 6, y * 20 + 14);
+    return sharp(pixels, { raw: { width: 20, height: 20, channels: 1 } })
+      .png()
+      .toBuffer();
+  }
+  const dim = await sample(80, 60, 185);
+  assert.ok(await possibleWindowPortrait(dim));
+  for (const image of [
+    await sample(145, 60, 185),
+    await sample(80, 155, 185),
+    await sample(80, 60, 125),
+  ])
+    assert.equal(await possibleWindowPortrait(image), false);
+  const facts = {
+    scores: { lighting: 7, sharpness: 8, composition: 7, moment: 7 },
+    pose: 'clear',
+    extraTopics: ['portraits'],
+    selection: { purpose: 'memory' },
+    issues: [],
+  };
+  const input = {
+    kind: 'photo',
+    private: 0,
+    category: 'travel',
+    label: 'Мужчина стоит у перил',
+    score: 7.5,
+    suggested: 0,
+    facts: JSON.stringify(facts),
+  };
+  for (const answer of ['glass', 'outdoor', 'other', 'wall']) {
+    const result = await reviewBacklight(input, input, dim, (topic) => {
+      assert.equal(topic, 'windowBackground');
+      return answer;
+    });
+    assert.deepEqual(JSON.parse(result.facts).issues, answer === 'glass' ? ['exposure'] : []);
+    assert.equal(result.suggested, 0);
+    assert.equal(await reviewBacklight(input, result, dim, assert.fail), result);
+  }
+  for (const variant of [
+    { manual_private: 1 },
+    { label: 'Мужчина сидит у окна' },
+    { kind: 'video' },
+  ]) {
+    const row = { ...input, ...variant };
+    assert.equal(await reviewBacklight(row, row, null, assert.fail), row);
   }
 });
 
