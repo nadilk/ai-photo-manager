@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { blockedMoments, reviewLens } from '../server/video-quality.js';
+import { blockedMoments, reviewLens, reviewDarkClip } from '../server/video-quality.js';
+import { sampleTimes } from '../server/media.js';
+import sharp from 'sharp';
 import { openDatabase, setSetting } from '../server/db.js';
 import { upgradeObservations } from '../server/upgrade-observations.js';
 import { refineTopics, commitTopicReview } from '../server/topic-review.js';
@@ -9,6 +11,79 @@ import { listPhotos } from '../server/catalog.js';
 import { reviewReason } from '../shared/library.js';
 
 const frames = { images: ['a', 'b', 'c', 'd'], times: [0.1, 1.2, 2.3, 3.4] };
+
+test('short videos avoid the audio-only tail and migration retries only incomplete samples', (t) => {
+  assert.deepEqual(sampleTimes(0.2), [0, 0.18]);
+  assert.deepEqual(sampleTimes(3.6), [0.18, 1.8, 3.24]);
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  setSetting(db, 'catalogRules', '25');
+  db.exec("INSERT INTO sources(path) VALUES('lib')");
+  const add =
+    db.prepare(`INSERT INTO photos(source_id,path,name,kind,size,modified,media_state,analysis_state,
+    facts,private,decision,duration,analysis_error) VALUES (1,?,'x','video',1,2,'ready',?,?,?,'keep',?,?)`);
+  const error = 'Не удалось получить кадры по длительности ролика.';
+  add.run('one', 'error', null, null, 0.03, error);
+  add.run('other', 'error', null, null, 0.03, 'another error');
+  add.run('long', 'error', null, null, 40, error);
+  add.run('missing', 'ready', JSON.stringify({ sampleTimes: [0.2, 2] }), 0, 4, null);
+  add.run('private', 'ready', JSON.stringify({ sampleTimes: [0.2, 2] }), 1, 4, null);
+  add.run('ok', 'ready', JSON.stringify({ sampleTimes: [0.2, 2, 3.6] }), 0, 4, null);
+  upgradeObservations(db);
+  const queued = db.prepare("SELECT * FROM photos WHERE analysis_state='retry' ORDER BY id").all();
+  assert.deepEqual(
+    queued.map((x) => x.path),
+    ['one', 'missing'],
+  );
+  assert.equal(queued[0].analysis_error, null);
+  assert.equal(queued[1].decision, 'keep');
+  assert.deepEqual(JSON.parse(queued[1].facts), { sampleTimes: [0.2, 2], pendingVideo: 1 });
+});
+
+test('an underexposed movie requires persistent darkness through the final sample', async () => {
+  const frame = async (background) =>
+    sharp({ create: { width: 96, height: 96, channels: 3, background } })
+      .png()
+      .toBuffer();
+  const dark = await frame('#030303'),
+    lit = await frame('#666666');
+  const row = {
+    kind: 'video',
+    private: 0,
+    duration: 3.6,
+    category: 'outdoors',
+    score: 5.4,
+    suggested: 0,
+    facts: JSON.stringify({
+      selection: { purpose: 'memory' },
+      scores: { sharpness: 4, lighting: 5 },
+      sampleTimes: frames.times,
+      issues: ['blur'],
+    }),
+  };
+  const all = { images: frames.times.map(() => dark.toString('base64')), times: frames.times };
+  const checked = await reviewDarkClip(row, row, dark, () => all);
+  assert.equal(checked.suggested, 1);
+  assert.equal(checked.score, 4.5);
+  assert.deepEqual(JSON.parse(checked.facts).issues, ['blur', 'exposure']);
+  assert.equal(await reviewDarkClip(row, checked, null, assert.fail), checked);
+  for (const sample of [
+    { ...all, images: all.images.with(-1, lit.toString('base64')) },
+    { ...all, times: [0, 0, 1, 3.5] },
+    { ...all, times: [0, 0.2, 1, 2] },
+  ])
+    assert.equal((await reviewDarkClip(row, row, dark, () => sample)).suggested, 0);
+  assert.equal((await reviewDarkClip(row, row, lit, assert.fail)).score, 5.4);
+  for (const patch of [
+    { private: 1 },
+    { kind: 'photo' },
+    { category: 'concerts' },
+    { suggested: 1 },
+  ]) {
+    const input = { ...row, ...patch };
+    assert.equal(await reviewDarkClip(input, input, null, assert.fail), input);
+  }
+});
 const verify = async (images) =>
   images.length > 1 || ['b', 'd'].includes(images[0]) ? 'blocked' : 'clear';
 

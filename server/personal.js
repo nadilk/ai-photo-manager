@@ -1,5 +1,12 @@
 import { getSetting, setSetting, transaction } from './db.js';
-import { dashboard, hasReadout, instrument, workoutDisplay, weighingScale } from './instruments.js';
+import {
+  dashboard,
+  hasReadout,
+  instrument,
+  pressureSensor,
+  workoutDisplay,
+  weighingScale,
+} from './instruments.js';
 
 export const promptKey = 'personalPrompt';
 const actions = ['default', 'keep', 'review'];
@@ -86,7 +93,7 @@ function needsGaugeCheck(row) {
   return (
     row.kind === 'photo' &&
     row.visibility === 0 &&
-    dashboard.test(row.label) &&
+    (dashboard.test(row.label) || pressureSensor.test(row.label)) &&
     !hasReadout(row.label)
   );
 }
@@ -102,14 +109,16 @@ function readoutHint(row) {
   return '';
 }
 
-export function revisitReadouts(db) {
+export function revisitReadouts(db, sensorsOnly = false) {
   if (!instrumentRule.test(getSetting(db, promptKey, ''))) return;
   const rows = db.prepare(
     "SELECT id,label,kind,coalesce(manual_private,private) AS visibility FROM photos WHERE personal='default' AND label IS NOT NULL AND coalesce(manual_private,private)=0",
   );
   const reset = db.prepare('UPDATE photos SET personal=NULL WHERE id=?');
-  for (const row of rows.all())
+  for (const row of rows.all()) {
+    if (sensorsOnly && !pressureSensor.test(row.label)) continue;
     if (hasReadout(row.label) || needsGaugeCheck(row)) reset.run(row.id);
+  }
 }
 
 function confirmRequest(model, prompt, row, hint, device) {

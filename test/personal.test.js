@@ -71,6 +71,29 @@ test('a measured readout can reach confirmation despite a shortlist miss, never 
   assert.ok(Object.values(unrelated).every((value) => value === 'default'));
 });
 
+test('a sensor caption can trigger a gauge check but a bare sensor is not a reading', async () => {
+  const photo = { kind: 'photo', visibility: 0, label: 'Датчик давления на трубе' };
+  const rows = [
+    photo,
+    { ...photo, label: 'Датчик температуры в упаковке' },
+    { ...photo, visibility: 1 },
+    { ...photo, kind: 'video' },
+  ];
+  const checked = [];
+  const answers = [{ matches: [] }, { action: 'review', evidence: 'Датчик давления' }];
+  const result = await matchPreferences(
+    'local',
+    { prompt: 'Показания приборов на удаление', rows },
+    async () => answers.shift(),
+    async (row) => {
+      checked.push(row);
+      return row === photo;
+    },
+  );
+  assert.deepEqual(checked, rows.slice(0, 2));
+  assert.deepEqual(Object.values(result), ['review', 'default', 'default', 'default']);
+});
+
 test('analog gauges need visual evidence and separate confirmation of the personal instruction', async () => {
   const photo = { kind: 'photo', label: 'Приборная панель автомобиля', visibility: 0 };
   const rows = [

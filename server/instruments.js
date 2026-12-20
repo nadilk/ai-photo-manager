@@ -3,6 +3,9 @@
 export const instrument =
   /велокомпьютер|(?:экран|дисплей|табло) (?:\S+ ){0,2}(?:тренаж[её]р|беговой дорожк|(?:электро)?(?:велосипед|самокат))/iu;
 export const dashboard = /приборн\S* панел|панел\S* приборов|спидометр|одометр|манометр|тахометр/iu;
+// A pressure sensor can be a dial, a bare electronic probe or a valve.
+// Its name is only a reason to inspect the image.
+export const pressureSensor = /(?:^|\s)датчик[а-яё]* (?:давления|температуры)(?![а-яё])/iu;
 const reading =
   /\d\s*(?:км|миль|мили|милю|к?калори[йяию]|ккал|мин\/км|уд\/мин|ватт|вт)(?![а-яё])/iu;
 

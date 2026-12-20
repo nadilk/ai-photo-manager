@@ -1,3 +1,68 @@
+import sharp from 'sharp';
+
+// A night scene can be intentional. Require a separate sharpness problem,
+// no clear subject tag and a uniformly dark sequence, not just a dark poster.
+export function needsDarkCheck(row, facts) {
+  return (
+    row.kind === 'video' &&
+    (row.manual_private ?? row.private) === 0 &&
+    !row.suggested &&
+    !facts.darkCheck &&
+    facts.selection?.purpose === 'memory' &&
+    facts.scores?.lighting <= 5 &&
+    facts.scores.sharpness <= 5 &&
+    facts.issues?.includes('blur') &&
+    !facts.issues.includes('exposure') &&
+    [row.category, ...(facts.extraTopics ?? [])].every((tag) =>
+      ['everyday', 'travel', 'outdoors'].includes(tag),
+    ) &&
+    facts.sampleTimes?.length >= 3
+  );
+}
+
+async function mostlyBlack(input) {
+  const grey = await sharp(input).resize(96, 96, { fit: 'fill' }).greyscale().raw().toBuffer();
+  let black = 0,
+    shadow = 0;
+  for (const value of grey) {
+    if (value <= 6) black++;
+    if (value <= 40) shadow++;
+  }
+  return black >= grey.length * 0.5 && shadow >= grey.length * 0.9;
+}
+
+export async function reviewDarkClip(photo, result, thumbnail, loadFrames) {
+  const facts = JSON.parse(result.facts);
+  const row = { ...photo, ...result };
+  if (!needsDarkCheck(row, facts)) return result;
+  const check = { darkFrames: 0 };
+  facts.darkCheck = check;
+  if (await mostlyBlack(thumbnail)) {
+    const { images, times } = await loadFrames();
+    if (
+      images.length >= 3 &&
+      images.length === times.length &&
+      row.duration > 0 &&
+      times[0] <= row.duration * 0.15 &&
+      times.at(-1) >= row.duration * 0.85 &&
+      times.every((t, i) => t >= 0 && t <= row.duration && (!i || times[i - 1] < t))
+    ) {
+      for (const image of images) {
+        if (!(await mostlyBlack(Buffer.from(image, 'base64')))) break;
+        check.darkFrames++;
+      }
+      if (check.darkFrames === images.length) {
+        check.originalLighting = facts.scores.lighting;
+        check.originalScore = result.score;
+        facts.scores.lighting = Math.min(3, facts.scores.lighting);
+        facts.issues.push('exposure');
+        result = { ...result, score: Math.min(4.5, result.score), suggested: 1 };
+      }
+    }
+  }
+  return { ...result, facts: JSON.stringify(facts) };
+}
+
 // Blur on a handheld portrait is sometimes a finger close to the lens.
 // Keep the common path cheap and leave an existing model diagnosis alone.
 export function needsLensCheck(row, facts) {

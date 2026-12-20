@@ -14,7 +14,7 @@ import {
   reviewScreenPortrait,
 } from './photo-quality.js';
 import { applySelection, needsScreenCheck } from './selection.js';
-import { needsLensCheck } from './video-quality.js';
+import { needsDarkCheck, needsLensCheck } from './video-quality.js';
 import { needsEyeCheck, faceBoxes } from './group-eyes.js';
 import { needsWorkoutCheck, weighingScale } from './instruments.js';
 
@@ -78,6 +78,32 @@ function observation(row, facts) {
     Boolean(pose && pose !== 'not_posed') &&
     [primary, ...extras].includes('celebrations');
   const pending = ambiguousTopics(topics, row.label, facts.topicChecks, isPublic, posedEvent);
+  // Tall text cards often contain stock photography. Do not infer a
+  // personal group or describe its members from the illustration alone.
+  if (
+    isPublic &&
+    row.kind === 'photo' &&
+    row.width > 0 &&
+    row.width <= 1080 &&
+    row.height >= row.width * 1.7 &&
+    pose === 'not_posed' &&
+    topics.includes('together') &&
+    !facts.topicChecks?.textCard &&
+    facts.scores?.moment <= 6
+  )
+    pending.unshift('textCard');
+  if (
+    isPublic &&
+    row.kind === 'photo' &&
+    topics[0] === 'tech' &&
+    !facts.topicChecks?.productDetail &&
+    pose === 'not_posed' &&
+    facts.issues?.includes('framing') &&
+    facts.scores?.composition <= 5 &&
+    (!facts.selection || facts.selection.purpose === 'memory') &&
+    /логотип|маркировк|этикетк|наклейк|фурнитур|креплени/iu.test(row.label)
+  )
+    pending.push('productDetail');
   if (
     isPublic &&
     row.kind === 'photo' &&
@@ -278,6 +304,7 @@ export function refreshTopics(db) {
       motionReviewFor(updated, facts) ||
       needsBacklightCheck(updated, facts) ||
       needsScreenCheck(updated, facts) ||
+      needsDarkCheck(updated, facts) ||
       needsLensCheck(updated, facts) ||
       needsEyeCheck(updated, facts, boxes)
     )
@@ -296,6 +323,7 @@ export async function refineTopics(row, check) {
     if (topic === 'wildlife' && facts.topicChecks.animals !== 'none') continue;
     const answer = await check(topic);
     facts.topicChecks[topic] = answer;
+    if (topic === 'textCard' && answer === 'card') break;
     if (topic === 'wildlife') {
       facts.topicChecks.previousAnimalCheck = facts.topicChecks.animals;
       facts.topicChecks.animals = answer === 'wildlife' ? 'other_animal' : 'none';
@@ -328,13 +356,17 @@ export async function refineTopics(row, check) {
     label = 'Средство для уборки или мытья посуды';
   }
   const result = { ...row, label, category };
+  if (facts.topicChecks.textCard === 'card') {
+    facts.observedLabel ??= label;
+    result.label = 'Иллюстрация с текстом';
+  }
   reviewScreenPortrait(result, facts);
   result.facts = JSON.stringify(facts);
   // A fresh analysis runs selection after this pass. Replay the same
   // policy on cached observations without replacing a stronger penalty.
   const selection = facts.selection;
   if (
-    facts.topicChecks.surface === 'fragment' &&
+    (facts.topicChecks.surface === 'fragment' || facts.topicChecks.productDetail === 'detail') &&
     selection?.purpose === 'memory' &&
     selection.original &&
     !row.truncated

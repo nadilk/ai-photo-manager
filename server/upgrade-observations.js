@@ -37,14 +37,24 @@ function replayPortrait(row, facts, selection) {
 export function upgradeObservations(db) {
   const key = 'catalogRules';
   const version = getSetting(db, key);
-  if (Number(version) >= 25) return;
+  if (Number(version) >= 26) return;
   if (!version || Number(version) < 2) upgradeSelection(db, version);
   transaction(db, () => {
     if (Number(version) < 16) restoreSceneScores(db);
     refreshTopics(db);
     if (Number(version) < 15) restoreExhibits(db);
-    if (Number(version) < 8) revisitReadouts(db);
-    setSetting(db, key, '25');
+    revisitReadouts(db, Number(version) >= 8);
+    // Retry only sampling failures and public short clips missing their
+    // ending. Retain all previous observations until a new analysis succeeds.
+    db.exec(`UPDATE photos SET analysis_state='retry',analysis_error=NULL
+       WHERE kind='video' AND media_state='ready' AND duration>0 AND duration<1
+       AND analysis_state='error' AND analysis_error='Не удалось получить кадры по длительности ролика.';
+      UPDATE photos SET analysis_state='retry',facts=json_set(facts,'$.pendingVideo',1)
+       WHERE kind='video' AND media_state='ready' AND duration>0 AND duration<8
+       AND coalesce(manual_private,private)=0 AND (analysis_state='ready' OR
+          (analysis_state='retry' AND json_extract(facts,'$.pendingTopics')=1))
+       AND json_extract(facts,'$.sampleTimes[#-1]') < duration*0.85;`);
+    setSetting(db, key, '26');
   });
 }
 

@@ -40,6 +40,7 @@ export function temporaryPurpose(purpose) {
 }
 
 export function resolvePurpose(photo, observed, facts = {}) {
+  if (observed === 'memory' && facts.topicChecks?.productDetail === 'detail') return 'inspection';
   if (observed === 'memory' && facts.topicChecks?.surface === 'fragment') return 'fragment';
   if (
     observed === 'record' &&

@@ -88,7 +88,11 @@ async function detailDensity(input) {
 
 export function sampleTimes(duration) {
   if (!duration) return [0, 2, 10, 30];
-  const count = duration < 1 ? 2 : duration < 8 ? 3 : duration < 30 ? 4 : duration < 90 ? 6 : 8;
+  // A one-frame movie has no timestamp after zero. In short clips the
+  // audio track can also extend past the last decodable video frame.
+  if (duration < 1) return [...new Set([0, Number((duration * 0.9).toFixed(3))])];
+  if (duration < 8) return [0.05, 0.5, 0.9].map((f) => Number((duration * f).toFixed(3)));
+  const count = duration < 30 ? 4 : duration < 90 ? 6 : 8;
   return Array.from({ length: count }, (_, i) =>
     Number((duration * (0.05 + (0.9 * i) / (count - 1))).toFixed(3)),
   );
@@ -247,6 +251,17 @@ export async function sampleVideo(photo, ffmpeg, signal) {
       images.push(frame.toString('base64'));
       times.push(t);
     } else if (!photo.duration) break;
+  }
+  // Container duration may be rounded up or include an audio tail. Keep
+  // the actual seek time and never substitute a copy of an earlier frame.
+  if (photo.duration >= 0.1 && times.at(-1) < photo.duration * 0.85) {
+    signal.throwIfAborted();
+    const t = Math.ceil(photo.duration * 850) / 1000;
+    const frame = await videoFrame(ffmpeg, photo.path, t, color, 448);
+    if (frame) {
+      images.push(frame.toString('base64'));
+      times.push(t);
+    }
   }
   if (!images.length || (photo.duration && times.length < 2 && photo.duration > 1))
     throw new Error('Не удалось получить кадры по длительности ролика.');

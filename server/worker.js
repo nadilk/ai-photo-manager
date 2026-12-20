@@ -27,7 +27,7 @@ import {
 import { upgradeObservations } from './upgrade-observations.js';
 import { commitTopicReview, refineTopics, videoGroup } from './topic-review.js';
 import { possibleTaskbar, reviewBacklight, reviewGlare, reviewMotion } from './photo-quality.js';
-import { reviewLens } from './video-quality.js';
+import { reviewDarkClip, reviewLens } from './video-quality.js';
 import { faceBoxes, photoBoxes, groupCrops, reviewEyes } from './group-eyes.js';
 import { soloCrops } from './eye-shape.js';
 import { preferenceQueue } from './personal.js';
@@ -376,6 +376,9 @@ const analysisError = db.prepare(`
   UPDATE photos SET analysis_state='error', analysis_error=?
   WHERE id=? AND modified=? AND size=? AND present=1 AND available=1
 `);
+const retainVideo = db.prepare(`UPDATE photos SET analysis_state='ready',
+    facts=json_remove(facts,'$.pendingVideo','$.pendingTopics')
+    WHERE id=? AND modified=? AND size=? AND facts=? AND analysis_state='retry'`);
 
 function watchModel() {
   monitor?.stop();
@@ -461,8 +464,8 @@ async function analyze() {
         }
         const start = Date.now();
         personalBatches = 0;
-        const topicsOnly =
-          photo.analysis_state === 'retry' && JSON.parse(photo.facts)?.pendingTopics;
+        const retry = photo.analysis_state === 'retry' && JSON.parse(photo.facts);
+        const topicsOnly = retry?.pendingTopics && !retry?.pendingVideo;
         const result = await assessPhoto(photo, name, controller.signal, topicsOnly);
         controller.signal.throwIfAborted();
         if (status.modelProblem) publish({ modelProblem: null });
@@ -506,6 +509,11 @@ async function analyze() {
         if (photo.batch) {
           nextPersonalCheck = Date.now() + 60000;
           publish({ personalIssue: true });
+          continue;
+        }
+        if (photo.analysis_state === 'retry' && JSON.parse(photo.facts)?.pendingVideo) {
+          retainVideo.run(photo.id, photo.modified, photo.size, photo.facts);
+          console.warn('Повторный анализ видео', photo.id, error.message);
           continue;
         }
         analysisError.run(error.message.slice(0, 200), photo.id, photo.modified, photo.size);
@@ -572,12 +580,16 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
     return images;
   }
   if (!photo.facts || (!topicsOnly && photo.kind === 'video')) await loadImages();
-  const initial = photo.facts
-    ? photo
-    : await withRetry(
-        (retry) => modelService.analyze(name, images, photo.kind, signal, retry),
-        signal,
-      );
+  const resampling = frames && JSON.parse(photo.facts)?.pendingVideo;
+  if (resampling && frames.times.at(-1) < photo.duration * 0.85)
+    throw new Error('Конец ролика недоступен, сохранена исходная оценка.');
+  const initial =
+    photo.facts && !resampling
+      ? photo
+      : await withRetry(
+          (retry) => modelService.analyze(name, images, photo.kind, signal, retry),
+          signal,
+        );
   const thumbnail = path.join(previews, previewKey(photo) + '.webp');
   const thumb = topicsOnly || frames ? null : await readFile(thumbnail);
   const base = await refineTopics(
@@ -669,14 +681,13 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
           signal,
         );
       });
-      return await reviewLens(
-        photo,
-        result,
-        async () => {
-          await loadImages();
-          return frames;
-        },
-        (samples) => withRetry(() => modelService.checkLens(name, samples, signal), signal),
+      const loadFrames = async () => {
+        await loadImages();
+        return frames;
+      };
+      result = await reviewDarkClip(photo, result, thumbnail, loadFrames);
+      return await reviewLens(photo, result, loadFrames, (samples) =>
+        withRetry(() => modelService.checkLens(name, samples, signal), signal),
       );
     } catch (error) {
       signal.throwIfAborted();
@@ -731,7 +742,7 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
   return reviewQuality({
     label: base.label,
     category: base.category,
-    analysis_model: photo.analysis_model ?? name,
+    analysis_model: resampling ? name : (photo.analysis_model ?? name),
     ...selected,
   });
 }

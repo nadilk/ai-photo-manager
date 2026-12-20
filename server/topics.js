@@ -80,6 +80,7 @@ function livePerformance(label) {
   if (/билет|афиш|плакат|реклам|трансляци|по телевизору|на экране|пустая сцена/iu.test(label))
     return false;
   return (
+    /концертн[а-яё]+ площадк[а-яё]* с живой музыкой/iu.test(label) ||
     /(?:^|\s)концерт(?:а|е|у|ом|ы|ов)?(?![а-яё])/iu.test(label) ||
     (/(?:сцене|сценическ|концертн|под [а-яё]+ светом)/iu.test(label) &&
       /музыкант|исполнитель|певец|певиц|по[её]т|выступа|выступлени|игра[ею]т|артист/iu.test(label))
@@ -128,6 +129,7 @@ export function parkedVehicleCandidate(label) {
 }
 
 export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
+  if (checks.textCard === 'card') return ['screens'];
   if (checks.equipmentPortrait === 'portrait') return ['portraits'];
   if (checks.screenPortrait === 'clearFace' || checks.screenPortrait === 'softFace')
     return ['portraits'];
@@ -230,6 +232,8 @@ export function ambiguousTopics(topics, label, checks = {}, isPublic = false, po
 
 export function needsSceneryCheck(primary, extras, topics, label, checks = {}) {
   if (checks.scenery || checks.outdoors) return false;
+  if (primary === 'outdoors' && /на открытом воздухе/iu.test(label) && !landscape.test(label))
+    return topics.includes('outdoors');
   // A waterfall in a swimming pool may be a shower or an artificial jet.
   // Retain explicit independent scenery, otherwise verify the surroundings.
   if (topics.includes('outdoors') && /бассейн/iu.test(label))
@@ -260,7 +264,11 @@ function inferTopics(category, label, extra, pose, checks) {
     main = 'concerts';
   // Distinguish the medium from the scene it depicts. A photographed photo
   // can retain a clearly identified animal, but film characters are not portraits.
-  if (main === 'screens' || screen.test(label)) {
+  const screenText =
+    main === 'tech' &&
+    tags.has('screens') &&
+    /(?:надпись|текст)[^.!?]{0,120}на экране|на экране[^.!?]{0,80}(?:надпись|текст)/iu.test(label);
+  if (main === 'screens' || screen.test(label) || screenText) {
     // A measured result on a physical device is also useful under hardware.
     if (hasReadout(label) && !/скриншот|снимок экрана|в игре|приложени|симулятор/iu.test(label))
       return ['screens', 'tech'];
@@ -293,11 +301,14 @@ function inferTopics(category, label, extra, pose, checks) {
   // scenery. A separate forest, lake or urban park remains valid evidence.
   const withoutPlayArea = label.replace(playArea, ' ');
   const surroundings = withoutPlayArea.replace(amusementVenue, ' ');
-  if (/бассейн/iu.test(label) && checks.scenery === 'incidental') {
+  if (/бассейн|на открытом воздухе/iu.test(label) && checks.scenery === 'incidental') {
     if (main === 'outdoors') main = 'everyday';
     tags.delete('outdoors');
   }
-  const scenery = landscape.test(surroundings) || checks.scenery === 'landscape';
+  const blossom =
+    /цветущ[а-яё]+ (?:куст|дерев|сад|клумб)/iu.test(surroundings) &&
+    !/искусствен|декораци|фотозон|рисун|принт|в горшке/iu.test(label);
+  const scenery = landscape.test(surroundings) || blossom || checks.scenery === 'landscape';
   const furnishedRoom = !scenery && room.test(label);
   if (!scenery) {
     tags.delete('outdoors');

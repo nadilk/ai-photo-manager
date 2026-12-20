@@ -25,6 +25,91 @@ function card(label, category, ...extraTopics) {
 
 const topics = (row) => [row.category, ...JSON.parse(row.facts).extraTopics];
 
+test('a captioned illustration does not establish a personal relationship', async () => {
+  const base = card('Мужчина с женщиной в спальне', 'everyday');
+  const row = {
+    ...base,
+    kind: 'photo',
+    private: 0,
+    width: 640,
+    height: 1280,
+    facts: JSON.stringify({ ...JSON.parse(base.facts), scores: { moment: 4 } }),
+  };
+  const result = await refineTopics(row, (key) => {
+    assert.equal(key, 'textCard');
+    return 'card';
+  });
+  assert.deepEqual(topics(result), ['screens']);
+  assert.equal(JSON.parse(result.facts).observedLabel, row.label);
+  assert.equal(result.label, 'Иллюстрация с текстом');
+  assert.equal(await refineTopics(result, assert.fail), result);
+  const photo = await refineTopics(row, () => 'photo');
+  assert.deepEqual(topics(photo), ['together']);
+  assert.equal(photo.label, row.label);
+  for (const patch of [{ manual_private: 1 }, { width: 1920 }])
+    await refineTopics({ ...row, ...patch }, assert.fail);
+  await refineTopics({ ...row, kind: 'video' }, (key) => {
+    assert.equal(key, 'portraits');
+    return 'unconfirmed';
+  });
+});
+
+test('a furniture detail needs visual evidence before suggesting review on fresh and cached results', async () => {
+  const base = card('Фрагмент кресла с маркировкой', 'tech');
+  const row = {
+    ...base,
+    kind: 'photo',
+    private: 0,
+    score: 6,
+    suggested: 0,
+    facts: JSON.stringify({
+      ...JSON.parse(base.facts),
+      privacy: 'public',
+      issues: ['framing'],
+      scores: { composition: 5 },
+    }),
+  };
+  const observation = { attire: 'ordinary', setting: 'other', purpose: 'memory' };
+  const cached = { ...row, ...applySelection(row, observation, 'local') };
+  const verify = (key) => {
+    assert.equal(key, 'productDetail');
+    return 'detail';
+  };
+  const selected = applySelection(await refineTopics(row, verify), observation, 'local');
+  const replay = await refineTopics(cached, verify);
+  assert.equal(replay.score, 3.5);
+  assert.equal(replay.suggested, 1);
+  assert.equal(replay.score, selected.score);
+  assert.equal(JSON.parse(replay.facts).selection.observedPurpose, 'memory');
+  assert.equal(JSON.parse(replay.facts).selection.purpose, 'inspection');
+  assert.equal((await refineTopics(cached, () => 'memory')).suggested, 0);
+  await refineTopics({ ...row, private: 1 }, assert.fail);
+});
+
+test('a flowering shrub supports a nature tag but an open air venue needs visible scenery', async () => {
+  assert.deepEqual(topicsFor('portraits', 'Портрет на фоне цветущего куста', ['outdoors']), [
+    'portraits',
+    'outdoors',
+  ]);
+  assert.deepEqual(
+    topicsFor('portraits', 'Портрет с искусственным цветущим деревом', ['outdoors']),
+    ['portraits'],
+  );
+  const input = { ...card('Люди на открытом воздухе', 'outdoors'), kind: 'video', private: 0 };
+  const result = await refineTopics(input, (key) => {
+    assert.equal(key, 'scenery');
+    return 'incidental';
+  });
+  assert.deepEqual(topics(result), ['everyday']);
+  assert.deepEqual(topics(await refineTopics(input, () => 'landscape')), ['outdoors']);
+  await refineTopics({ ...input, label: 'Люди на открытом воздухе в лесу' }, assert.fail);
+  assert.deepEqual(topicsFor('celebrations', 'Концертная площадка с живой музыкой и публикой'), [
+    'concerts',
+  ]);
+  assert.deepEqual(topicsFor('tech', 'Ноутбук с надписью на экране', ['screens']), ['screens']);
+  assert.deepEqual(topicsFor('tech', 'Ноутбук с надписью на крышке', ['screens']), ['tech']);
+});
+
 test('a parked car requires visual confirmation before replacing city and scenery tags', async () => {
   const row = {
     ...card('Автомобиль припаркован у дороги под деревьями', 'travel', 'outdoors'),

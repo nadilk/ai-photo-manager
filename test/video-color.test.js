@@ -26,6 +26,52 @@ test('only the selected stream and explicit HDR transfer function trigger tone m
 });
 
 const ffmpeg = process.env.FFMPEG_PATH || path.resolve('data/tools/ffmpeg.exe');
+for (const [rate, count, expected] of [
+  [30, 1, [0]],
+  [5, 7, [0.07, 0.7, 1.19]],
+])
+  test(
+    `sampling ${count} frames at ${rate} fps uses available timestamps, including short tails`,
+    { skip: !existsSync(ffmpeg) },
+    async (t) => {
+      const root = await mkdtemp(path.join(tmpdir(), 'single-video-'));
+      t.after(() => rm(root, { recursive: true, force: true }));
+      const file = path.join(root, 'still.mkv');
+      execFileSync(
+        ffmpeg,
+        [
+          '-loglevel',
+          'error',
+          '-f',
+          'lavfi',
+          '-i',
+          'testsrc2=size=128x96:rate=' + rate,
+          '-frames:v',
+          String(count),
+          '-c:v',
+          'ffv1',
+          file,
+        ],
+        { windowsHide: true },
+      );
+      const { size, mtimeMs } = await stat(file);
+      const photo = {
+        id: 1,
+        path: file,
+        root,
+        kind: 'video',
+        name: 'still.mkv',
+        size,
+        modified: Math.trunc(mtimeMs),
+      };
+      const info = await prepareMedia(photo, { ffmpeg, previews: root });
+      assert.ok(Math.abs(info.duration - count / rate) < 0.01);
+      const frames = await sampleVideo({ ...photo, ...info }, ffmpeg, new AbortController().signal);
+      assert.deepEqual(frames.times, expected);
+      assert.equal(frames.images.length, expected.length);
+    },
+  );
+
 for (const [color, transfer] of [
   ['pq', 'smpte2084'],
   ['hlg', 'arib-std-b67'],
