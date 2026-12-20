@@ -3,10 +3,16 @@ import {
   animalProductOnly,
   needsGroupCheck,
   needsSceneryCheck,
+  parkedVehicleCandidate,
   topicsFor,
   wildlifeCandidate,
 } from './topics.js';
-import { needsBacklightCheck, needsGlareCheck, needsStageCheck } from './photo-quality.js';
+import {
+  needsBacklightCheck,
+  needsGlareCheck,
+  needsStageCheck,
+  reviewScreenPortrait,
+} from './photo-quality.js';
 import { applySelection, needsScreenCheck } from './selection.js';
 import { needsLensCheck } from './video-quality.js';
 import { needsGroupEyes } from './group-eyes.js';
@@ -65,6 +71,26 @@ function observation(row, facts) {
     Boolean(pose && pose !== 'not_posed') &&
     [primary, ...extras].includes('celebrations');
   const pending = ambiguousTopics(topics, row.label, facts.topicChecks, isPublic, posedEvent);
+  if (
+    isPublic &&
+    row.kind === 'photo' &&
+    !facts.topicChecks?.parkedVehicle &&
+    topics.every((topic) => ['travel', 'outdoors', 'everyday'].includes(topic)) &&
+    parkedVehicleCandidate(row.label)
+  )
+    pending.push('parkedVehicle');
+  // A TV can be behind the sitter, while the faces of a film or an avatar
+  // are inside the screen. A portrait tag alone doesn't distinguish these.
+  if (
+    isPublic &&
+    row.kind === 'photo' &&
+    topics[0] === 'screens' &&
+    !facts.topicChecks?.screenPortrait &&
+    !pending.includes('medium') &&
+    ([primary, ...extras].includes('portraits') ||
+      /смотрит на экран|у экрана|(?:перед|на фоне) (?:экран|монитор|телевизор)/iu.test(row.label))
+  )
+    pending.push('screenPortrait');
   // A phone browser may display a useful document. Preserve both the content
   // and the medium. Dimensions only bound the cost of the status-bar check.
   if (
@@ -282,7 +308,9 @@ export async function refineTopics(row, check) {
     facts.observedLabel ??= label;
     label = 'Средство для уборки или мытья посуды';
   }
-  const result = { ...row, label, category, facts: JSON.stringify(facts) };
+  const result = { ...row, label, category };
+  reviewScreenPortrait(result, facts);
+  result.facts = JSON.stringify(facts);
   // A fresh analysis runs selection after this pass. Replay the same
   // policy on cached observations without replacing a stronger penalty.
   const selection = facts.selection;

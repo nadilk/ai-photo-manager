@@ -109,7 +109,22 @@ export function mentionsPeople(label) {
   return Boolean(label?.match(humanRole) || pluralPeople.test(label) || gathering.test(label));
 }
 
+// A singular, stationary vehicle may be the subject. A road trip, traffic
+// or a row of parked cars in a city view is not enough to trigger a check.
+export function parkedVehicleCandidate(label) {
+  return (
+    /(?:^|\s)(?:автомобиль|машина|пикап|джип|внедорожник|седан|кроссовер|грузовик|легковушка|микроавтобус|фургон|кабриолет|спорткар|лимузин)(?![а-яё])/iu.test(
+      label,
+    ) &&
+    /(?:^|\s)(?:припаркован(?:а|ный|ная)?|на (?:парковке|стоянке))(?![а-яё])/iu.test(label) &&
+    !/музе[йяеюи]|экспонат|игруш|макет|парковке стоят|стоят на парковке/iu.test(label)
+  );
+}
+
 export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
+  if (checks.screenPortrait === 'clearFace' || checks.screenPortrait === 'softFace')
+    return ['portraits'];
+  if (checks.parkedVehicle === 'vehicle') return ['tech'];
   if (checks.meal === 'meal') return ['food'];
   if (checks.mobile === 'mobile') return ['documents', 'screens'];
   if (checks.surface === 'fragment') return ['everyday'];

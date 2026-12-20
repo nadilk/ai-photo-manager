@@ -1,20 +1,54 @@
 import sharp from 'sharp';
 import { mentionsPeople } from './topics.js';
 
-export function needsStageCheck(row, facts) {
-  const scores = facts.portrait?.originalScores;
+// Only reconsider a model-only blur cap. Measured focus, blinking, exposure
+// or a second defect are independent evidence and must remain in force.
+function modelBlurOnly(row, facts) {
   return (
     row.kind === 'photo' &&
     (row.manual_private ?? row.private) === 0 &&
-    row.category === 'concerts' &&
-    !facts.stageCheck &&
-    facts.selection?.purpose === 'memory' &&
-    facts.selection.original &&
+    !row.truncated &&
     facts.pose === 'not_posed' &&
     facts.portrait?.source === 'model' &&
     Number.isFinite(facts.portrait.originalScore) &&
     facts.issues?.length === 1 &&
-    facts.issues[0] === 'blur' &&
+    facts.issues[0] === 'blur'
+  );
+}
+
+function restoreModelBlur(result, facts) {
+  const { originalScore, originalScores } = facts.portrait;
+  delete facts.portrait;
+  facts.scores = originalScores;
+  const restored = { score: originalScore, suggested: 0 };
+  if (facts.selection?.original) Object.assign(facts.selection.original, restored);
+  Object.assign(result, restored);
+}
+
+// During initial analysis this runs before selection. On replay the cached
+// purpose must still be a memory. A clear foreground eye can contradict blur
+// of the background display, but cannot rescue an independently poor score.
+export function reviewScreenPortrait(result, facts) {
+  if (
+    facts.topicChecks.screenPortrait !== 'clearFace' ||
+    !modelBlurOnly(result, facts) ||
+    facts.portrait.originalSuggested !== 0 ||
+    !(facts.portrait.originalScores?.sharpness >= 6) ||
+    (facts.selection && facts.selection.purpose !== 'memory')
+  )
+    return;
+  facts.screenPortraitCap = facts.portrait;
+  restoreModelBlur(result, facts);
+}
+
+export function needsStageCheck(row, facts) {
+  const scores = facts.portrait?.originalScores;
+  return (
+    row.category === 'concerts' &&
+    !facts.stageCheck &&
+    facts.selection?.purpose === 'memory' &&
+    facts.selection.original &&
+    modelBlurOnly(row, facts) &&
     scores?.sharpness >= 4 &&
     scores.composition >= 6 &&
     scores.moment >= 7
@@ -31,11 +65,8 @@ export async function reviewStage(photo, result, verify) {
   facts.stageCheck = { answer };
   if (answer === 'outline') {
     facts.stageCheck.previous = facts.portrait;
-    const { originalScore, originalScores } = facts.portrait;
-    delete facts.portrait;
-    facts.scores = originalScores;
-    Object.assign(facts.selection.original, { score: originalScore, suggested: 0 });
-    result = { ...result, score: originalScore, suggested: 0 };
+    result = { ...result };
+    restoreModelBlur(result, facts);
   }
   return { ...result, facts: JSON.stringify(facts) };
 }

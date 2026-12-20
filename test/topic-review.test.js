@@ -25,6 +25,89 @@ function card(label, category, ...extraTopics) {
 
 const topics = (row) => [row.category, ...JSON.parse(row.facts).extraTopics];
 
+test('a parked car requires visual confirmation before replacing city and scenery tags', async () => {
+  const row = {
+    ...card('Автомобиль припаркован у дороги под деревьями', 'travel', 'outdoors'),
+    kind: 'photo',
+    private: 0,
+  };
+  for (const answer of ['vehicle', 'street', 'other']) {
+    const checked = await refineTopics(row, (key) => {
+      assert.equal(key, 'parkedVehicle');
+      return answer;
+    });
+    assert.deepEqual(topics(checked), answer === 'vehicle' ? ['tech'] : ['travel', 'outdoors']);
+    assert.deepEqual(JSON.parse(checked.facts).observedTopics, ['travel', 'outdoors']);
+    assert.equal(await refineTopics(checked, assert.fail), checked);
+  }
+  for (const patch of [
+    { manual_private: 1 },
+    { kind: 'video' },
+    { label: 'Улица с припаркованными автомобилями' },
+    { label: 'Автомобиль едет по дороге в горах' },
+    { label: 'Игрушечная машина на парковке' },
+    { label: 'Седан на парковке у музея' },
+    { label: 'Пара на парковке, рядом автомобиль' },
+  ]) {
+    const input = { ...row, ...patch };
+    assert.equal(await refineTopics(input, assert.fail), input);
+  }
+});
+
+test('a real foreground portrait is distinct from faces shown on a display', async () => {
+  const photo = {
+    kind: 'photo',
+    ...modelResult(
+      {
+        category: 'screens',
+        extraTopics: ['portraits'],
+        caption: 'Человек смотрит на экран',
+        portrait: 'not_posed',
+        event: '',
+        privacy: 'public',
+        issues: ['blur'],
+        scores: { sharpness: 6, lighting: 7, composition: 8, moment: 7 },
+      },
+      'photo',
+    ),
+  };
+  assert.equal(photo.suggested, 1);
+  for (const answer of ['clearFace', 'softFace', 'screen', 'other']) {
+    const result = await refineTopics(photo, (key) => {
+      assert.equal(key, 'screenPortrait');
+      return answer;
+    });
+    assert.deepEqual(topics(result), [answer.endsWith('Face') ? 'portraits' : 'screens']);
+    assert.equal(result.suggested, answer === 'clearFace' ? 0 : 1);
+    assert.equal(await refineTopics(result, assert.fail), result);
+  }
+  await refineTopics({ ...photo, private: 1 }, assert.fail);
+  const selected = applySelection(
+    photo,
+    { attire: 'ordinary', setting: 'other', purpose: 'memory' },
+    'local',
+  );
+  const cached = { ...photo, ...selected };
+  const fixed = await refineTopics(cached, () => 'clearFace');
+  const facts = JSON.parse(fixed.facts);
+  assert.equal(fixed.score, facts.screenPortraitCap.originalScore);
+  assert.equal(fixed.score, facts.selection.original.score);
+  assert.equal(facts.selection.original.suggested, 0);
+  assert.deepEqual(facts.issues, ['blur']);
+  assert.deepEqual(facts.observedTopics, ['screens', 'portraits']);
+  for (const patch of [
+    { issues: ['blur', 'exposure'] },
+    { portrait: { ...facts.screenPortraitCap, source: 'focus' } },
+    { portrait: { ...facts.screenPortraitCap, originalSuggested: 1 } },
+    { selection: { ...facts.selection, purpose: 'inspection' } },
+  ]) {
+    const input = { ...cached, facts: JSON.stringify({ ...JSON.parse(cached.facts), ...patch }) };
+    const result = await refineTopics(input, () => 'clearFace');
+    assert.equal(result.suggested, 1);
+    assert.equal(result.score, input.score);
+  }
+});
+
 test('a phone screenshot can also be a useful document, with independent edge evidence', async () => {
   const row = {
     ...card('Страница с реквизитами', 'documents'),
