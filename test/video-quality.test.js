@@ -4,10 +4,101 @@ import { blockedMoments, reviewLens } from '../server/video-quality.js';
 import { openDatabase, setSetting } from '../server/db.js';
 import { upgradeObservations } from '../server/upgrade-observations.js';
 import { refineTopics, commitTopicReview } from '../server/topic-review.js';
+import { applySelection, reviewScreenClip } from '../server/selection.js';
+import { listPhotos } from '../server/catalog.js';
+import { reviewReason } from '../shared/library.js';
 
 const frames = { images: ['a', 'b', 'c', 'd'], times: [0.1, 1.2, 2.3, 3.4] };
 const verify = async (images) =>
   images.length > 1 || ['b', 'd'].includes(images[0]) ? 'blocked' : 'clear';
+
+function screenClip(overrides = {}) {
+  const row = {
+    kind: 'video',
+    category: 'screens',
+    label: 'Экран компьютера с окном программы',
+    score: 7,
+    suggested: 0,
+    ...overrides,
+    facts: JSON.stringify({
+      privacy: 'public',
+      observedTopics: ['screens', 'tech'],
+      extraTopics: [],
+      sampleTimes: frames.times,
+      scores: { sharpness: 6 },
+      issues: ['blur'],
+    }),
+  };
+  const input = { attire: 'ordinary', setting: 'other', purpose: 'record' };
+  return { ...row, ...applySelection(row, input, 'local') };
+}
+
+test('blurred monitor clips need positive log evidence and preserve contrary evidence', async () => {
+  const row = screenClip();
+  for (const answer of ['chat', 'page', 'code', 'other']) {
+    const checked = await reviewScreenClip(row, row, () => answer);
+    assert.equal(checked.score, row.score);
+    assert.equal(checked.suggested, 0);
+    assert.equal(JSON.parse(checked.facts).selection.purpose, 'record');
+    assert.equal(await reviewScreenClip(row, checked, assert.fail), checked);
+  }
+  const alter = (changes) => JSON.stringify({ ...JSON.parse(row.facts), ...changes });
+  for (const change of [
+    { private: 1 },
+    { manual_private: 1 },
+    { kind: 'photo' },
+    { category: 'documents' },
+    { label: 'Транзакция в банковском приложении' },
+    { label: 'Открытый чат' },
+    { facts: alter({ issues: [] }) },
+    { facts: alter({ observedTopics: ['screens', 'tech', 'documents'] }) },
+    { facts: alter({ observedTopics: ['screens'] }) },
+    { facts: alter({ selection: { purpose: 'memory' } }) },
+  ]) {
+    const input = { ...row, ...change };
+    assert.equal(await reviewScreenClip(input, input, assert.fail), input);
+  }
+  const low = screenClip({ score: 2 });
+  assert.equal((await reviewScreenClip(low, low, () => 'log')).score, 2);
+});
+
+test('screen recheck keeps the original observation, applies to review only and respects keep', async (t) => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  setSetting(db, 'catalogRules', '19');
+  db.exec("INSERT INTO sources(path) VALUES('library')");
+  const row = screenClip();
+  db.prepare(
+    `INSERT INTO photos(source_id,path,name,kind,size,modified,media_state,analysis_state,
+      label,category,topics,facts,private,decision,personal,score)
+    SELECT 1,key,key,'video',1,2,'ready','ready',?,'screens','["screens"]',?,key=2,value,'default',7
+    FROM json_each('[null,"keep",null]')`,
+  ).run(row.label, row.facts);
+  upgradeObservations(db);
+  const queued = db.prepare("SELECT * FROM photos WHERE analysis_state='retry' ORDER BY id").all();
+  assert.deepEqual(
+    queued.map((x) => x.id),
+    [1, 2],
+  );
+  for (const before of queued) {
+    const base = await refineTopics(before, assert.fail);
+    const checked = await reviewScreenClip(before, base, () => 'log');
+    assert.equal(commitTopicReview(db, before, checked), 1);
+    const facts = JSON.parse(checked.facts);
+    assert.equal(facts.selection.observedPurpose, 'record');
+    assert.equal(facts.selection.original.score, 7);
+    assert.deepEqual(facts.sampleTimes, frames.times);
+    assert.equal(checked.score, 3.5);
+    assert.equal(await reviewScreenClip(before, checked, assert.fail), checked);
+  }
+  const items = listPhotos(db, { scope: 'review', reason: 'utility' }).items;
+  assert.deepEqual(
+    items.map((item) => item.id),
+    [1],
+  );
+  assert.equal(reviewReason(items[0]), 'Журнал программы');
+  assert.equal(db.prepare('SELECT decision FROM photos WHERE id=2').get().decision, 'keep');
+});
 
 test('a lens warning needs two isolated confirmations at different times', async () => {
   assert.deepEqual(await blockedMoments(frames, verify), [1.2, 3.4]);

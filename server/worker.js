@@ -21,6 +21,7 @@ import {
   needsAttireCheck,
   needsPurposeCheck,
   needsFramingCheck,
+  reviewScreenClip,
   temporaryPurpose,
 } from './selection.js';
 import { upgradeObservations } from './upgrade-observations.js';
@@ -647,6 +648,13 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
       }
     }
     try {
+      result = await reviewScreenClip(photo, result, async () => {
+        const samples = await loadImages();
+        return withRetry(
+          () => modelService.checkTopic(name, samples, signal, 'screenContent'),
+          signal,
+        );
+      });
       return await reviewLens(
         photo,
         result,
@@ -659,7 +667,7 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
     } catch (error) {
       signal.throwIfAborted();
       if (error instanceof ModelUnavailable) throw error;
-      console.warn('Проверка объектива', photo.id, error.message);
+      console.warn('Проверка видео', photo.id, error.message);
       return result;
     }
   }

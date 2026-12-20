@@ -7,7 +7,7 @@ import {
   wildlifeCandidate,
 } from './topics.js';
 import { needsBacklightCheck, needsGlareCheck } from './photo-quality.js';
-import { applySelection } from './selection.js';
+import { applySelection, needsScreenCheck } from './selection.js';
 import { needsLensCheck } from './video-quality.js';
 import { needsGroupEyes } from './group-eyes.js';
 import { needsWorkoutCheck, weighingScale } from './instruments.js';
@@ -210,6 +210,7 @@ export function refreshTopics(db) {
       pending.length ||
       needsGlareCheck(updated, facts) ||
       needsBacklightCheck(updated, facts) ||
+      needsScreenCheck(updated, facts) ||
       needsLensCheck(updated, facts) ||
       needsGroupEyes(updated, facts)
     )

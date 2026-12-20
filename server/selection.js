@@ -32,13 +32,22 @@ export function validateSelection(result) {
   return { attire: result.attire, setting: result.setting, purpose: result.purpose };
 }
 
-const limits = { accidental: 1.5, fragment: 2.5, inspection: 3.5 };
+// Diagnostic is derived from a separate video check, never a first-pass choice.
+const limits = { accidental: 1.5, fragment: 2.5, inspection: 3.5, diagnostic: 3.5 };
 
 export function temporaryPurpose(purpose) {
   return Object.hasOwn(limits, purpose);
 }
 
-export function resolvePurpose(photo, observed) {
+export function resolvePurpose(photo, observed, facts = {}) {
+  if (observed === 'memory' && facts.topicChecks?.surface === 'fragment') return 'fragment';
+  if (
+    observed === 'record' &&
+    photo.kind === 'video' &&
+    photo.category === 'screens' &&
+    facts.screenContent === 'log'
+  )
+    return 'diagnostic';
   if (photo.category === 'documents' && observed === 'inspection') return 'record';
   if (photo.category === 'travel' && observed === 'inspection' && museumExhibit(photo.label))
     return 'memory';
@@ -64,10 +73,7 @@ export function needsAttireCheck({ attire, setting }) {
 export function applySelection(photo, observation, model, verification = null) {
   const facts = JSON.parse(photo.facts);
   const { attire, setting, purpose: observedPurpose } = validateSelection(observation);
-  const purpose =
-    observedPurpose === 'memory' && facts.topicChecks?.surface === 'fragment'
-      ? 'fragment'
-      : resolvePurpose(photo, observedPurpose);
+  const purpose = resolvePurpose(photo, observedPurpose, facts);
   const previous = facts.selection?.original ?? {
     score: photo.score,
     privacy: facts.privacy,
@@ -88,7 +94,6 @@ export function applySelection(photo, observation, model, verification = null) {
   if (verification === 'underwear' || verification === 'intimate') privacy = 'private';
   if (photo.kind === 'video' && (previous.privacy !== 'public' || sensitive || uncertain))
     privacy = 'private';
-  const limit = limits[purpose];
   const failedVideo =
     photo.kind === 'video' &&
     facts.issues?.some(
@@ -105,12 +110,52 @@ export function applySelection(photo, observation, model, verification = null) {
     original: previous,
     verification,
   };
+  return applyPurposeLimit(
+    {
+      private: Number(privacy !== 'public'),
+      suggested: Number(Boolean(failedVideo || previous.suggested)),
+      score: previous.score,
+    },
+    { ...facts, privacy, selection },
+  );
+}
+
+function applyPurposeLimit(result, facts) {
+  const limit = limits[facts.selection.purpose];
   return {
-    private: Number(privacy !== 'public'),
-    suggested: Number(Boolean(limit || failedVideo || previous.suggested)),
-    score: limit ? Math.min(previous.score, limit) : previous.score,
-    facts: JSON.stringify({ ...facts, privacy, selection }),
+    ...result,
+    suggested: limit ? 1 : result.suggested,
+    score: limit ? Math.min(result.score, limit) : result.score,
+    facts: JSON.stringify(facts),
   };
+}
+
+// Small video samples make real documents hard to read. Blur only shortlists
+// a clip. Require a technical subject and independent evidence of log output.
+export function needsScreenCheck(row, facts) {
+  return (
+    row.kind === 'video' &&
+    row.category === 'screens' &&
+    (row.manual_private ?? row.private) === 0 &&
+    facts.selection?.purpose === 'record' &&
+    !facts.screenContent &&
+    facts.issues?.includes('blur') &&
+    facts.observedTopics?.includes('tech') &&
+    !facts.observedTopics.includes('documents') &&
+    !/чат|переписк|мессенджер|сообщени|редактор кода|квитанци|кассовый чек|банк|плат[её]ж|договор|презентаци|урок|инструкци/iu.test(
+      row.label,
+    )
+  );
+}
+
+export async function reviewScreenClip(photo, result, check) {
+  if (result.category !== 'screens') return result;
+  const facts = JSON.parse(result.facts);
+  const row = { ...photo, ...result };
+  if (!needsScreenCheck(row, facts)) return result;
+  facts.screenContent = await check();
+  facts.selection.purpose = resolvePurpose(row, facts.selection.purpose, facts);
+  return applyPurposeLimit(result, facts);
 }
 
 // A framing issue is a reason for a second look, never sufficient to reject a photo.

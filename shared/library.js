@@ -31,12 +31,14 @@ export const defects = {
 };
 
 export const selectionReasons = {
+  diagnostic: 'На видео виден технический журнал программы',
   inspection: 'Временный снимок для проверки деталей или замеров',
   fragment: 'В кадре только фрагмент без самостоятельного сюжета',
   accidental: 'Случайный кадр без различимого сюжета',
 };
 
 const reviewLabels = {
+  diagnostic: 'Журнал программы',
   inspection: 'Временный снимок',
   fragment: 'Фрагмент без сюжета',
   accidental: 'Случайный кадр',
