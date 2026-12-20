@@ -174,6 +174,47 @@ function library(t) {
   return db;
 }
 
+test('scale measurements need visible digits and independent personal confirmation', async (t) => {
+  const db = library(t);
+  savePrompt(db, 'Показания приборов на разбор, показания весов сохраняй');
+  setSetting(db, 'catalogRules', '16');
+  db.exec(`UPDATE photos SET personal='default',label='Фрукты на электронных весах';
+    UPDATE photos SET category='food',topics='["food"]',facts='{"observedTopics":["food"],"topicChecks":{"food":"other"}}' WHERE id=1;
+    UPDATE photos SET label='Весы без батареек' WHERE id=2;
+    UPDATE photos SET label='На весенней улице' WHERE id=3;
+    UPDATE photos SET kind='video' WHERE id=4`);
+  upgradeObservations(db);
+  const pending = db.prepare("SELECT * FROM photos WHERE analysis_state='retry' ORDER BY id").all();
+  assert.deepEqual(
+    pending.map((p) => p.id),
+    [1, 2],
+  );
+  for (const row of pending) {
+    const result = await refineTopics(row, (key) => {
+      assert.equal(key, 'scale');
+      return row.id === 1 ? 'readout' : 'other';
+    });
+    assert.equal(commitTopicReview(db, row, result), 1);
+    assert.equal(await refineTopics(result, assert.fail), result);
+  }
+  assert.equal(db.prepare('SELECT category FROM photos WHERE id=1').get().category, 'tech');
+  const batch = preferenceQueue(db).next(true);
+  assert.deepEqual(
+    batch.rows.map((p) => p.id),
+    [1],
+  );
+  const ask = async (body) => {
+    if (body.format.properties.matches) return { matches: [] };
+    assert.deepEqual(body.format.properties.evidence.enum, ['', 'электронных весах']);
+    return { action: 'keep', evidence: 'электронных весах' };
+  };
+  assert.deepEqual(await matchPreferences('local', batch, ask), { item0: 'keep' });
+  assert.deepEqual(
+    await matchPreferences('local', { ...batch, prompt: 'Сохранять пейзажи' }, ask),
+    { item0: 'default' },
+  );
+});
+
 test('measured workout results reuse visual evidence without overriding personal choices', async (t) => {
   const db = library(t);
   savePrompt(db, 'Показания приборов на разбор, результаты тренировок сохраняй');

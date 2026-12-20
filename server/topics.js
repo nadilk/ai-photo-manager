@@ -94,6 +94,7 @@ export function needsGroupCheck(label) {
 export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
   if (checks.desktop === 'desktop') return ['screens'];
   if (checks.workout === 'readout') return ['screens', 'tech'];
+  if (checks.scale === 'readout') return ['tech'];
   const topics = inferTopics(category, label, extra, pose, checks).filter(
     (topic) =>
       !(topic === 'animals' && checks.animals === 'none') &&
@@ -109,7 +110,7 @@ export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
   if (checks.soloPortrait === 'closeUp' && topics.length === 1 && topics[0] === 'everyday')
     return ['portraits'];
   if (
-    checks.portraits === 'closePair' &&
+    (checks.portraits === 'closePair' || checks.groupPose === 'posed') &&
     topics.includes('together') &&
     !topics.includes('portraits')
   )
@@ -209,6 +210,20 @@ function inferTopics(category, label, extra, pose, checks) {
     return wildlife ? ['screens', 'animals'] : ['screens'];
   }
   if (main === 'documents' || record.test(label)) return ['documents'];
+  // The subject is the drawing itself, even if it depicts a meal.
+  if (
+    main === 'food' &&
+    /^(?:ручн[а-яё]* |детск[а-яё]* )?(?:рисунок|иллюстрация|зарисовка|нарисованн[а-яё]*)(?![а-яё])/iu.test(
+      label,
+    )
+  )
+    return ['everyday'];
+  if (
+    main === 'outdoors' &&
+    /(?:^|\s)зал(?:е|а)?(?![а-яё])/iu.test(label) &&
+    /экспонат|музе[йяеюи]|экспозиц|выставочн/iu.test(label)
+  )
+    main = 'travel';
   if (['tech', 'everyday'].includes(main) && museumExhibit(label)) main = 'travel';
   // Limit secondary tags to visible subjects, not incidental props or inferred intentions.
   for (const tag of ['food', 'tech', 'screens', 'documents']) tags.delete(tag);

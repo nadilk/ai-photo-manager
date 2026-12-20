@@ -27,6 +27,7 @@ import { upgradeObservations } from './upgrade-observations.js';
 import { commitTopicReview, refineTopics, videoGroup } from './topic-review.js';
 import { possibleTaskbar, reviewGlare } from './photo-quality.js';
 import { reviewLens } from './video-quality.js';
+import { groupCrops, reviewGroupEyes } from './group-eyes.js';
 import { preferenceQueue } from './personal.js';
 import { nameStories, storiesFor } from './stories.js';
 
@@ -528,13 +529,17 @@ async function analyze() {
 }
 
 let faceDetector;
+async function getFaceDetector() {
+  if (!faceDetector) {
+    const { openFaceDetector } = await import('./vision.js');
+    faceDetector = await openFaceDetector(workerData.tools);
+  }
+  return faceDetector;
+}
+
 async function checkVideoGroup(loadImages, signal, target) {
   try {
-    if (!faceDetector) {
-      const { openFaceDetector } = await import('./vision.js');
-      faceDetector = await openFaceDetector(workerData.tools);
-    }
-    return await videoGroup(await loadImages(), faceDetector, signal, target);
+    return await videoGroup(await loadImages(), await getFaceDetector(), signal, target);
   } catch (error) {
     signal.throwIfAborted();
     console.warn('Проверка лиц на видео:', error.message);
@@ -602,7 +607,32 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
     },
   );
   async function reviewQuality(result) {
-    if (photo.kind === 'photo') return reviewGlare(photo, result, thumb ?? thumbnail);
+    if (photo.kind === 'photo') {
+      const lit = await reviewGlare(photo, result, thumb ?? thumbnail);
+      try {
+        return await reviewGroupEyes(
+          photo,
+          lit,
+          async () =>
+            groupCrops(
+              path.join(previews, previewKey(photo) + '.jpg'),
+              await getFaceDetector(),
+              signal,
+            ),
+          (crop) =>
+            withRetry(
+              () => modelService.checkTopic(name, [crop.toString('base64')], signal, 'eyelids'),
+              signal,
+            ),
+          signal,
+        );
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error instanceof ModelUnavailable) throw error;
+        console.warn('Проверка глаз', photo.id, error.message);
+        return lit;
+      }
+    }
     try {
       return await reviewLens(
         photo,

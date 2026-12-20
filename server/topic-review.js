@@ -8,7 +8,8 @@ import {
 } from './topics.js';
 import { needsGlareCheck } from './photo-quality.js';
 import { needsLensCheck } from './video-quality.js';
-import { needsWorkoutCheck } from './instruments.js';
+import { needsGroupEyes } from './group-eyes.js';
+import { needsWorkoutCheck, weighingScale } from './instruments.js';
 
 // Use face geometry only. A solo portrait needs a sustained, central
 // close-up. Group evidence requires simultaneous foreground faces.
@@ -88,6 +89,14 @@ function observation(row, facts) {
   )
     pending.push('workout');
   if (
+    isPublic &&
+    row.kind === 'photo' &&
+    ['food', 'tech', 'everyday', 'screens'].includes(primary) &&
+    !facts.topicChecks?.scale &&
+    weighingScale(row.label)
+  )
+    pending.push('scale');
+  if (
     row.kind === 'photo' &&
     isPublic &&
     topics.includes('together') &&
@@ -95,6 +104,15 @@ function observation(row, facts) {
     needsGroupCheck(row.label)
   )
     pending.push('together');
+  if (
+    row.kind === 'photo' &&
+    isPublic &&
+    topics[0] === 'together' &&
+    !topics.includes('portraits') &&
+    !facts.topicChecks?.groupPose &&
+    /(?:^|\s)(?:сидят|стоят)(?![а-яё])/iu.test(row.label)
+  )
+    pending.push('groupPose');
   if (
     row.kind === 'video' &&
     isPublic &&
@@ -142,7 +160,7 @@ function withDynamicTopics(row, previous, topics) {
 
 export function refreshTopics(db) {
   const rows =
-    db.prepare(`SELECT id, kind, width, height, category, label, facts, topics, private, manual_private FROM photos
+    db.prepare(`SELECT id, kind, width, height, category, label, facts, topics, private, manual_private, suggested FROM photos
     WHERE analysis_state='ready' AND label IS NOT NULL AND category IS NOT NULL AND facts IS NOT NULL`);
   const queue = db.prepare(`UPDATE photos SET analysis_state='retry',
     facts=json_set(facts,'$.pendingTopics',1) WHERE id=?`);
@@ -157,7 +175,12 @@ export function refreshTopics(db) {
       save.run(topics[0], withDynamicTopics(row, previous, topics), JSON.stringify(facts), row.id);
     }
     const updated = { ...row, category: topics[0] };
-    if (pending.length || needsGlareCheck(updated, facts) || needsLensCheck(updated, facts))
+    if (
+      pending.length ||
+      needsGlareCheck(updated, facts) ||
+      needsLensCheck(updated, facts) ||
+      needsGroupEyes(updated, facts)
+    )
       queue.run(row.id);
   }
 }
@@ -210,12 +233,14 @@ export function commitTopicReview(db, before, result) {
   const prior = JSON.parse(before.facts);
   const topics = [result.category, ...after.extraTopics];
   const previous = [before.category, ...(prior.extraTopics ?? [])];
-  const newReading = after.topicChecks?.workout === 'readout' && !prior.topicChecks?.workout;
+  const newReading = ['workout', 'scale'].some(
+    (key) => after.topicChecks?.[key] === 'readout' && !prior.topicChecks?.[key],
+  );
   return db
     .prepare(
       `UPDATE photos SET analysis_state='ready',analysis_error=NULL,
     personal=CASE WHEN label=? AND NOT (personal='default' AND ?) THEN personal END,
-    label=?,category=?,topics=?,facts=?,score=?
+    label=?,category=?,topics=?,facts=?,score=?,suggested=?
     WHERE id=? AND modified=? AND size=? AND facts=?
     AND analysis_state='retry' AND present AND available`,
     )
@@ -227,6 +252,7 @@ export function commitTopicReview(db, before, result) {
       withDynamicTopics(before, previous, topics),
       result.facts,
       result.score,
+      result.suggested,
       before.id,
       before.modified,
       before.size,

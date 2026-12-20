@@ -148,6 +148,7 @@ async function faces(input, yunet, sface) {
       quality: f.confidence * Math.sqrt(f.width),
     };
     if (sface) face.vector = unit((await sface.run({ data: align(rgb, f.landmarks) })).fc1.data);
+    else face.landmarks = f.landmarks;
     result.push(face);
   }
   return result;

@@ -25,6 +25,28 @@ function card(label, category, ...extraTopics) {
 
 const topics = (row) => [row.category, ...JSON.parse(row.facts).extraTopics];
 
+test('a drawing of a dish is not a meal, and an exhibit hall is not a landscape', () => {
+  for (const text of ['Рисунок с чашкой чая', 'Ручная иллюстрация торта', 'Нарисованная пицца'])
+    assert.deepEqual(topicsFor('food', text, ['everyday']), ['everyday']);
+  assert.deepEqual(topicsFor('food', 'Пирожное с рисунком на тарелке'), ['food']);
+  assert.deepEqual(topicsFor('outdoors', 'Тёмный зал с экспонатами'), ['travel']);
+  assert.deepEqual(topicsFor('outdoors', 'Вид на залив у музея'), ['outdoors']);
+});
+
+test('a seated group needs a visual pose check before gaining a portrait tag', async () => {
+  const row = { ...card('Две женщины сидят на скамейке', 'together'), kind: 'photo', private: 0 };
+  for (const answer of ['posed', 'candid']) {
+    const result = await refineTopics(row, (key) => {
+      assert.equal(key, 'groupPose');
+      return answer;
+    });
+    assert.deepEqual(topics(result), answer === 'posed' ? ['together', 'portraits'] : ['together']);
+    assert.equal(await refineTopics(result, assert.fail), result);
+  }
+  await refineTopics({ ...row, private: 1 }, assert.fail);
+  await refineTopics({ ...row, label: 'Две женщины идут по парку' }, assert.fail);
+});
+
 test('an unfamiliar species gets an existence check, including after a cached rejection', async () => {
   const row = { ...card('Саламандра в террариуме', 'animals'), kind: 'photo', private: 0 };
   const identified = await refineTopics(row, (key) => {

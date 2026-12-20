@@ -26,3 +26,10 @@ export function needsWorkoutCheck(label) {
     !/скриншот|снимок экрана|ошибк|настройк|логотип|прерван|симулятор|в игре/iu.test(label)
   );
 }
+
+// Keep the literal phrase for the personal-rule evidence check.
+export function weighingScale(label) {
+  return label.match(
+    /(?:^|[^а-яё])((?:(?:электронн|кухонн|напольн|цифров)[а-яё]+ )?вес(?:ы|ах|ов|ами))(?![а-яё])/iu,
+  )?.[1];
+}
