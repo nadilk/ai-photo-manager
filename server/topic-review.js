@@ -60,7 +60,11 @@ function observation(row, facts) {
   const pose = row.kind === 'video' ? 'not_posed' : facts.pose;
   const topics = topicsFor(primary, row.label, extras, pose, facts.topicChecks);
   const isPublic = (row.manual_private ?? row.private) === 0;
-  const pending = ambiguousTopics(topics, row.label, facts.topicChecks, isPublic);
+  const posedEvent =
+    row.kind === 'photo' &&
+    Boolean(pose && pose !== 'not_posed') &&
+    [primary, ...extras].includes('celebrations');
+  const pending = ambiguousTopics(topics, row.label, facts.topicChecks, isPublic, posedEvent);
   // A generic screenshot caption can disagree with every proposed topic.
   // Inspect the medium before trusting the caption as the sole evidence.
   if (

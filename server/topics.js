@@ -9,6 +9,10 @@ const imitation =
   /игруш|стату[яиэ]|скульптур|памятник|резинов|плюшев|рисунок|логотип|фигурк|чучел|изображени[ея] |принт|мультфильм|мем\s|мемн/iu;
 const party =
   /(?:день|дн[яею]|дн[её]м) рождения|юбилей|свадьб|свадеб|именин|новогодн|новый год|выпускн|праздн|торжеств|воздушн\S* шар|со свеч|фейерверк|салют/iu;
+// A possible occasion is a reason to inspect a posed portrait, never
+// proof by itself. In particular, a stage may just be a performance.
+const eventSetting =
+  /мероприяти|фотозон|выпуск|баннер|вечеринк|диплом|декор[а-яё]* арк|арк[а-яё]* с цвет|украшенн[а-яё]* [её]лк|шапк[а-яё]* сант/iu;
 const screen =
   /скриншот|снимок экрана|(?:экран|дисплей|табло) тренаж[её]ра|экран[ае]? (?:ноутбука|компьютера|телефона|монитора|смартфона|телевизора)|интерфейс|(?:настройк[аи]|меню|экран|параметры) (?:bios|uefi)\b|рабочий стол windows|окно программы|результаты матча в игре/iu;
 const record = /прейскурант|меню (?:ресторана|кафе|с ценами)|меню .*цен|кассовый чек|квитанци/iu;
@@ -41,7 +45,7 @@ export function museumExhibit(label) {
 }
 const selfie = /селфи|фотографиру(?:ет|ют) себя|снима(?:ет|ют) себя в зеркале/iu;
 const gathering =
-  /(?:^|\s)(?:пара|вдво[её]м|группа (?:друзей|людей|детей|взрослых)|(?:два|три|четыре) (?:человека|мужчины|парня|мальчика|реб[её]нка)|(?:две|три|четыре) (?:девушки|женщины|девочки)|семья)(?![а-яё])/iu;
+  /(?:^|\s)(?:пара|вдво[её]м|группа (?:друзей|людей|детей|взрослых|девушек|женщин|мужчин|парней|мальчиков|девочек|выпускников)|(?:два|три|четыре) (?:человека|мужчины|парня|мальчика|реб[её]нка)|(?:две|три|четыре) (?:девушки|женщины|девочки)|семья)(?![а-яё])/iu;
 // A plural subject alone could be an incidental crowd. Require evidence
 // of a shared activity, such as a group pose or a meal at the same table.
 const pluralPeople =
@@ -106,7 +110,7 @@ export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
       !(topic === 'together' && checks.together === 'solo') &&
       !(topic === 'screens' && checks.screens === 'physical') &&
       !(topic === 'tech' && checks.tech === 'belongings') &&
-      !(topic === 'celebrations' && checks.celebrations === 'ordinary') &&
+      !(topic === 'celebrations' && (checks.occasion ?? checks.celebrations) === 'ordinary') &&
       !(topic === 'food' && ['cleaning', 'flowers'].includes(checks.food)) &&
       !(topic === 'outdoors' && checks.outdoors === 'backdrop'),
   );
@@ -150,7 +154,7 @@ export function wildlifeCandidate(primary, label) {
 
 // A secondary tag with no matching subject in the caption can be genuine,
 // especially on wide shots. Inspect it independently instead of requiring a keyword.
-export function ambiguousTopics(topics, label, checks = {}, isPublic = false) {
+export function ambiguousTopics(topics, label, checks = {}, isPublic = false, posedEvent = false) {
   const pending = [];
   // A bag or clothing can also appear beside a device. Only drop the
   // primary hardware tag if a separate look confirms what is being shown.
@@ -166,8 +170,11 @@ export function ambiguousTopics(topics, label, checks = {}, isPublic = false) {
     )
   )
     pending.push('screens');
-  if (topics.includes('celebrations') && !party.test(label) && !checks.celebrations)
-    pending.push('celebrations');
+  if (!party.test(label) && !checks.occasion && checks.celebrations !== 'celebration') {
+    if (isPublic && posedEvent && eventSetting.test(label) && topics.includes('portraits'))
+      pending.push('occasion');
+    else if (topics.includes('celebrations') && !checks.celebrations) pending.push('celebrations');
+  }
   if (topics.includes('food') && !checks.food) pending.push('food');
   if (
     topics.includes('animals') &&
@@ -232,7 +239,7 @@ function inferTopics(category, label, extra, pose, checks) {
   if (['tech', 'everyday'].includes(main) && museumExhibit(label)) main = 'travel';
   // Limit secondary tags to visible subjects, not incidental props or inferred intentions.
   for (const tag of ['food', 'tech', 'screens', 'documents']) tags.delete(tag);
-  if (!party.test(label)) tags.delete('celebrations');
+  if (!party.test(label) && checks.occasion !== 'celebration') tags.delete('celebrations');
   // Strip the entire venue name so that "парк" within it cannot count as
   // scenery. A separate forest, lake or urban park remains valid evidence.
   const withoutPlayArea = label.replace(playArea, ' ');
@@ -270,8 +277,20 @@ function inferTopics(category, label, extra, pose, checks) {
   )
     tags.add('portraits');
   if (together(label)) tags.add('together');
+  // A decorated venue alone isn't evidence for a secondary travel tag.
+  if (
+    (main === 'celebrations' || tags.has('celebrations')) &&
+    (party.test(label) || (checks.occasion ?? checks.celebrations) === 'celebration') &&
+    (main === 'portraits' || tags.has('portraits')) &&
+    eventSetting.test(label) &&
+    !cityView.test(label) &&
+    !landmark.test(label) &&
+    !excursion.test(label)
+  )
+    tags.delete('travel');
   if (
     main === 'celebrations' &&
+    checks.occasion !== 'celebration' &&
     !party.test(label) &&
     /шоу|бассейн|бассейне|концерт|сцене/iu.test(label)
   )

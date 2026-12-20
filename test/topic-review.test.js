@@ -400,6 +400,91 @@ test('ambiguous celebrations need independent visual support, clear occasions av
   }
 });
 
+test('posed event photos need visible occasion decor before restoring a discarded tag', async () => {
+  const photo = {
+    kind: 'photo',
+    private: 0,
+    category: 'together',
+    label: 'Пара на вечернем мероприятии',
+    facts: JSON.stringify({
+      observedTopics: ['together', 'celebrations'],
+      extraTopics: ['portraits'],
+      pose: 'clear',
+    }),
+  };
+  for (const answer of ['celebration', 'ordinary']) {
+    const checked = await refineTopics(photo, (key) => {
+      assert.equal(key, 'occasion');
+      return answer;
+    });
+    assert.equal(topics(checked).includes('celebrations'), answer === 'celebration');
+    assert.equal(await refineTopics(checked, assert.fail), checked);
+  }
+  for (const variant of [
+    { manual_private: 1 },
+    { private: 1 },
+    { label: 'Пара на пляже' },
+    { facts: JSON.stringify({ observedTopics: ['together'], pose: 'clear' }) },
+    { facts: JSON.stringify({ observedTopics: ['together', 'celebrations'], pose: 'not_posed' }) },
+  ]) {
+    const input = { ...photo, ...variant };
+    assert.equal(await refineTopics(input, assert.fail), input);
+  }
+});
+
+test('an event portrait on stage may be a ceremony, but a show alone is insufficient', async () => {
+  const row = {
+    kind: 'photo',
+    private: 0,
+    label: 'Девушка на сцене во время мероприятия',
+    category: 'portraits',
+    facts: JSON.stringify({ observedTopics: ['celebrations'], pose: 'clear' }),
+  };
+  const approved = await refineTopics(row, () => 'celebration');
+  assert.deepEqual(topics(approved), ['celebrations', 'portraits']);
+  const rejected = await refineTopics(row, () => 'ordinary');
+  assert.deepEqual(topics(rejected), ['portraits']);
+  assert.equal(await refineTopics(rejected, assert.fail), rejected);
+});
+
+test('occasion checks revisit generic rejections once and preserve other decisions', async (t) => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  setSetting(db, 'catalogRules', '18');
+  db.exec(`INSERT INTO sources(path) VALUES('library');
+    INSERT INTO photos(source_id,path,name,kind,size,modified,media_state,analysis_state,
+      label,category,topics,facts,private,decision,personal,score)
+    VALUES(1,'x','x','photo',1,2,'ready','ready','Группа девушек на мероприятии','portraits',
+      '["portraits"]','{"observedTopics":["celebrations","travel"],"extraTopics":[],"pose":"clear","topicChecks":{"celebrations":"ordinary"}}',0,'keep','keep',8)`);
+  upgradeObservations(db);
+  const read = () => db.prepare('SELECT * FROM photos').get();
+  const before = read();
+  assert.equal(before.analysis_state, 'retry');
+  const checked = await refineTopics(before, (key) => {
+    assert.equal(key, 'occasion');
+    return 'celebration';
+  });
+  assert.equal(commitTopicReview(db, before, checked), 1);
+  const after = read();
+  assert.deepEqual(JSON.parse(after.topics), ['celebrations', 'portraits', 'together']);
+  assert.equal(JSON.parse(after.facts).topicChecks.celebrations, 'ordinary');
+  assert.equal(await refineTopics(after, assert.fail), after);
+  assert.equal(after.decision, 'keep');
+  assert.equal(after.personal, 'keep');
+  assert.equal(after.score, 8);
+});
+
+test('an event venue cannot establish travel without evidence of a destination', () => {
+  const tags = (label) =>
+    topicsFor('celebrations', label, ['travel'], 'clear', {
+      occasion: 'celebration',
+    });
+  assert.ok(!tags('Группа мужчин на фоне баннера').includes('travel'));
+  assert.ok(tags('Группа женщин на мероприятии у собора').includes('travel'));
+  assert.ok(tags('Группа мужчин на мероприятии на городской площади').includes('together'));
+  assert.ok(!tags('Группа зданий на баннере').includes('together'));
+});
+
 test('stored video tags follow the same pose rules after upgrade and secondary review', async (t) => {
   const db = openDatabase(':memory:');
   t.after(() => db.close());
