@@ -590,7 +590,10 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
           console.warn('Проверка экрана', photo.id, error.code);
           return 'unavailable';
         }
-      } else if (photo.kind === 'video' && (topic === 'together' || topic === 'portraits')) {
+      } else if (
+        photo.kind === 'video' &&
+        ['together', 'portraits', 'soloPortrait'].includes(topic)
+      ) {
         return checkVideoGroup(loadImages, signal, topic);
       } else {
         await loadImages();

@@ -25,6 +25,88 @@ function card(label, category, ...extraTopics) {
 
 const topics = (row) => [row.category, ...JSON.parse(row.facts).extraTopics];
 
+test('an unfamiliar species gets an existence check, including after a cached rejection', async () => {
+  const row = { ...card('Саламандра в террариуме', 'animals'), kind: 'photo', private: 0 };
+  const identified = await refineTopics(row, (key) => {
+    assert.equal(key, 'animals');
+    return 'other_animal';
+  });
+  assert.deepEqual(topics(identified), ['animals']);
+  assert.equal(await refineTopics(identified, assert.fail), identified);
+  for (const cached of [false, true]) {
+    const facts = JSON.parse(row.facts);
+    if (cached) facts.topicChecks = { animals: 'none' };
+    const input = {
+      ...row,
+      category: cached ? 'everyday' : 'animals',
+      facts: JSON.stringify(facts),
+    };
+    for (const answer of ['wildlife', 'absent']) {
+      const calls = [];
+      const result = await refineTopics(input, (key) => {
+        calls.push(key);
+        return key === 'animals' ? 'none' : answer;
+      });
+      assert.deepEqual(calls, cached ? ['wildlife'] : ['animals', 'wildlife']);
+      assert.deepEqual(topics(result), answer === 'wildlife' ? ['animals'] : ['everyday']);
+      const checks = JSON.parse(result.facts).topicChecks;
+      assert.equal(checks.previousAnimalCheck, 'none');
+      assert.equal(checks.animals, answer === 'wildlife' ? 'other_animal' : 'none');
+      assert.equal(await refineTopics(result, assert.fail), result);
+    }
+  }
+});
+
+test('rejected props, people, secondary suggestions and private subjects stay excluded', async () => {
+  for (const [label, category, manual_private] of [
+    ['Витрина со скелетом', 'animals', 0],
+    ['Человек в костюме', 'animals', 0],
+    ['Пакет для кошек', 'animals', 0],
+    ['Ребёнок на кровати', 'animals', 0],
+    ['Аквариум', 'outdoors', 0],
+    ['Ящерица на камне', 'animals', 1],
+  ]) {
+    const row = card(label, category, ...(category === 'animals' ? [] : ['animals']));
+    const facts = { ...JSON.parse(row.facts), topicChecks: { animals: 'none' } };
+    const input = {
+      ...row,
+      private: 0,
+      manual_private,
+      kind: 'photo',
+      facts: JSON.stringify(facts),
+    };
+    assert.equal(await refineTopics(input, assert.fail), input);
+  }
+});
+
+test('solo video portraits require repeated large central faces, independently of pose', async () => {
+  const clip = { ...card('Женщина говорит в камеру', 'everyday'), private: 0, kind: 'video' };
+  const face = { x: 0.52, y: 0.47, w: 0.4, h: 0.5 };
+  const verify = (frames) =>
+    refineTopics(clip, (target) => {
+      assert.equal(target, 'soloPortrait');
+      return videoGroup(
+        frames.map(() => ''),
+        () => frames.shift(),
+        new AbortController().signal,
+        target,
+      );
+    });
+  const close = await verify([[face], [], [face]]);
+  assert.deepEqual(topics(close), ['portraits']);
+  assert.equal(await refineTopics(close, assert.fail), close);
+  for (const frames of [
+    [[face]],
+    [[face], [], [], [face]],
+    Array(3).fill([{ ...face, x: 0.92 }]),
+    Array(3).fill([{ ...face, h: 0.08 }]),
+    Array(3).fill([face, face]),
+  ])
+    assert.deepEqual(topics(await verify(frames)), ['everyday']);
+  await refineTopics({ ...clip, manual_private: 1 }, assert.fail);
+  await refineTopics({ ...clip, kind: 'photo' }, assert.fail);
+});
+
 test('secondary nature tags require scenery, not a similar word or just a trip', () => {
   for (const label of ['Мост над рекой', 'Замок на холме', 'Дорога среди холмов']) {
     assert.deepEqual(topicsFor('travel', label, ['outdoors']), ['travel', 'outdoors']);
@@ -152,8 +234,13 @@ test('a browser surrounding a photo is different from a real scene with a dark e
     assert.deepEqual(topics(real), ['everyday']);
     assert.equal(await refineTopics(real, assert.fail), real);
   }
+  const video = await refineTopics({ ...item, kind: 'video' }, (key) => {
+    assert.equal(key, 'soloPortrait');
+    return 'unconfirmed';
+  });
+  assert.deepEqual(topics(video), ['everyday']);
+  assert.equal(await refineTopics(video, assert.fail), video);
   for (const variant of [
-    { kind: 'video' },
     { manual_private: 1 },
     { private: 1 },
     { width: 500 },

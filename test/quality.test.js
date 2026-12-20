@@ -12,6 +12,79 @@ import { reviewGlare, veilingGlare } from '../server/photo-quality.js';
 import { commitTopicReview, refineTopics } from '../server/topic-review.js';
 import { rebuildGroups } from '../server/groups.js';
 
+test('a sharp scene can retain a blur warning without receiving a portrait penalty', () => {
+  const raw = {
+    caption: 'Крупный план обитателя террариума',
+    category: 'animals',
+    extraTopics: [],
+    scores: { sharpness: 7, lighting: 7, composition: 7, moment: 7 },
+    privacy: 'public',
+    issues: ['blur'],
+    portrait: 'not_posed',
+    event: '',
+  };
+  for (const category of ['animals', 'travel', 'outdoors']) {
+    const result = modelResult({ ...raw, category }, 'photo');
+    assert.equal(result.score, 7);
+    assert.equal(result.suggested, 0);
+    assert.deepEqual(JSON.parse(result.facts).issues, ['blur']);
+  }
+  for (const changes of [
+    { category: 'portraits' },
+    { portrait: 'smear' },
+    { extraTopics: ['together'] },
+    { scores: { ...raw.scores, sharpness: 4 } },
+    { scores: { ...raw.scores, lighting: 2 }, issues: ['exposure', 'blur'] },
+  ])
+    assert.equal(modelResult({ ...raw, ...changes }, 'photo').suggested, 1);
+});
+
+test('upgrading high-sharpness memories respects manual decisions, truncation and focus checks', (t) => {
+  const db = makeDatabase(t);
+  db.exec("INSERT OR REPLACE INTO settings(key,value) VALUES('catalogRules','15')");
+  const insert =
+    db.prepare(`INSERT INTO photos(source_id,path,name,kind,size,modified,private,media_state,
+    analysis_state,category,label,score,suggested,facts,truncated,decision,personal)
+    VALUES(1,?,'img','photo',1,1,0,'ready','ready','travel','Ночной город',4.5,1,?,?,'keep','default')`);
+  for (const [index, source, broken] of [
+    [1, 'model', 0],
+    [2, 'focus', 0],
+    [3, 'model', 1],
+  ]) {
+    const facts = {
+      pose: 'not_posed',
+      issues: ['blur'],
+      scores: { sharpness: 3 },
+      observedTopics: ['travel'],
+      extraTopics: [],
+      topicChecks: { scenery: 'incidental' },
+      portrait: {
+        source,
+        originalScores: { sharpness: 8 },
+        originalScore: 7,
+        originalSuggested: 0,
+      },
+      selection: { purpose: 'memory', original: { score: 4.5, suggested: 1, privacy: 'public' } },
+    };
+    insert.run(String(index), JSON.stringify(facts), broken);
+  }
+  upgradeObservations(db);
+  const rows = db.prepare('SELECT * FROM photos ORDER BY id').all();
+  assert.deepEqual(
+    rows.map((p) => p.suggested),
+    [0, 1, 1],
+  );
+  const [p] = rows;
+  assert.equal(p.score, 7);
+  assert.equal(p.decision, 'keep');
+  assert.equal(p.personal, 'default');
+  const restored = JSON.parse(p.facts);
+  assert.equal(restored.scores.sharpness, 8);
+  assert.equal(restored.portrait, undefined);
+  assert.equal(restored.topicChecks.scenery, 'incidental');
+  assert.deepEqual(restored.selection.original, { score: 7, suggested: 0, privacy: 'public' });
+});
+
 test('a downward gaze without a pose does not cancel a good frame or hide confirmed blur', (t) => {
   const raw = {
     caption: 'Селфи в зеркале',

@@ -4,6 +4,7 @@ import { applySelection, needsFramingCheck, resolvePurpose } from './selection.j
 import { modelResult } from './model.js';
 import { refreshTopics } from './topic-review.js';
 import { revisitReadouts } from './personal.js';
+import { sceneBlurWarning } from './portrait-quality.js';
 
 function replayPortrait(row, facts, selection) {
   const [category, ...extraTopics] = facts.observedTopics;
@@ -36,14 +37,41 @@ function replayPortrait(row, facts, selection) {
 export function upgradeObservations(db) {
   const key = 'catalogRules';
   const version = getSetting(db, key);
-  if (Number(version) >= 15) return;
+  if (Number(version) >= 16) return;
   if (!version || Number(version) < 2) upgradeSelection(db, version);
   transaction(db, () => {
+    restoreSceneScores(db);
     refreshTopics(db);
-    restoreExhibits(db);
+    if (Number(version) < 15) restoreExhibits(db);
     if (Number(version) < 8) revisitReadouts(db);
-    setSetting(db, key, '15');
+    setSetting(db, key, '16');
   });
+}
+
+// Only restore the model's own cap on complete memories. Keep subsequent
+// topic checks, privacy decisions and other reasons for review intact.
+function restoreSceneScores(db) {
+  const rows = db.prepare(`SELECT id,facts FROM photos
+    WHERE analysis_state='ready' AND kind='photo' AND NOT truncated
+      AND coalesce(manual_private,private)=0
+      AND json_extract(facts,'$.portrait.source')='model'
+      AND json_extract(facts,'$.selection.purpose')='memory'`);
+  const save = db.prepare('UPDATE photos SET score=?,suggested=?,facts=? WHERE id=?');
+  for (const row of rows.all()) {
+    const facts = JSON.parse(row.facts);
+    const { originalScore, originalScores, originalSuggested } = facts.portrait;
+    if (
+      !facts.selection.original ||
+      !Number.isFinite(originalScore) ||
+      ![0, 1].includes(originalSuggested) ||
+      !sceneBlurWarning(facts, originalScores)
+    )
+      continue;
+    facts.scores = originalScores;
+    delete facts.portrait;
+    Object.assign(facts.selection.original, { score: originalScore, suggested: originalSuggested });
+    save.run(originalScore, originalSuggested, JSON.stringify(facts), row.id);
+  }
 }
 
 // Undo only the inspection cap. Other quality checks and user choices win.

@@ -90,9 +90,25 @@ export function softPortraits(rows) {
   return soft;
 }
 
+// Moving details in an otherwise sharp scene can generate a blur warning.
+// Preserve it without applying the severe portrait penalty. A measured
+// focus defect on a face can still independently trigger review.
+export function sceneBlurWarning(facts, scores) {
+  return (
+    facts.pose === 'not_posed' &&
+    scores?.sharpness >= 7 &&
+    facts.issues?.includes('blur') &&
+    !facts.issues.includes('eyes') &&
+    ['travel', 'outdoors', 'animals'].includes(facts.observedTopics?.[0]) &&
+    !facts.observedTopics.some((tag) => ['portraits', 'together'].includes(tag)) &&
+    !facts.extraTopics?.some((tag) => ['portraits', 'together'].includes(tag))
+  );
+}
+
 export function adjustPortrait(photo, issues, source) {
   const facts = JSON.parse(photo.facts);
   if (!facts.scores || photo.kind !== 'photo') return photo;
+  if (source === 'model' && sceneBlurWarning(facts, facts.scores)) return photo;
   const eyes = issues.includes('eyes'),
     blur = issues.includes('blur');
   if (!eyes && !blur && source !== 'framing') return photo;

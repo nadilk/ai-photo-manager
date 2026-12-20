@@ -106,6 +106,8 @@ export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
   );
   if (checks.together === 'group' && topics.includes('portraits') && !topics.includes('together'))
     topics.push('together');
+  if (checks.soloPortrait === 'closeUp' && topics.length === 1 && topics[0] === 'everyday')
+    return ['portraits'];
   if (
     checks.portraits === 'closePair' &&
     topics.includes('together') &&
@@ -123,6 +125,21 @@ export function animalProductOnly(label) {
     ' ',
   );
   return rest !== label && !animal.test(rest);
+}
+
+// An unknown species is not evidence of an empty scene. Only revisit a
+// rejected primary subject, never an incidental tag or a product check.
+export function wildlifeCandidate(primary, label) {
+  return (
+    primary === 'animals' &&
+    !animalProductOnly(label) &&
+    !imitation.test(label) &&
+    !/скелет|череп(?:а|ы|ов)?(?![а-яё])|таксидерм|костюм|муляж|ископаем|вскрыт|разрезан/iu.test(
+      label,
+    ) &&
+    !label.match(humanRole) &&
+    !pluralPeople.test(label)
+  );
 }
 
 // A secondary tag with no matching subject in the caption can be genuine,

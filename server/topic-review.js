@@ -4,19 +4,32 @@ import {
   needsGroupCheck,
   needsSceneryCheck,
   topicsFor,
+  wildlifeCandidate,
 } from './topics.js';
 import { needsGlareCheck } from './photo-quality.js';
 import { needsLensCheck } from './video-quality.js';
 import { needsWorkoutCheck } from './instruments.js';
 
-// Count simultaneous foreground faces in separate samples. Alternating
-// close-ups, distant spectators or a single passer-by are insufficient.
+// Use face geometry only. A solo portrait needs a sustained, central
+// close-up. Group evidence requires simultaneous foreground faces.
 export async function videoGroup(images, detect, signal, target = 'together') {
   let matches = 0;
   for (const image of images) {
     signal.throwIfAborted();
     const faces = await detect(Buffer.from(image, 'base64'));
     const [a, b] = faces.toSorted((a, b) => b.w * b.h - a.w * a.h);
+    if (target === 'soloPortrait') {
+      if (
+        a &&
+        a.w * a.h >= 0.12 &&
+        Math.abs(a.x - 0.5) <= 0.22 &&
+        Math.abs(a.y - 0.5) <= 0.25 &&
+        (!b || b.w * b.h < 0.03)
+      )
+        matches++;
+      if (matches >= Math.max(2, Math.ceil(images.length * 0.6))) return 'closeUp';
+      continue;
+    }
     if (!b) continue;
     const first = a.w * a.h,
       second = b.w * b.h;
@@ -46,6 +59,13 @@ function observation(row, facts) {
   const topics = topicsFor(primary, row.label, extras, pose, facts.topicChecks);
   const isPublic = (row.manual_private ?? row.private) === 0;
   const pending = ambiguousTopics(topics, row.label, facts.topicChecks, isPublic);
+  if (
+    isPublic &&
+    !facts.topicChecks?.wildlife &&
+    (pending.includes('animals') || facts.topicChecks?.animals === 'none') &&
+    wildlifeCandidate(primary, row.label)
+  )
+    pending.push('wildlife');
   if (isPublic && needsSceneryCheck(primary, extras, topics, row.label, facts.topicChecks))
     pending.push('scenery');
   if (
@@ -80,6 +100,7 @@ function observation(row, facts) {
     isPublic &&
     topics.includes('portraits') &&
     !topics.includes('together') &&
+    facts.topicChecks?.soloPortrait !== 'closeUp' &&
     !facts.topicChecks?.together
   )
     pending.push('together');
@@ -91,6 +112,16 @@ function observation(row, facts) {
     !facts.topicChecks?.portraits
   )
     pending.push('portraits');
+  if (
+    isPublic &&
+    row.kind === 'video' &&
+    topics.length === 1 &&
+    topics[0] === 'everyday' &&
+    primary === 'everyday' &&
+    !facts.topicChecks?.soloPortrait &&
+    needsGroupCheck(row.label)
+  )
+    pending.push('soloPortrait');
   return {
     primary,
     extras,
@@ -137,8 +168,15 @@ export async function refineTopics(row, check) {
   if (!pending.length && !facts.pendingTopics) return row;
   facts.topicChecks ??= {};
   for (const topic of pending) {
+    // Keep a positive species check. Only resolve a disagreement between
+    // the primary subject and the narrower classifier (new or cached).
+    if (topic === 'wildlife' && facts.topicChecks.animals !== 'none') continue;
     const answer = await check(topic);
     facts.topicChecks[topic] = answer;
+    if (topic === 'wildlife') {
+      facts.topicChecks.previousAnimalCheck = facts.topicChecks.animals;
+      facts.topicChecks.animals = answer === 'wildlife' ? 'other_animal' : 'none';
+    }
     if (
       topic === 'animals' &&
       answer !== 'none' &&
