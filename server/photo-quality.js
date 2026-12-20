@@ -290,25 +290,57 @@ export async function reviewBacklight(photo, result, thumbnail, verify, getFace)
 }
 
 export function needsGlareCheck(row, facts) {
-  if (!canCheckLighting(row, facts) || facts.glareCheck || facts.portrait) return false;
+  if (!canCheckLighting(row, facts, 7) || facts.glareCheck || facts.portrait) return false;
   const topics = [row.category, ...(facts.extraTopics ?? [])];
-  if (!topics.includes('portraits')) return false;
+  if (
+    !facts.issues?.includes('exposure') &&
+    topics.includes('together') &&
+    topics.includes('outdoors')
+  )
+    return true;
+  if (!topics.includes('portraits') || facts.scores.lighting > 6) return false;
   if (facts.issues?.includes('exposure'))
     return facts.observedIssues?.includes('exposure') && facts.scores.lighting <= 5;
   return topics.includes('outdoors');
 }
 
+function lightingPixels(input) {
+  return sharp(input).resize(120, 120, { fit: 'fill' }).greyscale().raw().toBuffer();
+}
+
+// Hard sun can clip a group in the foreground even with deep shadows.
+// Require lost highlights extending into the scene, beyond a white border.
+function clippedForeground(pixels) {
+  let shadows = 0,
+    clipped = 0,
+    lower = 0,
+    bottom = 0;
+  const band = pixels.length / 6;
+  for (let i = 0; i < pixels.length; i++) {
+    if (pixels[i] < 60) shadows++;
+    if (pixels[i] < 245) continue;
+    clipped++;
+    if (i >= 5 * band) bottom++;
+    else if (i >= 4 * band) lower++;
+  }
+  return (
+    shadows >= pixels.length * 0.1 &&
+    clipped >= pixels.length * 0.03 &&
+    lower >= band * 0.03 &&
+    bottom >= band * 0.06
+  );
+}
+
+export async function veilingGlare(input, severeOnly = false) {
+  return liftedShadows(await lightingPixels(input), severeOnly);
+}
+
 // Veiling glare lifts even the deepest shadows while a small localized
 // source clips. Exclude broad white skies, high-key scenes and silhouettes.
-export async function veilingGlare(input, severeOnly = false) {
+function liftedShadows(pixels, severeOnly) {
   const grid = 6,
     tileSize = 20,
     side = grid * tileSize;
-  const pixels = await sharp(input)
-    .resize(side, side, { fit: 'fill' })
-    .greyscale()
-    .raw()
-    .toBuffer();
   const tiles = new Uint16Array(grid * grid);
   let clipped = 0;
   for (let i = 0; i < pixels.length; i++) {
@@ -344,16 +376,20 @@ export async function reviewGlare(photo, result, thumbnail) {
   const facts = JSON.parse(result.facts);
   if (!needsGlareCheck({ ...photo, category: result.category, private: result.private }, facts))
     return result;
-  let glare;
+  let glare, clipped;
   const existing = facts.issues?.includes('exposure');
   try {
-    glare = await veilingGlare(thumbnail, existing);
+    const pixels = await lightingPixels(thumbnail);
+    const topics = [result.category, ...(facts.extraTopics ?? [])];
+    clipped = !existing && topics.includes('together') && clippedForeground(pixels);
+    glare =
+      facts.scores.lighting <= 6 && topics.includes('portraits') && liftedShadows(pixels, existing);
   } catch (error) {
     console.warn('Проверка освещения', photo.id, error.code);
     return result;
   }
-  facts.glareCheck = { glare, originalLighting: facts.scores.lighting };
-  return lightingResult(result, facts, glare, existing ? 3 : 5);
+  facts.glareCheck = { glare, clipped, originalLighting: facts.scores.lighting };
+  return lightingResult(result, facts, glare || clipped, existing ? 3 : 5);
 }
 
 // A lighting warning alone is not grounds for recommending deletion.

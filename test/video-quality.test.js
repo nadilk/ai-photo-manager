@@ -38,6 +38,16 @@ test('short videos avoid the audio-only tail and migration retries only incomple
   assert.equal(queued[0].analysis_error, null);
   assert.equal(queued[1].decision, 'keep');
   assert.deepEqual(JSON.parse(queued[1].facts), { sampleTimes: [0.2, 2], pendingVideo: 1 });
+  // A later catalog upgrade must not resample a complete one-frame clip.
+  db.exec(
+    "UPDATE photos SET analysis_state='ready',facts='{\"sampleTimes\":[0]}' WHERE path='one'",
+  );
+  setSetting(db, 'catalogRules', '26');
+  upgradeObservations(db);
+  assert.equal(
+    db.prepare("SELECT analysis_state FROM photos WHERE path='one'").get().analysis_state,
+    'ready',
+  );
 });
 
 test('an underexposed movie requires persistent darkness through the final sample', async () => {

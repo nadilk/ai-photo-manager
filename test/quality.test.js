@@ -357,6 +357,45 @@ test('veiling glare requires lifted shadows with localized clipping, not a brigh
   }
 });
 
+test('harsh sunlight on an outdoor group lowers lighting without suggesting deletion', async () => {
+  const facts = {
+    scores: { lighting: 7, sharpness: 8, composition: 8, moment: 8 },
+    extraTopics: ['outdoors'],
+    selection: { purpose: 'memory' },
+    issues: [],
+  };
+  const row = {
+    kind: 'photo',
+    category: 'together',
+    private: 0,
+    score: 7.8,
+    suggested: 0,
+    facts: JSON.stringify(facts),
+  };
+  const sky = await lightingSample(15, 28);
+  const sun = await sharp(sky).flip().png().toBuffer();
+  const result = await reviewGlare(row, row, sun);
+  const updated = JSON.parse(result.facts);
+  assert.equal(updated.glareCheck.clipped, true);
+  assert.deepEqual(updated.issues, ['exposure']);
+  assert.equal(updated.scores.lighting, 5);
+  assert.equal(result.suggested, 0);
+  assert.ok(result.score < row.score);
+  assert.equal(await reviewGlare(row, result, null), result);
+  for (const background of [
+    sky,
+    await sharp(await lightingSample(110, 28))
+      .flip()
+      .png()
+      .toBuffer(),
+  ]) {
+    const clear = await reviewGlare(row, row, background);
+    assert.equal(clear.score, row.score);
+    assert.deepEqual(JSON.parse(clear.facts).issues, []);
+  }
+  assert.equal(await reviewGlare({ ...row, manual_private: 1 }, row, null), row);
+});
+
 test('severe haze reduces lighting only with confirmed exposure, lifted blacks and broad clipping', async () => {
   const facts = {
     scores: { lighting: 5, sharpness: 6, composition: 7, moment: 6 },

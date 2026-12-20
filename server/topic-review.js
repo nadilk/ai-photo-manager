@@ -72,26 +72,33 @@ function observation(row, facts) {
   const [primary, ...extras] = facts.observedTopics ?? [row.category, ...(facts.extraTopics ?? [])];
   const pose = row.kind === 'video' ? 'not_posed' : facts.pose;
   const topics = topicsFor(primary, row.label, extras, pose, facts.topicChecks);
+  if (facts.topicChecks?.textCard === 'card' || facts.topicChecks?.mobile === 'mobile')
+    return { primary, extras, pose, topics, pending: [] };
   const isPublic = (row.manual_private ?? row.private) === 0;
   const posedEvent =
     row.kind === 'photo' &&
     Boolean(pose && pose !== 'not_posed') &&
     [primary, ...extras].includes('celebrations');
   const pending = ambiguousTopics(topics, row.label, facts.topicChecks, isPublic, posedEvent);
-  // Tall text cards often contain stock photography. Do not infer a
-  // personal group or describe its members from the illustration alone.
+  // Shared graphics can contain a convincing posed group. Size only
+  // shortlists candidates. Require visible layout or phone controls.
   if (
     isPublic &&
     row.kind === 'photo' &&
-    row.width > 0 &&
-    row.width <= 1080 &&
-    row.height >= row.width * 1.7 &&
-    pose === 'not_posed' &&
-    topics.includes('together') &&
     !facts.topicChecks?.textCard &&
-    facts.scores?.moment <= 6
-  )
-    pending.unshift('textCard');
+    !['screens', 'documents'].includes(topics[0])
+  ) {
+    // A physical card may just be underneath the actual subject.
+    const greeting = /^(?:поздравительная открытка|открытка с (?:надписью|поздравлени))/iu.test(
+      row.label,
+    );
+    const group = topics.includes('together') && row.width > 0 && row.width <= 1080;
+    const tall = group && row.height >= row.width * 1.7 && pose === 'not_posed';
+    const small = group && row.height > 0 && row.height <= 1080;
+    if (greeting || (small && pose === 'clear') || ((small || tall) && facts.scores?.moment <= 6))
+      pending.unshift('textCard');
+    else if (tall && !facts.topicChecks?.mobile) pending.unshift('mobile');
+  }
   if (
     isPublic &&
     row.kind === 'photo' &&
@@ -191,6 +198,15 @@ function observation(row, facts) {
     pending.push('wildlife');
   if (isPublic && needsSceneryCheck(primary, extras, topics, row.label, facts.topicChecks))
     pending.push('scenery');
+  // A playground can be a paved yard or sit under a canopy of trees.
+  if (
+    isPublic &&
+    row.kind === 'video' &&
+    topics[0] === 'everyday' &&
+    !facts.topicChecks?.park &&
+    /(?:детской|игровой) площадке|на скамейке|на лавочке/iu.test(row.label)
+  )
+    pending.push('park');
   if (
     isPublic &&
     row.kind === 'photo' &&
@@ -323,7 +339,8 @@ export async function refineTopics(row, check) {
     if (topic === 'wildlife' && facts.topicChecks.animals !== 'none') continue;
     const answer = await check(topic);
     facts.topicChecks[topic] = answer;
-    if (topic === 'textCard' && answer === 'card') break;
+    if ((topic === 'textCard' && answer === 'card') || (topic === 'mobile' && answer === 'mobile'))
+      break;
     if (topic === 'wildlife') {
       facts.topicChecks.previousAnimalCheck = facts.topicChecks.animals;
       facts.topicChecks.animals = answer === 'wildlife' ? 'other_animal' : 'none';
@@ -356,7 +373,10 @@ export async function refineTopics(row, check) {
     label = 'Средство для уборки или мытья посуды';
   }
   const result = { ...row, label, category };
-  if (facts.topicChecks.textCard === 'card') {
+  if (facts.topicChecks.mobile === 'mobile' && primary !== 'documents') {
+    facts.observedLabel ??= label;
+    result.label = 'Снимок экрана телефона';
+  } else if (facts.topicChecks.textCard === 'card') {
     facts.observedLabel ??= label;
     result.label = 'Иллюстрация с текстом';
   }

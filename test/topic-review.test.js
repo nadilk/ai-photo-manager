@@ -54,6 +54,55 @@ test('a captioned illustration does not establish a personal relationship', asyn
   });
 });
 
+test('greetings, compact group graphics and phone posts need evidence of the medium', async () => {
+  const group = card('Два человека в парке', 'together', 'outdoors');
+  const photo = { kind: 'photo', private: 0, width: 720, height: 480 };
+  const posed = {
+    ...photo,
+    ...group,
+    facts: JSON.stringify({ ...JSON.parse(group.facts), pose: 'clear', scores: { moment: 9 } }),
+  };
+  const phone = { ...photo, ...group, height: 1560 };
+  const greeting = { ...photo, ...card('Поздравительная открытка с цветами', 'celebrations') };
+  for (const [row, key, answer] of [
+    [posed, 'textCard', 'card'],
+    [phone, 'mobile', 'mobile'],
+    [greeting, 'textCard', 'card'],
+  ]) {
+    const result = await refineTopics(row, (topic) => {
+      assert.equal(topic, key);
+      return answer;
+    });
+    assert.deepEqual(topics(result), ['screens']);
+    assert.equal(JSON.parse(result.facts).observedLabel, row.label);
+    assert.equal(await refineTopics(result, assert.fail), result);
+  }
+  assert.deepEqual(topics(await refineTopics(posed, () => 'photo')), [
+    'together',
+    'outdoors',
+    'portraits',
+  ]);
+  assert.deepEqual(topics(await refineTopics(phone, () => 'other')), ['together', 'outdoors']);
+  await refineTopics({ ...posed, private: 1 }, assert.fail);
+  await refineTopics({ ...posed, width: 2560 }, assert.fail);
+  await refineTopics({ ...photo, ...card('Ребёнок держит открытку', 'portraits') }, assert.fail);
+  const physical = await refineTopics(
+    { ...photo, ...card('Ключ на открытке с поздравлением', 'everyday') },
+    (key) => {
+      assert.equal(key, 'desktop');
+      return 'no_strip';
+    },
+  );
+  assert.deepEqual(topics(physical), ['everyday']);
+});
+
+test('a posed visitor survives rejection of a statue as wildlife', () => {
+  const label = 'Мужчина стоит у скульптуры льва';
+  assert.deepEqual(topicsFor('animals', label, ['travel'], 'clear'), ['travel', 'portraits']);
+  assert.deepEqual(topicsFor('animals', label, ['travel'], 'not_posed'), ['travel']);
+  assert.deepEqual(topicsFor('animals', 'Статуя льва', ['travel'], 'clear'), ['travel']);
+});
+
 test('a furniture detail needs visual evidence before suggesting review on fresh and cached results', async () => {
   const base = card('Фрагмент кресла с маркировкой', 'tech');
   const row = {
@@ -301,6 +350,29 @@ test('live music is discoverable across scenes, without tagging devices or ticke
     assert.ok(!topicsFor('everyday', label).includes('concerts'));
 });
 
+test('a stage performance with an audience overrides a generic party guess', () => {
+  const label = 'Ночное выступление перед сценой с толпой зрителей';
+  assert.deepEqual(
+    topicsFor('celebrations', label, ['outdoors'], 'not_posed', {
+      celebrations: 'celebration',
+    }),
+    ['concerts'],
+  );
+  assert.deepEqual(topicsFor('celebrations', 'Концертная площадка со сценой и толпой зрителей'), [
+    'concerts',
+  ]);
+  assert.deepEqual(topicsFor('celebrations', label + ' на новогоднем празднике'), [
+    'celebrations',
+    'concerts',
+  ]);
+  for (const scene of [
+    'Человек перед сценой',
+    'Портрет перед сценой с толпой',
+    'Афиша ночного выступления перед сценой с толпой',
+  ])
+    assert.ok(!topicsFor('everyday', scene).includes('concerts'));
+});
+
 test('a generic screenshot caption needs support when no observed tag indicates a screen', async () => {
   const input = { ...card('Скриншот с телефона', 'everyday'), kind: 'photo', private: 0 };
   const physical = await refineTopics(input, (key) => {
@@ -527,6 +599,26 @@ test('an excursion can have a prominent uncaptioned landscape, with a cached pub
     await refineTopics({ ...row, label: 'Площадь перед магазином' }, assert.fail);
     await refineTopics({ ...row, ...card('Туристы у крепости', 'travel') }, assert.fail);
     await refineTopics({ ...row, label: 'Вид на замок с холма' }, assert.fail);
+  }
+});
+
+test('roadside views and playgrounds only gain nature with visual confirmation', async () => {
+  const road = { ...card('Знак на обочине', 'travel', 'outdoors'), kind: 'photo', private: 0 };
+  const clip = { ...card('Качели на детской площадке', 'everyday'), kind: 'video', private: 0 };
+  for (const [row, key, answer] of [
+    [road, 'scenery', 'landscape'],
+    [clip, 'park', 'park'],
+  ]) {
+    const result = await refineTopics(row, (topic) => {
+      assert.equal(topic, key);
+      return answer;
+    });
+    assert.ok(topics(result).includes('outdoors'));
+    assert.equal(await refineTopics(result, assert.fail), result);
+    const negative = await refineTopics(row, () => 'incidental');
+    assert.deepEqual(topics(negative), [row.category]);
+    assert.equal(await refineTopics(negative, assert.fail), negative);
+    await refineTopics({ ...row, manual_private: 1 }, assert.fail);
   }
 });
 

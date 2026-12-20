@@ -80,6 +80,9 @@ function livePerformance(label) {
   if (/билет|афиш|плакат|реклам|трансляци|по телевизору|на экране|пустая сцена/iu.test(label))
     return false;
   return (
+    (/сценой|перед сцен[а-яё]*/iu.test(label) &&
+      /толп|зрител|публик/iu.test(label) &&
+      /выступлен|концертн|ночн[а-яё]+ мероприяти/iu.test(label)) ||
     /концертн[а-яё]+ площадк[а-яё]* с живой музыкой/iu.test(label) ||
     /(?:^|\s)концерт(?:а|е|у|ом|ы|ов)?(?![а-яё])/iu.test(label) ||
     (/(?:сцене|сценическ|концертн|под [а-яё]+ светом)/iu.test(label) &&
@@ -135,7 +138,8 @@ export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
     return ['portraits'];
   if (checks.parkedVehicle === 'vehicle') return ['tech'];
   if (checks.meal === 'meal') return ['food'];
-  if (checks.mobile === 'mobile') return ['documents', 'screens'];
+  if (checks.mobile === 'mobile')
+    return category === 'documents' ? ['documents', 'screens'] : ['screens'];
   if (checks.surface === 'fragment') return ['everyday'];
   if (checks.desktop === 'desktop') return ['screens'];
   if (checks.workout === 'readout') return ['screens', 'tech'];
@@ -153,7 +157,11 @@ export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
   if (checks.together === 'group' && topics.includes('portraits') && !topics.includes('together'))
     topics.push('together');
   if (checks.soloPortrait === 'closeUp' && topics.length === 1 && topics[0] === 'everyday')
-    return ['portraits'];
+    topics[0] = 'portraits';
+  if (checks.park === 'park' && !topics.includes('outdoors')) {
+    if (topics[0] === 'everyday') topics[0] = 'outdoors';
+    else topics.push('outdoors');
+  }
   if (
     (checks.portraits === 'closePair' || checks.groupPose === 'posed') &&
     topics.includes('together') &&
@@ -246,7 +254,7 @@ export function needsSceneryCheck(primary, extras, topics, label, checks = {}) {
     extras.includes('outdoors') &&
     topics.includes('travel') &&
     !topics.includes('outdoors') &&
-    excursion.test(label)
+    (excursion.test(label) || /обочин|на трассе|за городом|загородн/iu.test(label))
   );
 }
 
@@ -334,10 +342,14 @@ function inferTopics(category, label, extra, pose, checks) {
   }
   if (/зубн\S+ паст|шампун|косметик|моющ\S+ средств/iu.test(label) && main === 'food')
     main = 'everyday';
+  // A rejected statue tag should not suppress independent pose evidence.
+  const posedAtExhibit = main === 'animals' && imitation.test(label) && mentionsPeople(label);
   if (
     selfie.test(label) ||
     /портрет|позиру(?:ет|ют) (?:перед камерой|для фото)/iu.test(label) ||
-    (pose && pose !== 'not_posed' && !['tech', 'food', 'animals'].includes(main))
+    (pose &&
+      pose !== 'not_posed' &&
+      (posedAtExhibit || !['tech', 'food', 'animals'].includes(main)))
   )
     tags.add('portraits');
   if (together(label)) tags.add('together');
@@ -352,11 +364,12 @@ function inferTopics(category, label, extra, pose, checks) {
     !excursion.test(label)
   )
     tags.delete('travel');
+  const live = livePerformance(label);
   if (
     main === 'celebrations' &&
     checks.occasion !== 'celebration' &&
     !party.test(label) &&
-    /шоу|бассейн|бассейне|концерт|сцене/iu.test(label)
+    (live || /шоу|бассейн|концерт|сцене/iu.test(label))
   )
     main = 'everyday';
   if (imitation.test(label)) {
@@ -369,7 +382,7 @@ function inferTopics(category, label, extra, pose, checks) {
       main = 'animals';
     tags.add('animals');
   }
-  if (livePerformance(label) && !tags.has('animals') && main !== 'animals') {
+  if (live && !tags.has('animals') && main !== 'animals') {
     if (main === 'everyday' || (main === 'tech' && /музыкант|игра[ею]т на/iu.test(label)))
       main = 'concerts';
     else tags.add('concerts');
