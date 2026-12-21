@@ -890,7 +890,7 @@ function keyboard(event) {
   }
   if (
     event.key === 'Escape' &&
-    selection.value.length &&
+    (selection.value.length || selecting.value) &&
     !detail.value &&
     !document.querySelector('dialog[open]') &&
     !event.target.closest('input, textarea, select')
@@ -1384,10 +1384,8 @@ onBeforeUnmount(() => {
               :view="view"
               :total="total"
               :selection="selection"
-              :photos="photos"
               @selection="setSelection"
               @select-all="selectAll"
-              @notice="notify"
               @complete="completeReview"
             />
             <div v-if="!selection.length" class="view-controls">

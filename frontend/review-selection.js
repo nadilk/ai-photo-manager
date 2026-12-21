@@ -2,19 +2,6 @@ export function eligible(photo, series) {
   return !photo.favourite && (!series || (!photo.series_pick && photo.decision !== 'keep'));
 }
 
-// Use the actual visible area below the sticky toolbar, never the API page.
-// A sliver of a card at the bottom is not enough to judge the photo.
-export function onScreen(cards, top, bottom) {
-  const ids = new Set();
-  for (const card of cards) {
-    const rect = card.getBoundingClientRect();
-    if (rect.top >= bottom) break;
-    if (rect.height > 0 && rect.top >= top && rect.bottom <= bottom)
-      ids.add(Number(card.dataset.reviewId));
-  }
-  return ids;
-}
-
 // Never silently truncate a range, or change a selection on scroll.
 export function extendSelection(current, additions) {
   const ids = new Set(current);

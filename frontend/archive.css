@@ -240,10 +240,6 @@ img {
   font-variant-numeric: tabular-nums;
   margin-right: auto;
 }
-.range-tip {
-  color: var(--muted);
-  font-size: 12px;
-}
 .review-toolbar ~ .photo-day {
   user-select: none;
 }
@@ -270,6 +266,20 @@ img {
   justify-content: space-between;
   margin-top: 12px;
   color: var(--muted);
+}
+.recycle-progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 14px;
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.recycle-progress progress {
+  min-width: 0;
 }
 .batch-tools .select-all {
   font-variant-numeric: tabular-nums;
@@ -340,9 +350,6 @@ img {
   .batch-tools {
     gap: 6px;
     font-size: 12px;
-  }
-  .range-tip {
-    display: none;
   }
   .batch-tools .subtle-button {
     font-size: 12px;

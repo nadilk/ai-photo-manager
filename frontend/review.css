@@ -207,11 +207,6 @@
     display: none;
   }
 }
-@media (max-width: 900px) {
-  .batch-tools .range-tip {
-    display: none;
-  }
-}
 .decision-row .deletion-list {
   font-size: 12px;
   font-variant-numeric: tabular-nums;

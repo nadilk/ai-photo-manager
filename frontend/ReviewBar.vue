@@ -4,47 +4,18 @@ import { Check, ListMinus, Trash2, Undo2, CheckSquare, X } from 'lucide-vue-next
 import { reviewRequest } from './review.js';
 import { image, fileCount, formatBytes } from './library.js';
 import { recycleBatchSize } from '../shared/library.js';
-import { eligible, extendSelection, onScreen } from './review-selection.js';
 import Modal from './Modal.vue';
 const props = defineProps({
   view: String,
   query: String,
   selecting: Boolean,
-  photos: Array,
   selection: Array,
   total: Number,
 });
-const emit = defineEmits(['selection', 'complete', 'notice', 'select-all']);
+const emit = defineEmits(['selection', 'complete', 'select-all']);
 const privateView = computed(() => props.view.startsWith('private'));
 const discarded = computed(() => props.view.endsWith('discarded'));
 const series = computed(() => props.view === 'series');
-const toolbar = ref();
-const wholeSeries = computed(() => series.value && props.photos.length === props.total);
-function selectBatch() {
-  const visible = wholeSeries.value
-    ? null
-    : onScreen(
-        document.querySelectorAll('[data-review-id]'),
-        toolbar.value.closest('.gallery-toolbar').getBoundingClientRect().bottom,
-        window.innerHeight,
-      );
-  const candidates = props.photos.filter(
-    (p) => eligible(p, series.value) && (!visible || visible.has(p.id)),
-  );
-  if (!candidates.length) {
-    emit(
-      'notice',
-      series.value ? 'Нет других кадров для выбора' : 'Прокрутите до целого ряда снимков',
-    );
-    return;
-  }
-  const ids = extendSelection(
-    props.selection.map((p) => p.id),
-    candidates,
-  );
-  if (ids.length === props.selection.length) emit('notice', 'Все видимые кадры уже выбраны');
-  else emit('selection', ids);
-}
 const chosen = computed(() => props.selection);
 const pending = shallowRef(null);
 const saving = ref(false);
@@ -148,21 +119,8 @@ async function send(action) {
 }
 </script>
 <template>
-  <div ref="toolbar" class="batch-tools">
-    <button
-      v-if="!chosen.length"
-      :disabled="busy"
-      class="subtle-button"
-      :title="
-        wholeSeries
-          ? 'Пропустить лучшие кадры, избранное и оставленные'
-          : 'Только полностью видимые карточки. Для диапазона зажмите Shift и отметьте первый и последний кадр.'
-      "
-      @click="selectBatch"
-    >
-      <CheckSquare :size="15" />{{ wholeSeries ? 'Выбрать остальные' : 'Выбрать на экране' }}
-    </button>
-    <template v-else>
+  <div class="batch-tools">
+    <template v-if="chosen.length">
       <button
         class="subtle-button cancel-selection"
         :disabled="busy"
@@ -175,18 +133,9 @@ async function send(action) {
       <strong role="status"
         >Выбрано {{ chosen.length.toLocaleString('ru') }} · {{ bytes(chosen) }}</strong
       >
-      <button
-        v-if="!wholeSeries && chosen.length < total"
-        class="subtle-button range-tip"
-        :disabled="busy"
-        title="Добавить видимые кадры к выбору. Shift + клик для диапазона"
-        @click="selectBatch"
-      >
-        <CheckSquare :size="15" />Добавить с экрана
-      </button>
     </template>
     <button
-      v-if="!wholeSeries && chosen.length < total"
+      v-if="series ? !chosen.length : chosen.length < total"
       class="subtle-button select-all"
       :disabled="busy"
       :title="
@@ -196,6 +145,7 @@ async function send(action) {
       "
       @click="emit('select-all')"
     >
+      <CheckSquare :size="15" />
       {{
         selecting
           ? 'Выбираем…'
@@ -224,7 +174,7 @@ async function send(action) {
   <p v-if="error && !pending" role="alert" class="error-box">{{ error }}</p>
   <Modal
     v-if="pending"
-    title="Переместить оригиналы в корзину Windows?"
+    :title="saving ? 'Перенос в корзину Windows' : 'Переместить оригиналы в корзину Windows?'"
     :busy="busy"
     @close="!busy && (pending = null)"
   >
@@ -234,9 +184,10 @@ async function send(action) {
         Файлы исчезнут из исходных папок. Если они в OneDrive, удаление синхронизируется на других
         устройствах.
       </p>
-      <div v-if="saving" role="status" class="confirm-pages">
+      <p v-if="stopping && saving" class="modal-note">Остановимся после текущей группы файлов.</p>
+      <div v-if="saving" role="status" class="recycle-progress">
         <progress :value="processed" :max="pending.length" aria-label="Обработано файлов" />
-        {{ processed }} из {{ pending.length }}
+        <span>{{ processed.toLocaleString('ru') }} из {{ pending.length.toLocaleString('ru') }}</span>
       </div>
       <div v-else-if="pending.length > previewSize" class="confirm-pages">
         <button class="subtle-button" :disabled="!previewPage" @click="previewPage--">Назад</button>
@@ -256,14 +207,12 @@ async function send(action) {
     </div>
     <footer class="modal-footer">
       <button v-if="saving" class="subtle-button" :disabled="stopping" @click="stopping = true">
-        {{ stopping ? 'Останавливаем…' : 'Остановить после текущей группы' }}
+        {{ stopping ? 'Останавливаем…' : 'Остановить' }}
       </button>
       <button v-else class="subtle-button" @click="pending = null">Отмена</button>
-      <button class="primary-button" :disabled="busy" @click="send('recycle')">
+      <button v-if="!saving" class="primary-button" :disabled="busy" @click="send('recycle')">
         {{
-          busy
-            ? 'Перемещаем…'
-            : 'Переместить в корзину' + (pending.length > 1 ? ' · ' + pending.length : '')
+          'Переместить в корзину' + (pending.length > 1 ? ' · ' + pending.length : '')
         }}
       </button>
     </footer>

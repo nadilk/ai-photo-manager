@@ -20,10 +20,10 @@ attire: ordinary = no person, fully dressed, ordinary street or sports clothes, 
 setting: waterfront ONLY for a swimming or sunbathing setting (beach, pool, bathing area, coastal resort sun lawn, seaside swim). City canals, balconies, hotel rooms, ordinary boats and streets are other.
 purpose: judge why this specific frame was taken, independently of clarity or privacy.
 inspection = temporary practical close-up or documentation of household furniture, damage, hardware, repairs, measurements, medical checks, teeth, skin, etc. Includes wider shots of a bare bed frame, unpacking or a repair in progress.
-fragment = isolated unposed fragment of a body, clothing, furniture or surface filling the frame with no self-contained subject or scene. A cut-off back, waist, hand, upholstery or table edge is a fragment.
+fragment = a clearly unintentional crop of clothing, furniture or a surface with no identifiable subject or scene. A missing face alone is not evidence of an accident.
 accidental = blank, pocket shot or no discernible subject.
 record = legible document, receipt, screenshot, important information or text to keep.
-memory = portraits, intentional poses, celebrations, everyday life, places, landscapes, food, pets, intentional still life or art. Even a technically poor portrait can be a memory. Do not infer a memory from sharpness alone. If the entire subject is an isolated body part or a cropped waist/back without a face, action, or scene, always choose fragment, even if private.`;
+memory = portraits, intentional details, poses, celebrations, everyday life, places, landscapes, food, pets, still life or art. Personal close-ups and private poses may deliberately omit the face. Prefer memory when intent is unclear. Only infer a medical check from visible evidence of an examination.`;
 
 export function validateSelection(result) {
   if (!Object.entries(fields).every(([key, options]) => options.includes(result?.[key]))) {
@@ -131,13 +131,48 @@ export function applySelection(photo, observation, model, verification = null) {
     original: previous,
     verification,
   };
+  const isPrivate = Number(privacy !== 'public');
+  if (photo.manual_private ?? isPrivate)
+    return { private: isPrivate, ...privateAssessment({ ...facts, privacy, selection }, photo) };
   return applyPurposeLimit(
     {
-      private: Number(privacy !== 'public'),
+      private: isPrivate,
       suggested: Number(Boolean(failedVideo || previous.suggested)),
       score: previous.score,
     },
     { ...facts, privacy, selection },
+  );
+}
+
+// A private close-up may be deliberately cropped. Require a severe defect
+// corroborated by the original rating, before the portrait score caps.
+// Duplicate checks and explicit user decisions remain independent.
+const isolatedDetail =
+  /^(?:крупный план[: ]+)?(?:спина|плечо|локоть|рук[аи]|ног[аи]|колени|ступни|затылок|часть тела|фрагмент одежды|нижняя часть тела|верхняя часть тела)(?:\s|$)/iu;
+
+export function privateAssessment(facts, photo) {
+  const { selection, issues = [], portrait } = facts;
+  if (!Number.isFinite(selection?.original?.score)) return null;
+  const scores = portrait?.originalScores ?? facts.scores;
+  const severe =
+    (issues.includes('blur') && scores?.sharpness <= 2) ||
+    (issues.includes('exposure') && scores?.lighting <= 2);
+  // Require agreement from the caption, framing, pose and the separate
+  // attire check. Never infer the contents of a clip from one still.
+  const isolated =
+    photo.kind === 'photo' &&
+    (selection.observedPurpose ?? selection.purpose) === 'fragment' &&
+    selection.verification === 'dressed' &&
+    facts.pose === 'not_posed' &&
+    issues.includes('framing') &&
+    !facts.event &&
+    isolatedDetail.test(photo.label);
+  let purpose = selection.purpose;
+  if (isolated) purpose = 'fragment';
+  else if (['fragment', 'inspection'].includes(purpose)) purpose = 'memory';
+  return applyPurposeLimit(
+    { score: selection.original.score, suggested: Number(severe) },
+    { ...facts, selection: { ...selection, purpose } },
   );
 }
 

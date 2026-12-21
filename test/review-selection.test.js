@@ -1,14 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { eligible, extendSelection, onScreen, toggleReview } from '../frontend/review-selection.js';
-
-test('viewport excludes covered or partially visible cards after infinite scroll', () => {
-  const cards = [60, 160, 260, 360, 460].map((top, i) => ({
-    dataset: { reviewId: String(240 + i) },
-    getBoundingClientRect: () => ({ top, height: 100, bottom: top + 100 }),
-  }));
-  assert.deepEqual([...onScreen(cards, 120, 440)], [241, 242]);
-});
+import { eligible, extendSelection, toggleReview } from '../frontend/review-selection.js';
 
 test('series ranges skip picks, favourites and retained shots in both directions', () => {
   const photos = [

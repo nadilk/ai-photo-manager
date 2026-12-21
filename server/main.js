@@ -7,6 +7,7 @@ import { mkdir, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import sharp from 'sharp';
 import { reviewBatch } from './review.js';
+import { privateAssessment } from './selection.js';
 import { previewCopies } from './review-copies.js';
 import { playbackCopy } from './playback.js';
 import { Worker } from 'node:worker_threads';
@@ -368,6 +369,13 @@ app.patch('/api/photos/:id', (req, res) => {
     values.push(typeof value === 'boolean' ? Number(value) : value);
   }
   if (!updates.length) throw invalid('Укажите изменение.');
+  if (edits.manual_private && photo.visibility !== 1 && photo.facts) {
+    const revised = privateAssessment(photo.facts, photo);
+    if (revised && !photo.facts.issues?.includes('truncated')) {
+      updates.push('score=?', 'suggested=?', 'facts=?');
+      values.push(revised.score, revised.suggested, revised.facts);
+    }
+  }
   if (edits.series_excluded) updates.push('series_id=NULL', 'series_pick=0');
   db.prepare(`UPDATE photos SET ${updates.join(',')} WHERE id=?`).run(...values, id);
   worker.postMessage({ type: 'groups' });
