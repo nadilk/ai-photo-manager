@@ -34,6 +34,10 @@ namespace PhotoManager
         readonly System.Collections.Concurrent.ConcurrentQueue<string> commands =
             new System.Collections.Concurrent.ConcurrentQueue<string>();
         public bool TakeCommand(out string command) { return commands.TryDequeue(out command); }
+        public void Navigate(string hash)
+        {
+            if (Active) server.StandardInput.WriteLine("OPEN " + hash);
+        }
         public void SendSettings(object state)
         {
             var json = new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(state);

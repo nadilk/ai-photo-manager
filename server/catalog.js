@@ -86,7 +86,7 @@ export function libraryStatus(db) {
   return { ...photos, ...vision, ...series, years, breakdown, sources };
 }
 
-export function listPhotos(db, query) {
+export function listPhotos(db, query, { selection = false } = {}) {
   const conditions = [visible];
   const values = {};
   const scopes = { private: 1, 'private-review': 1, 'private-discarded': 1, pending: -1 };
@@ -160,7 +160,7 @@ export function listPhotos(db, query) {
       ? query.reason
       : '';
   let summary;
-  if (reviewing && !Number(query.offset)) {
+  if (!selection && reviewing && !Number(query.offset)) {
     // A single scan supplies both facets. Changing one updates the other.
     const rows = db
       .prepare(
@@ -195,6 +195,16 @@ export function listPhotos(db, query) {
     values.kind = kind;
   }
   const filter = conditions.join(' AND ');
+  // Use the exact gallery predicates. Selecting thousands of items needs
+  // neither their model output nor a page of rendered cards for each batch.
+  if (selection) {
+    if (!reviewing && scope !== 'series') return { items: [] };
+    const series = scope === 'series' ? "AND coalesce(p.series_pick,0)=0 AND p.decision IS NOT 'keep'" : '';
+    const items = db.prepare(`SELECT p.id,p.size,p.modified,p.decision,p.name,p.video_color,
+      ${visibility} AS visibility FROM photos p WHERE ${filter}
+      AND p.media_state='ready' AND p.favourite=0 ${series} ORDER BY p.id`).all(values);
+    return { items };
+  }
   summary ??= db.prepare(`SELECT count(*) count FROM photos p WHERE ${filter}`).get(values);
   const order =
     scope === 'series'

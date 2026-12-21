@@ -96,7 +96,14 @@ export async function fixture(page) {
     if (method !== 'GET') writes.push({ path, method, body });
     requests.push(path + '?' + q);
     if (path === '/events') return ok();
-    if (path === '/status') return send(stats);
+    if (path === '/status') {
+      const marked = photos.filter((p) => !p.recycled && p.decision === 'discard');
+      return send({
+        ...stats,
+        discarded: marked.filter((p) => !p.visibility).length,
+        privateDiscarded: marked.filter((p) => p.visibility).length,
+      });
+    }
     if (path === '/notifications') return ok();
     if (path === '/errors') return send([{ name: 'failed.mp4', error: 'Файл повреждён' }]);
     if (path === '/control') {

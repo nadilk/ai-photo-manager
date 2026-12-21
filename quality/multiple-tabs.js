@@ -73,6 +73,19 @@ try {
   assert.equal(opened, 2);
   assert.equal(streams.size, 1);
   await change('Новый владелец соединения');
+  // The foreground page need not own the stream. Simulate focus explicitly
+  // because headless Chromium treats every test page as focused.
+  for (const [i, page] of pages.entries()) {
+    await page.evaluate((focused) => {
+      document.hasFocus = () => focused;
+    }, i === 2);
+  }
+  const [stream] = streams;
+  stream.write('event: navigate\ndata: private-discarded\n\n');
+  stream.write('event: navigate\ndata: discarded\n\n');
+  await pages[2].getByRole('heading', { name: 'На удаление', exact: true }).waitFor();
+  assert.equal(pages.filter((page) => page.url().includes('#view=')).length, 1);
+  assert.equal(context.pages().length, 7);
   assert.deepEqual(errors, []);
   console.log('Multiple tabs OK · 8 tabs, 1 stream, live updates after handover');
 } finally {

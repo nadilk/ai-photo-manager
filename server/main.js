@@ -48,6 +48,7 @@ db.function('fold', { deterministic: true }, (value) =>
 const app = express();
 const server = createServer(app);
 const clients = new Set();
+let pendingNavigation;
 let worker;
 let visionWorker;
 let visionStatus = {};
@@ -61,6 +62,14 @@ function announce() {
     notification = null;
     for (const client of clients) client.write('data: changed\n\n');
   }, 500);
+}
+
+// A background tab closes its stream. If the tray restores the last hidden
+// window, deliver the shortcut as soon as that window reconnects.
+function navigateFromTray(view) {
+  const message = 'event: navigate\ndata: ' + view + '\n\n';
+  pendingNavigation = clients.size ? null : { message, expires: Date.now() + 3000 };
+  for (const client of clients) client.write(message);
 }
 
 function startVision() {
@@ -114,6 +123,8 @@ function invalid(message, statusCode = 400) {
 
 app.disable('x-powered-by');
 app.use(localRequest);
+// Review carries one version tuple per explicitly selected item.
+app.post('/api/review', express.json({ limit: '8mb' }));
 app.use('/api', express.json({ limit: '16kb' }));
 app.use('/api', (_req, res, next) => {
   res.set('Cache-Control', 'no-store');
@@ -158,6 +169,8 @@ app.get('/api/events', (req, res) => {
   res.flushHeaders();
   clients.add(res);
   res.write('data: connected\n\n');
+  if (pendingNavigation?.expires > Date.now()) res.write(pendingNavigation.message);
+  pendingNavigation = null;
   const ping = setInterval(() => res.write(': ping\n\n'), 20000);
   res.on('close', () => {
     clients.delete(res);
@@ -233,6 +246,9 @@ app.get('/api/folders', async (req, res) => {
 });
 
 app.get('/api/photos', (req, res) => res.json(listPhotos(db, req.query)));
+app.get('/api/review/selection', (req, res) =>
+  res.json(listPhotos(db, req.query, { selection: true })),
+);
 app.get('/api/review/copies', (_req, res) => res.json(previewCopies(db)));
 // Deciding on consecutive frames shouldn't rebuild every series between keystrokes.
 let reviewTimer;
@@ -505,6 +521,8 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, shutdown);
 if (desktop) {
   // Only the tray owns this pipe. No HTTP request can supply a model host.
   createInterface({ input: process.stdin }).on('line', (line) => {
+    const open = /^OPEN #view=(review|discarded|settings)$/.exec(line);
+    if (open && !stopping) return navigateFromTray(open[1]);
     if (line.startsWith('SETTINGS ') && !stopping) {
       modelSettings.update(line.slice('SETTINGS '.length));
       return;

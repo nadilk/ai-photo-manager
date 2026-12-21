@@ -40,6 +40,31 @@ const item = (id) => ({ id, size: 4, modified: 1, decision: null });
 const snapshots = (db) =>
   db.prepare('select id,decision,copy_keeper from photos order by id').all();
 
+test('bulk selection honours the exact filter and rejects changes without adding new arrivals', async (t) => {
+  const db = library(t);
+  const select = (filter) => listPhotos(db, filter, { selection: true }).items;
+  const filter = { scope: 'review', reason: 'copies', kind: 'photo', year: '2024' };
+  const items = select(filter);
+  assert.deepEqual(items.map((p) => p.id), [2]);
+  assert.deepEqual(select({ ...filter, year: '2023' }), []);
+  assert.deepEqual(select({ scope: 'private-review' }).map((p) => p.id), [3]);
+  assert.deepEqual(select({ scope: 'review', kind: 'video' }).map((p) => p.id), [6]);
+  assert.deepEqual(select({ scope: 'all' }), []);
+  db.exec('UPDATE photos SET favourite=0 WHERE id=4');
+  const command = { action: 'discard', filter, items };
+  await assert.rejects(reviewBatch(db, command, 1));
+  const result = await reviewBatch(db, command, 0);
+  assert.equal(result.changed, 1);
+  assert.deepEqual(select({ scope: 'discarded' }).map((p) => p.id), [2]);
+  assert.equal(select(filter)[0].id, 4);
+  await reviewBatch(db, { action: 'undo', undoId: result.undo.id }, 0);
+  const before = snapshots(db);
+  const both = select(filter);
+  db.exec('UPDATE photos SET duplicate_of=NULL WHERE id=4');
+  await assert.rejects(reviewBatch(db, { ...command, items: both }, 0));
+  assert.deepEqual(snapshots(db), before);
+});
+
 test('explicit duplicate plan protects hidden and kept items, validates every group, and reverses in one step', async (t) => {
   const db = library(t);
   const before = snapshots(db),

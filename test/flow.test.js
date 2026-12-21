@@ -123,6 +123,24 @@ test(
       });
 
     assert.equal((await update('/control', { action: 'pause' })).status, 202);
+    // A whole library exceeds the ordinary JSON budget. Nonexistent files
+    // must reach version validation and fail without changing the catalogue.
+    const bulk = Array.from({ length: 4000 }, (_, id) => ({
+      id, size: 1, modified: 2, decision: null,
+    }));
+    assert.equal((await update('/review', { action: 'discard', items: bulk })).status, 409);
+    assert.deepEqual(await json('/review/selection?scope=review'), { items: [] });
+    const controller = new AbortController();
+    const stream = await request('/events?shared=1', { signal: controller.signal });
+    const reader = stream.body.getReader();
+    app.stdin.write('OPEN #view=discarded\r\n');
+    let messages = '';
+    while (!messages.includes('event: navigate\ndata: discarded')) {
+      const chunk = await reader.read();
+      assert.ok(!chunk.done);
+      messages += new TextDecoder().decode(chunk.value);
+    }
+    controller.abort();
     const switchTo = async (profile, expected) => {
       app.stdin.write('AI ' + profile + ' 127.0.0.1:' + fakeModel.address().port + '\r\n');
       return until(

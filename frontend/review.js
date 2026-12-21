@@ -1,10 +1,10 @@
 import { api, fileCount } from './library.js';
 
-export function reviewRequest(privateView, action, rows) {
+export function reviewRequest(privateView, action, rows, filter) {
   const items = rows.map(({ id, size, modified, decision }) => ({ id, size, modified, decision }));
   return api('/review' + (privateView ? '?access=private' : ''), {
     method: 'POST',
-    body: { items, action, confirm: action === 'recycle' ? 'windows-recycle' : undefined },
+    body: { items, action, filter, confirm: action === 'recycle' ? 'windows-recycle' : undefined },
   });
 }
 
@@ -12,7 +12,7 @@ export function undoTitle(step) {
   if (!step) return '';
   const label = {
     keep: 'Оставить',
-    discard: 'Отложить',
+    discard: 'На удаление',
     restore: 'Вернуть',
     copies: 'Разбор копий',
   }[step.action];

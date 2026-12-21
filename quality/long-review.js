@@ -58,6 +58,8 @@ try {
       lists++;
       return send(listPhotos(db, Object.fromEntries(searchParams)));
     }
+    if (pathname === '/api/review/selection')
+      return send(listPhotos(db, Object.fromEntries(searchParams), { selection: true }));
     if (pathname === '/api/review/copies') return send(previewCopies(db));
     if (pathname === '/api/review') {
       const body = req.postDataJSON();
@@ -83,6 +85,27 @@ try {
   const current = (id) => page.getByRole('dialog', { name: 'IMG_' + id + '.jpg' }).waitFor();
   const key = (k) => page.keyboard.press(k);
   await page.goto(server.resolvedUrls.local[0] + '#view=review');
+  await loc('.select-all').click();
+  const selectedCount = (n) =>
+    page.waitForFunction(
+      (n) =>
+        document
+          .querySelector('.batch-tools strong')
+          ?.textContent.replace(/\s/g, '')
+          .startsWith('Выбрано' + n + '·'),
+      n,
+    );
+  await selectedCount(4000);
+  assert.ok((await loc('.tile').count()) < 4000);
+  await loc('.tile-check').first().click();
+  await selectedCount(3999);
+  await loc('.batch-tools .caution').click();
+  await page.waitForFunction(() => document.querySelectorAll('.tile').length === 1);
+  assert.equal(libraryStatus(db).discarded, 3999);
+  assert.equal(db.prepare('select decision from photos where id=4000').get().decision, null);
+  await click('Отменить решение');
+  await page.waitForFunction(() => document.querySelectorAll('.tile').length === 73);
+  assert.equal(libraryStatus(db).review, 4000);
   await click('Начать разбор');
   await current(4000);
   for (const [width, height] of [
@@ -120,10 +143,12 @@ try {
   assert.ok(lists - before <= 3);
   assert.equal(libraryStatus(db).review, 3900);
   assert.equal(libraryStatus(db).discarded, 50);
+  await btn('Список на удаление · 50').waitFor();
   await key('Control+z');
   await current(3900);
   await loc('dialog').getByRole('button', { name: 'Отменить решение' }).click();
   await current(3901);
+  await btn('Список на удаление · 49').waitFor();
   await click('Закрыть');
   await page.reload();
   await click('Отменить решение');
@@ -156,6 +181,18 @@ try {
   await loc('.photo-card').first().waitFor();
   assert.equal(await loc('.tile').first().getAttribute('data-review-id'), '699');
   await shot('large');
+  await key('Control+a');
+  await selectedCount(299);
+  await loc('.batch-tools .caution').click();
+  await btn('Отменить решение').waitFor();
+  await page.waitForFunction(() => !document.querySelector('.tile'));
+  assert.equal(
+    db.prepare("select count(*) n from photos where kind='video' and decision='discard'").get().n,
+    299,
+  );
+  await click('Отменить решение');
+  await loc('.tile').first().waitFor();
+  assert.equal(libraryStatus(db).review, 3903);
   assert.deepEqual(errors, []);
   console.log('Long review OK · 4000 items');
 } finally {

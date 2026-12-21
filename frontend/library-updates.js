@@ -1,6 +1,6 @@
 // A persistent HTTP/1.1 stream in every tab can exhaust the browser's entire
 // connection pool. Elect one visible tab and relay only invalidations.
-export function watchLibrary(onChange) {
+export function watchLibrary(onChange, onNavigate) {
   let active;
   function disconnect() {
     active?.abort();
@@ -19,17 +19,25 @@ export function watchLibrary(onChange) {
     }
     if (!navigator.locks || typeof BroadcastChannel === 'undefined') return poll();
     const channel = new BroadcastChannel('photo-library');
-    channel.onmessage = onChange;
+    function receive(data) {
+      if (signal.aborted) return;
+      if (data === 'changed') onChange();
+      else if (document.hasFocus() && ['review', 'discarded', 'settings'].includes(data))
+        onNavigate(data);
+    }
+    channel.onmessage = (event) => receive(event.data);
     signal.addEventListener('abort', () => channel.close(), { once: true });
 
     function listen() {
       if (signal.aborted) return;
       const stream = new EventSource('/api/events?shared=1');
-      stream.onmessage = () => {
+      function relay(data) {
         if (signal.aborted) return;
-        onChange();
-        channel.postMessage('changed');
-      };
+        receive(data);
+        channel.postMessage(data);
+      }
+      stream.onmessage = () => relay('changed');
+      stream.addEventListener('navigate', (event) => relay(event.data));
       return new Promise((resolve) => {
         signal.addEventListener(
           'abort',

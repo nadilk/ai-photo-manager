@@ -1,4 +1,6 @@
-export const reviewLimit = 72;
+// Physical moves report progress between batches. Selection and reversible
+// catalogue decisions are independent of this and of gallery pagination.
+export const recycleBatchSize = 32;
 
 export const categories = {
   together: 'Пары и группы',

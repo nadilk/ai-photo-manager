@@ -1,25 +1,25 @@
 <script setup>
-import { ref, computed } from 'vue';
-import { Check, Archive, Trash2, Undo2, CheckSquare, X } from 'lucide-vue-next';
+import { ref, shallowRef, computed, onMounted, onBeforeUnmount } from 'vue';
+import { Check, ListMinus, Trash2, Undo2, CheckSquare, X } from 'lucide-vue-next';
 import { reviewRequest } from './review.js';
 import { image, fileCount, formatBytes } from './library.js';
-import { reviewLimit } from '../shared/library.js';
+import { recycleBatchSize } from '../shared/library.js';
 import { eligible, extendSelection, onScreen } from './review-selection.js';
 import Modal from './Modal.vue';
 const props = defineProps({
   view: String,
+  query: String,
+  selecting: Boolean,
   photos: Array,
   selection: Array,
   total: Number,
 });
-const emit = defineEmits(['selection', 'complete', 'notice']);
+const emit = defineEmits(['selection', 'complete', 'notice', 'select-all']);
 const privateView = computed(() => props.view.startsWith('private'));
 const discarded = computed(() => props.view.endsWith('discarded'));
 const series = computed(() => props.view === 'series');
 const toolbar = ref();
-const wholeSeries = computed(
-  () => series.value && props.photos.length === props.total && props.photos.length <= reviewLimit,
-);
+const wholeSeries = computed(() => series.value && props.photos.length === props.total);
 function selectBatch() {
   const visible = wholeSeries.value
     ? null
@@ -38,54 +38,112 @@ function selectBatch() {
     );
     return;
   }
-  const ids = extendSelection(props.selection, candidates);
-  if (!ids)
-    emit('notice', 'За раз можно выбрать до ' + reviewLimit + ' файлов. Текущий выбор сохранён.');
-  else if (ids.length === props.selection.length) emit('notice', 'Все видимые кадры уже выбраны');
+  const ids = extendSelection(
+    props.selection.map((p) => p.id),
+    candidates,
+  );
+  if (ids.length === props.selection.length) emit('notice', 'Все видимые кадры уже выбраны');
   else emit('selection', ids);
 }
-const chosen = computed(() => props.photos.filter((p) => props.selection.includes(p.id)));
-const pending = ref(null);
-const busy = ref(false);
+const chosen = computed(() => props.selection);
+const pending = shallowRef(null);
+const saving = ref(false);
+const busy = computed(() => saving.value || props.selecting);
+const processed = ref(0);
+const stopping = ref(false);
+const previewPage = ref(0);
+const previewSize = 40;
+const preview = computed(() => {
+  const start = previewPage.value * previewSize;
+  return pending.value?.slice(start, start + previewSize);
+});
+
+function shortcut(event) {
+  if (
+    event.defaultPrevented ||
+    event.code !== 'KeyA' ||
+    !(event.ctrlKey || event.metaKey) ||
+    event.shiftKey ||
+    event.altKey ||
+    event.target.closest('input,select,textarea,[contenteditable]') ||
+    document.querySelector('dialog[open]')
+  )
+    return;
+  event.preventDefault();
+  if (!busy.value && !event.repeat) emit('select-all');
+}
+onMounted(() => window.addEventListener('keydown', shortcut));
+onBeforeUnmount(() => {
+  stopping.value = true;
+  window.removeEventListener('keydown', shortcut);
+});
+
+// Freeze the confirmed list. Stop between Windows operations and never
+// retry a possibly successful physical move after losing the connection.
+async function recycle(list) {
+  processed.value = 0;
+  stopping.value = false;
+  const failedIds = [];
+  let changed = 0;
+  while (processed.value < list.length && !stopping.value) {
+    const batch = list.slice(processed.value, processed.value + recycleBatchSize);
+    const result = await reviewRequest(privateView.value, 'recycle', batch);
+    failedIds.push(...(result.failedIds ?? []));
+    changed += result.changed;
+    processed.value += batch.length;
+  }
+  return { changed, failedIds, stopped: list.length - processed.value };
+}
 const error = ref('');
 const bytes = (list) => formatBytes(list.reduce((n, p) => n + p.size, 0));
 async function send(action) {
   if (busy.value) return;
   const list = pending.value || chosen.value;
-  busy.value = true;
+  saving.value = true;
   error.value = '';
   try {
-    const result = await reviewRequest(privateView.value, action, list);
+    const filter = series.value ? undefined : Object.fromEntries(new URLSearchParams(props.query));
+    const result =
+      action === 'recycle'
+        ? await recycle(list)
+        : await reviewRequest(privateView.value, action, list, filter);
     pending.value = null;
     const message = {
       recycle: 'В корзине',
-      discard: 'Отложено',
+      discard: 'Добавлено в список на удаление',
       keep: 'Оставлено',
       restore: 'Возвращено',
     }[action];
     const failed = new Set(result.failedIds);
     if (failed.size)
       error.value =
-        'Остались в отложенных · ' +
+        'Остались в списке на удаление · ' +
         [...failed].length +
         '. Проверьте доступность файлов и сохранённых копий.';
     const removed =
       series.value && action === 'keep'
         ? []
-        : list.filter((item) => !failed.has(item.id)).map(({ id }) => id);
+        : list
+            .slice(0, list.length - (result.stopped || 0))
+            .filter((item) => !failed.has(item.id))
+            .map(({ id }) => id);
     emit(
       'complete',
       message +
         ' · ' +
         result.changed +
-        (result.failed?.length ? ' · Не удалось переместить ' + result.failed.length : ''),
+        (failed.size ? ' · Не удалось переместить ' + failed.size : '') +
+        (result.stopped ? ' · Не обработано ' + result.stopped : ''),
       removed,
       result,
     );
   } catch (e) {
-    error.value = e.message;
+    if (action === 'recycle') {
+      pending.value = null;
+      emit('complete', e.message + ' Проверьте оставшиеся файлы.', [], {});
+    } else error.value = e.message;
   } finally {
-    busy.value = false;
+    saving.value = false;
   }
 }
 </script>
@@ -93,6 +151,7 @@ async function send(action) {
   <div ref="toolbar" class="batch-tools">
     <button
       v-if="!chosen.length"
+      :disabled="busy"
       class="subtle-button"
       :title="
         wholeSeries
@@ -113,9 +172,11 @@ async function send(action) {
       >
         <X :size="16" />
       </button>
-      <strong role="status">Выбрано {{ chosen.length }} · {{ bytes(chosen) }}</strong>
+      <strong role="status"
+        >Выбрано {{ chosen.length.toLocaleString('ru') }} · {{ bytes(chosen) }}</strong
+      >
       <button
-        v-if="!wholeSeries"
+        v-if="!wholeSeries && chosen.length < total"
         class="subtle-button range-tip"
         :disabled="busy"
         title="Добавить видимые кадры к выбору. Shift + клик для диапазона"
@@ -123,6 +184,27 @@ async function send(action) {
       >
         <CheckSquare :size="15" />Добавить с экрана
       </button>
+    </template>
+    <button
+      v-if="!wholeSeries && chosen.length < total"
+      class="subtle-button select-all"
+      :disabled="busy"
+      :title="
+        series
+          ? 'Кроме лучших кадров, избранного и оставленных'
+          : 'Все файлы по текущим фильтрам, включая ещё не загруженные (Ctrl+A)'
+      "
+      @click="emit('select-all')"
+    >
+      {{
+        selecting
+          ? 'Выбираем…'
+          : series
+            ? 'Выбрать остальные'
+            : 'Выбрать все · ' + total.toLocaleString('ru')
+      }}
+    </button>
+    <template v-if="chosen.length">
       <button class="subtle-button" :disabled="busy" @click="send(discarded ? 'restore' : 'keep')">
         <component :is="discarded ? Undo2 : Check" :size="15" />{{
           discarded ? 'Вернуть' : 'Оставить'
@@ -131,10 +213,10 @@ async function send(action) {
       <button
         class="subtle-button caution"
         :disabled="busy"
-        @click="discarded ? (pending = chosen) : send('discard')"
+        @click="discarded ? ((previewPage = 0), (pending = chosen)) : send('discard')"
       >
-        <component :is="discarded ? Trash2 : Archive" :size="15" />{{
-          discarded ? 'В корзину…' : 'Отложить'
+        <component :is="discarded ? Trash2 : ListMinus" :size="15" />{{
+          discarded ? 'В корзину…' : 'На удаление'
         }}
       </button>
     </template>
@@ -152,15 +234,37 @@ async function send(action) {
         Файлы исчезнут из исходных папок. Если они в OneDrive, удаление синхронизируется на других
         устройствах.
       </p>
-      <div class="confirm-grid">
-        <img v-for="p in pending" :key="p.id" :src="image(p)" :alt="p.name" :title="p.name" />
+      <div v-if="saving" role="status" class="confirm-pages">
+        <progress :value="processed" :max="pending.length" aria-label="Обработано файлов" />
+        {{ processed }} из {{ pending.length }}
+      </div>
+      <div v-else-if="pending.length > previewSize" class="confirm-pages">
+        <button class="subtle-button" :disabled="!previewPage" @click="previewPage--">Назад</button>
+        <span aria-live="polite">{{ previewPage * previewSize + 1 }}–{{ previewPage * previewSize + preview.length }} из {{ pending.length }}</span>
+        <button
+          class="subtle-button"
+          :disabled="(previewPage + 1) * previewSize >= pending.length"
+          @click="previewPage++"
+        >
+          Дальше
+        </button>
+      </div>
+      <div v-if="!saving" :key="previewPage" class="confirm-grid">
+        <img v-for="p in preview" :key="p.id" :src="image(p)" :alt="p.name" :title="p.name" />
       </div>
       <p v-if="error" class="error-box">{{ error }}</p>
     </div>
     <footer class="modal-footer">
-      <button class="subtle-button" :disabled="busy" @click="pending = null">Отмена</button>
+      <button v-if="saving" class="subtle-button" :disabled="stopping" @click="stopping = true">
+        {{ stopping ? 'Останавливаем…' : 'Остановить после текущей группы' }}
+      </button>
+      <button v-else class="subtle-button" @click="pending = null">Отмена</button>
       <button class="primary-button" :disabled="busy" @click="send('recycle')">
-        {{ busy ? 'Перемещаем…' : 'Переместить в корзину' }}
+        {{
+          busy
+            ? 'Перемещаем…'
+            : 'Переместить в корзину' + (pending.length > 1 ? ' · ' + pending.length : '')
+        }}
       </button>
     </footer>
   </Modal>

@@ -1,10 +1,10 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { retryThumbnail } from './thumbnails.js';
 import { watchLibrary } from './library-updates.js';
 import {
   Aperture,
-  Archive,
+  ListMinus,
   CalendarDays,
   ChevronLeft,
   ChevronRight,
@@ -34,7 +34,7 @@ import {
   Undo2,
   Copy,
 } from 'lucide-vue-next';
-import { categories, reviewReason, reviewLimit } from '../shared/library.js';
+import { categories, reviewReason } from '../shared/library.js';
 import AnalysisMenu from './AnalysisMenu.vue';
 import { albumPage, filterAlbums } from './albums.js';
 import MoreAlbums from './MoreAlbums.vue';
@@ -72,6 +72,7 @@ const nav = [
       { id: 'videos', label: 'Видео', icon: Film },
       { id: 'favourites', label: 'Избранное', icon: Heart, count: 'favourites' },
       { id: 'review', label: 'На разбор', icon: ListChecks, count: 'review' },
+      { id: 'discarded', label: 'На удаление', icon: ListMinus, count: 'discarded' },
       { id: 'private', label: 'Приватное', icon: Shield },
     ],
   },
@@ -102,14 +103,16 @@ const back = {
   'private-review': ['private', 'Приватное'],
   place: ['places', 'Места'],
   series: ['series-list', 'Серии'],
-  discarded: ['review', 'На разбор'],
   pending: ['all', 'Все снимки'],
 };
 const descriptions = {
   categories: 'Совместные селфи входят в «Пары и группы».',
-  review: 'Отложенные файлы останутся на диске до подтверждения удаления.',
+  review: 'Отметьте ненужные кадры. Перед удалением вы сможете проверить весь список.',
   'private-review': 'Предложения по приватным снимкам видны только здесь.',
-  discarded: 'Файлы, которые вы отложили на удаление. Оригиналы остаются в папках.',
+  discarded:
+    'Оригиналы в своих папках. Выберите файлы, чтобы вернуть их в ленту или переместить в корзину Windows.',
+  'private-discarded':
+    'Здесь только приватные файлы. Оригиналы остаются на диске до подтверждения.',
   private: 'Снимки, скрытые из общей ленты и коллекций.',
   pending: 'Эти файлы ещё ждут проверки приватности.',
   places: 'Страны и города по координатам из снимков.',
@@ -163,7 +166,10 @@ const query = ref('');
 const year = ref(initialFilters.year || '');
 const best = ref(false);
 const reason = ref(initialFilters.reason || '');
-const selection = ref([]);
+// Keep exactly the versions selected, including items outside the loaded pages.
+const selection = shallowRef([]);
+const selectionById = computed(() => new Map(selection.value.map((p) => [p.id, p])));
+const selecting = shallowRef(null);
 const hiddenPeople = ref(false);
 const mergeFrom = ref(null);
 const privateViews = ['private', 'private-review', 'private-discarded'];
@@ -252,8 +258,7 @@ const title = computed(
       settings: 'Настройки ИИ',
       person: 'Фото с этим человеком',
       pending: 'На проверке',
-      discarded: 'Отложенные',
-      'private-discarded': 'Приватное · отложенные',
+      'private-discarded': 'Приватное · на удаление',
       'private-review': 'Приватное · на разбор',
     }[view.value] ||
     'Все снимки',
@@ -265,6 +270,8 @@ watch([detailIndex, () => photos.value.length], ([i]) => {
   if (i >= 0 && i >= photos.value.length - 4 && photos.value.length < total.value) void more();
 });
 const queueView = computed(() => reviewing.value || view.value.endsWith('discarded'));
+const deletionKey = computed(() => (privateView.value ? 'privateDiscarded' : 'discarded'));
+const deletionCount = computed(() => stats.value[deletionKey.value] ?? 0);
 const canResume = computed(() => {
   const saved = savedReview.value;
   return (
@@ -402,7 +409,7 @@ function navigation() {
   mediaKind.value = defaults.kind || '';
   best.value = !!restorePoint?.best;
   reason.value = defaults.reason || '';
-  selection.value = [];
+  setSelection([]);
   loading.value = true;
   total.value = 0;
   route.value = next;
@@ -431,20 +438,44 @@ function filters() {
   };
 }
 let selectionAnchor;
-function setSelection(ids) {
+function setSelection(ids, rows = photos.value) {
+  selecting.value?.abort();
+  selecting.value = null;
   selectionAnchor = null;
-  selection.value = ids;
+  if (!ids.length) {
+    selection.value = [];
+    return;
+  }
+  const loaded = new Map(rows.map((p) => [p.id, p]));
+  selection.value = ids.map((id) => selectionById.value.get(id) ?? loaded.get(id)).filter(Boolean);
+}
+async function selectAll() {
+  if (selecting.value || !batchView.value || requiredReveal.value) return;
+  const request = new AbortController();
+  selecting.value = request;
+  try {
+    const { items } = await api('/review/selection?' + photoQuery.value, {
+      signal: request.signal,
+    });
+    if (request.signal.aborted) return;
+    if (!items.length) return notify('Нет доступных файлов для выбора');
+    selectionAnchor = null;
+    selection.value = items;
+  } catch (error) {
+    if (!request.signal.aborted) notify(error.message);
+  } finally {
+    if (selecting.value === request) selecting.value = null;
+  }
 }
 function toggleSelected(id, event) {
   const next = toggleReview(
     photos.value,
-    selection.value,
+    [...selectionById.value.keys()],
     id,
     event.shiftKey ? selectionAnchor : null,
     view.value === 'series',
   );
-  if (!next) return notify('За один раз можно выбрать до ' + reviewLimit + ' файлов');
-  selection.value = next;
+  setSelection(next);
   selectionAnchor = next.includes(id) ? id : null;
 }
 const photoQuery = computed(() =>
@@ -490,10 +521,6 @@ async function refresh({ background = false } = {}) {
         items = items.concat(photos.value.slice(limit).filter(({ id }) => !refreshed.has(id)));
       }
       photos.value = reuseRows(photos.value, items, (row) => row.id);
-      if (selection.value.length)
-        selection.value = selection.value.filter((id) =>
-          items.some((p) => p.id === id && !p.favourite),
-        );
       if (detail.value && !photos.value.some((row) => row.id === detail.value.id))
         detail.value = null;
       resultBytes.value = result.bytes || 0;
@@ -703,6 +730,7 @@ function decided(photo, action, result) {
   undo.value = result.undo;
   const counter = privateView.value ? 'privateReview' : 'review';
   stats.value[counter] = Math.max(0, stats.value[counter] - 1);
+  if (action === 'discard') stats.value[deletionKey.value] = deletionCount.value + result.changed;
   if (detail.value?.id === photo.id)
     detail.value = photos.value[index] || photos.value[index - 1] || null;
   if (!detail.value) {
@@ -710,7 +738,7 @@ function decided(photo, action, result) {
       remember(null);
       savedReview.value = null;
     }
-    notify(action === 'discard' ? 'Файл отложен' : 'Файл оставлен');
+    notify(action === 'discard' ? 'Файл добавлен в список на удаление' : 'Файл оставлен');
     void refresh();
   }
 }
@@ -728,8 +756,11 @@ async function undoReview() {
     if (routeAtStart !== route.value) return;
     undo.value = result.undo;
     setSelection([]);
-    // An insertion can change page boundaries, so rebuild all loaded pages on undo.
-    restorePoint = { loaded: photos.value.length + result.changed, y: window.scrollY };
+    // Rebuild the visible range, not thousands of offscreen items in a bulk undo.
+    restorePoint = {
+      loaded: photos.value.length + Math.min(pageSize, result.changed),
+      y: window.scrollY,
+    };
     await refresh();
     if (routeAtStart !== route.value) return;
     const focus = photos.value.find((p) => p.id === result.focus);
@@ -754,7 +785,7 @@ function copyDone(result) {
   photos.value = [];
   setSelection([]);
   undo.value = result.undo;
-  notify('Отложено · ' + fileCount(result.discarded));
+  notify('В список на удаление добавлено · ' + fileCount(result.discarded));
   void refresh();
 }
 function completeReview(message, removed, result) {
@@ -796,7 +827,7 @@ function updatePhoto(photo, previousVisibility) {
           ? 'Перемещено в «Приватное»'
           : 'Перемещено в общую ленту'
         : photo.decision === 'discard'
-          ? 'Снимок отложен на удаление'
+          ? 'Файл добавлен в список на удаление'
           : 'Решение сохранено',
     );
   } else {
@@ -896,10 +927,15 @@ onMounted(() => {
   history.scrollRestoration = 'manual';
   window.addEventListener('hashchange', navigation);
   window.addEventListener('keydown', keyboard);
-  stopUpdates = watchLibrary(scheduleRefresh);
+  stopUpdates = watchLibrary(scheduleRefresh, (next) => {
+    if (undoBusy.value || copyDialog.value || folderDialog.value) return;
+    if (view.value === next) closePhoto();
+    else go(next);
+  });
   void refresh();
 });
 onBeforeUnmount(() => {
+  selecting.value?.abort();
   pageRequest?.abort();
   compactScreen.removeEventListener('change', closeSidebar);
   window.removeEventListener('hashchange', navigation);
@@ -1133,9 +1169,9 @@ onBeforeUnmount(() => {
             :class="{ active: view === 'discarded' }"
             @click="go('discarded')"
           >
-            Отложенные <span v-if="stats.discarded">· {{ count(stats.discarded) }}</span>
+            На удаление <span>· {{ count(deletionCount) }}</span>
           </button>
-          <button v-if="stats.privateReview" @click="go('private-review')">
+          <button @click="go(view === 'discarded' ? 'private-discarded' : 'private-review')">
             <Shield :size="14" /> Приватное
           </button>
         </div>
@@ -1150,8 +1186,7 @@ onBeforeUnmount(() => {
             :class="{ active: view === 'private-discarded' }"
             @click="go('private-discarded')"
           >
-            Отложенные
-            <span v-if="stats.privateDiscarded">· {{ count(stats.privateDiscarded) }}</span>
+            На удаление <span>· {{ count(deletionCount) }}</span>
           </button>
         </div>
         <ReviewReasons
@@ -1344,11 +1379,14 @@ onBeforeUnmount(() => {
             <ReviewBar
               v-if="batchView"
               :key="photoQuery"
+              :query="photoQuery"
+              :selecting="!!selecting"
               :view="view"
               :total="total"
               :selection="selection"
               :photos="photos"
               @selection="setSelection"
+              @select-all="selectAll"
               @notice="notify"
               @complete="completeReview"
             />
@@ -1395,7 +1433,7 @@ onBeforeUnmount(() => {
                 :key="photo.id"
                 class="tile"
                 :data-review-id="batchView ? photo.id : null"
-                :class="{ selected: selection.includes(photo.id) }"
+                :class="{ selected: selectionById.has(photo.id) }"
               >
                 <button
                   class="photo-card"
@@ -1406,7 +1444,11 @@ onBeforeUnmount(() => {
                       : (detail = photo)
                   "
                 >
-                  <img :src="image(photo)" alt="" :loading="section === 0 && index < 8 ? 'eager' : 'lazy'" />
+                  <img
+                    :src="image(photo)"
+                    alt=""
+                    :loading="section === 0 && index < 8 ? 'eager' : 'lazy'"
+                  />
                   <span v-if="view === 'series' && photo.series_pick" class="best-label"
                     ><Star :size="13" />{{
                       photo.series_pick === 1 ? 'Лучший в серии' : 'Другой ракурс'
@@ -1455,7 +1497,7 @@ onBeforeUnmount(() => {
                   v-if="batchView && !photo.favourite"
                   class="tile-check"
                   :aria-label="'Выбрать ' + photo.name"
-                  :aria-pressed="selection.includes(photo.id)"
+                  :aria-pressed="selectionById.has(photo.id)"
                   title="Выбрать кадр · Shift для диапазона"
                   @click="toggleSelected(photo.id, $event)"
                 >
@@ -1480,8 +1522,8 @@ onBeforeUnmount(() => {
                   ? collectionIcon
                   : !stats.sources.length
                     ? Folder
-                    : view === 'discarded'
-                      ? Archive
+                    : view.endsWith('discarded')
+                      ? ListMinus
                       : Images
               "
               :size="31"
@@ -1516,6 +1558,9 @@ onBeforeUnmount(() => {
           </p>
           <p v-else-if="view === 'review' && stats.sources.length">
             Сейчас нет снимков, требующих решения.
+          </p>
+          <p v-else-if="view.endsWith('discarded') && stats.sources.length">
+            Нажмите «На удаление» при просмотре, чтобы добавить сюда файл. Он останется на диске.
           </p>
           <p v-else-if="!stats.sources.length">
             Выберите папку на компьютере. AI Photo Manager соберёт библиотеку и запустит анализ.
@@ -1572,10 +1617,12 @@ onBeforeUnmount(() => {
     :person="view === 'person'"
     :review="reviewing"
     :remaining="total"
+    :deletion-count="deletionCount"
     :undo="undo"
     :undo-busy="undoBusy"
     :undo-error="undoError"
     @decided="decided"
+    @open-deletions="go(privateView ? 'private-discarded' : 'discarded')"
     @undo="undoReview"
     @exclude="personEdit({ exclude: $event })"
     @close="closePhoto"

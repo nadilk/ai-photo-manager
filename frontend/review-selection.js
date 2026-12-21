@@ -1,5 +1,3 @@
-import { reviewLimit } from '../shared/library.js';
-
 export function eligible(photo, series) {
   return !photo.favourite && (!series || (!photo.series_pick && photo.decision !== 'keep'));
 }
@@ -20,10 +18,7 @@ export function onScreen(cards, top, bottom) {
 // Never silently truncate a range, or change a selection on scroll.
 export function extendSelection(current, additions) {
   const ids = new Set(current);
-  for (const photo of additions) {
-    ids.add(photo.id);
-    if (ids.size > reviewLimit) return null;
-  }
+  for (const photo of additions) ids.add(photo.id);
   return [...ids];
 }
 

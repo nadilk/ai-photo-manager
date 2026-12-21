@@ -11,7 +11,7 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("AI Photo Manager")]
 [assembly: System.Reflection.AssemblyProduct("AI Photo Manager")]
-[assembly: System.Reflection.AssemblyVersion("2.4.41.0")]
+[assembly: System.Reflection.AssemblyVersion("2.4.42.0")]
 
 namespace PhotoManager
 {
@@ -34,7 +34,7 @@ namespace PhotoManager
         readonly Runtime runtime;
         DateTime nextPoll = DateTime.MinValue;
         DateTime nextModelCheck = DateTime.MinValue;
-        bool ready, busy, paused, closing;
+        bool ready, busy, paused, closing, opening;
         string pendingPage;
         readonly AiController ai;
 
@@ -117,6 +117,7 @@ namespace PhotoManager
             var open = menu.Items.Add("Открыть " + Name, null, (s,e) => Open(""));
             open.Font = new Font(menu.Font, FontStyle.Bold);
             menu.Items.Add("На разбор", null, (s,e) => Open("#view=review"));
+            menu.Items.Add("На удаление", null, (s,e) => Open("#view=discarded"));
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(progress);
             menu.Items.Add(pause);
@@ -167,11 +168,28 @@ namespace PhotoManager
             if (!closing) icon.ShowBalloonTip(4000, Name, message, ToolTipIcon.Warning);
         }
 
-        void Open(string hash)
+        async void Open(string hash)
         {
             if (!ready || !runtime.Active) { pendingPage = hash; nextPoll = DateTime.MinValue; return; }
-            try { Process.Start(new ProcessStartInfo(Address + hash) { UseShellExecute = true }); }
-            catch (Exception e) { Report(e.Message); }
+            if (opening || closing) return;
+            opening = true;
+            try {
+                using (var deadline = new CancellationTokenSource()) {
+                    var token = deadline.Token;
+                    var find = Task.Run(() => LibraryTab.Find(token));
+                    var completed = await Task.WhenAny(find, Task.Delay(1800));
+                    deadline.Cancel();
+                    if (closing) return;
+                    if (completed == find && find.Status == TaskStatus.RanToCompletion &&
+                        LibraryTab.Activate(find.Result)) {
+                        if (hash.Length > 0) runtime.Navigate(hash);
+                        return;
+                    }
+                }
+                Process.Start(new ProcessStartInfo(Address + hash) { UseShellExecute = true });
+                await Task.Delay(900); // Coalesce double-clicks during browser startup.
+            } catch (Exception e) { Report(e.Message); }
+            finally { opening = false; }
         }
 
         async Task Refresh()

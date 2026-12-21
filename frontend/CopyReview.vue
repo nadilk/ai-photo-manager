@@ -50,7 +50,7 @@ async function submit() {
   <Modal title="Какую копию оставить?" :busy="busy" @close="emit('close')" class="copy-review">
     <div class="copy-summary">
       <p>
-        Отметьте файл, который останется в библиотеке. Остальные попадут в «Отложенные». На диске
+        Отметьте файл, который останется в библиотеке. Остальные попадут в список на удаление. На диске
         ничего не изменится.
       </p>
       <label v-if="plan?.groups.length"
@@ -111,7 +111,7 @@ async function submit() {
       <span v-if="copies">{{ formatBytes(bytes) }}</span>
       <button class="subtle-button" @click="emit('close')" :disabled="busy">Отмена</button>
       <button class="primary-button" :disabled="!copies || busy || !!error" @click="submit">
-        Отложить {{ fileCount(copies) }}
+        В список на удаление · {{ fileCount(copies) }}
       </button>
     </footer>
   </Modal>

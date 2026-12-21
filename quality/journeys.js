@@ -128,8 +128,14 @@ async function audit(page, url, width, state) {
   await page.getByRole('dialog', { name: 'Фото 2.jpg' }).waitFor();
   await page.keyboard.press('d');
   await page.getByRole('dialog', { name: 'Фото 4.jpg' }).waitFor();
-  await click('Закрыть');
-  await click('Отложенные');
+  await click('Список на удаление · 2');
+  await dialog.waitFor({ state: 'hidden' });
+  assert.match(page.url(), /#view=discarded$/);
+  await loc('.review-tabs').getByText('Приватное').click();
+  await button('Показать приватное').waitFor();
+  assert.match(page.url(), /#view=private-discarded$/);
+  assert.equal(await loc('.tile').count(), 0);
+  await nav('На удаление');
   await loc('.tile-check').first().click();
   await click('Вернуть');
   await loc('.tile-check').last().click();

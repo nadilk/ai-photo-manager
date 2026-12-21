@@ -3,7 +3,8 @@ import { stat } from 'node:fs/promises';
 import { assertSource } from './files.js';
 import { sha256 } from './media.js';
 import { transaction, visibility } from './db.js';
-import { reviewLimit } from '../shared/library.js';
+import { recycleBatchSize } from '../shared/library.js';
+import { listPhotos } from './catalog.js';
 import { applyDecisions, conflict, undoDecision } from './review-history.js';
 import { stageCopies } from './review-copies.js';
 
@@ -18,7 +19,7 @@ export async function reviewBatch(db, body, access, remove = trash) {
   if (
     !Array.isArray(items) ||
     !items.length ||
-    items.length > reviewLimit ||
+    (recycle && items.length > recycleBatchSize) ||
     !['keep', 'discard', 'restore', 'recycle'].includes(action) ||
     ![0, 1].includes(access) ||
     new Set(items.map((x) => x?.id)).size !== items.length
@@ -40,6 +41,12 @@ export async function reviewBatch(db, body, access, remove = trash) {
     return row;
   }
   function checkedRows() {
+    if (body.filter) {
+      const current = listPhotos(db, body.filter, { selection: true }).items;
+      const ids = new Set(current.map((p) => p.id));
+      if (items.some((item) => !ids.has(item?.id)))
+        conflict('Состав списка изменился. Снимите выбор и проверьте файлы ещё раз.');
+    }
     const rows = items.map(check);
     if (rows.some((p) => inFlight.has(p.id))) conflict('Эти файлы уже обрабатываются.');
     return rows;

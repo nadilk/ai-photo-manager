@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { preview } from 'vite';
+import { recycleBatchSize } from '../shared/library.js';
 
 const server = await preview({ configFile: false, preview: { host: '127.0.0.1', port: 0 } });
 const url = server.resolvedUrls.local[0];
@@ -18,11 +19,16 @@ try {
       if (message.type() === 'error') errors.push(message.text());
     });
     const total = 3964;
-    await page.route('**/api/**', (route) => {
+    const allowRecycle = Promise.withResolvers();
+    await page.route('**/api/**', async (route) => {
       const request = route.request();
       const { pathname, searchParams: query } = new URL(request.url());
       if (request.method() !== 'GET') {
         writes.push(request.postDataJSON());
+        if (writes.at(-1).action === 'recycle') {
+          await allowRecycle.promise;
+          return route.fulfill({ json: { changed: recycleBatchSize, failedIds: [] } });
+        }
         return route.fulfill({ json: { changed: 1 } });
       }
       if (pathname === '/api/events') return route.fulfill({ status: 204 });
@@ -32,7 +38,8 @@ try {
           breakdown: ['copies','quality','utility'].map((reason, i) =>
             ({reason, n:[399,2100,1465][i], bytes: 100000000})),
         } });
-      if (pathname === '/api/photos') {
+      if (pathname === '/api/review/selection') query.set('limit', total);
+      if (pathname === '/api/photos' || pathname === '/api/review/selection') {
         const offset = Number(query.get('offset'));
         const items = Array.from({ length: Number(query.get('limit')) }, (_, i) => ({
           id: offset+i+1, name: 'IMG-' + (offset+i+1), size: 1048576, modified: 123,
@@ -96,7 +103,7 @@ try {
     await page.locator('.search-box input').fill('семья');
     await select.waitFor();
     assert.deepEqual(await selected(), []);
-    await page.getByRole('button', { name:'Отложенные', exact:true }).click();
+    await page.locator('.review-tabs').getByRole('button', { name:/На удаление/ }).click();
     await check(3).click();
     await page.getByRole('button', { name:'В корзину…' }).click();
     const dialog = page.getByRole('dialog');
@@ -105,6 +112,22 @@ try {
     await dialog.waitFor({ state:'hidden' });
     assert.deepEqual(await selected(), [3]);
     assert.deepEqual(writes, []);
+    await page.locator('.select-all').click();
+    await page.getByRole('button', { name: 'В корзину…' }).click();
+    assert.equal(await dialog.locator('.confirm-grid img').count(), 40);
+    await dialog.getByRole('button', { name:'Дальше' }).click();
+    assert.equal(await dialog.locator('.confirm-grid img').first().getAttribute('alt'),'IMG-41');
+    await dialog.getByRole('button', { name:'Отмена' }).click();
+    assert.deepEqual(writes, []);
+    await page.getByRole('button', { name:'В корзину…' }).click();
+    await dialog.getByRole('button', { name:/Переместить в корзину/ }).click();
+    await dialog.getByRole('progressbar').waitFor();
+    await dialog.getByRole('button', { name:/Остановить после/ }).click();
+    allowRecycle.resolve();
+    await dialog.waitFor({ state:'hidden' });
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].items.length, recycleBatchSize);
+    assert.equal(writes[0].confirm, 'windows-recycle');
     assert.deepEqual(errors, []);
     console.log(width, height, 'OK');
     await page.close();

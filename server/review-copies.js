@@ -63,7 +63,7 @@ export function stageCopies(db, body) {
     for (const { fixed, files } of plan.groups) {
       const survivor = files.find((p) => selected.has(p.id));
       if (!survivor) continue;
-      if (fixed && survivor !== files[0]) conflict('Защищённую фотографию нельзя отложить.');
+      if (fixed && survivor !== files[0]) conflict('Защищённую фотографию нельзя отметить на удаление.');
       count++;
       for (const photo of files) {
         if (photo === survivor) {

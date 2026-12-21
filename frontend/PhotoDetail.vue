@@ -5,7 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   EyeOff,
-  Archive,
+  ListMinus,
   Undo2,
   SkipForward,
   Heart,
@@ -42,11 +42,21 @@ const props = defineProps({
   person: Boolean,
   review: Boolean,
   remaining: Number,
+  deletionCount: Number,
   undo: Object,
   undoBusy: Boolean,
   undoError: String,
 });
-const emit = defineEmits(['close', 'move', 'updated', 'browse', 'exclude', 'decided', 'undo']);
+const emit = defineEmits([
+  'close',
+  'move',
+  'updated',
+  'browse',
+  'exclude',
+  'decided',
+  'undo',
+  'open-deletions',
+]);
 const detail = ref(null);
 const error = ref('');
 const info = ref();
@@ -430,7 +440,7 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
           Модель не уверена, что кадр можно показывать в общей ленте.
         </p>
         <p v-if="entry.decision === 'discard'" class="modal-note">
-          Отложено на удаление. Оригинал на диске.
+          В списке на удаление. Оригинал на диске.
         </p>
         <div class="detail-actions">
           <button
@@ -473,7 +483,7 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
             :disabled="locked"
             @click="edit({ decision: entry.decision === 'discard' ? null : 'discard' })"
           >
-            {{ entry.decision === 'discard' ? 'Вернуть в ленту' : 'Отложить на удаление' }}
+            {{ entry.decision === 'discard' ? 'Вернуть в ленту' : 'На удаление' }}
           </button>
         </div>
         <p v-if="!review && error" role="alert" class="error-box">{{ error }}</p>
@@ -483,17 +493,14 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
       <p v-if="error || undoError" role="alert" class="error-box">{{ error || undoError }}</p>
       <div class="decision-row">
         <span role="status">Осталось {{ remaining.toLocaleString('ru') }}</span>
-        <small class="last-action" v-if="undo"
-          >{{
-            {
-              keep: 'Оставлено',
-              discard: 'Отложено',
-              restore: 'Возвращено',
-              copies: 'Разобраны копии',
-            }[undo.action]
-          }}
-          · {{ undo.count }}</small
+        <button
+          class="deletion-list text-button"
+          :disabled="locked"
+          title="Посмотреть отмеченные файлы. Оригиналы остаются на диске до подтверждения"
+          @click="emit('open-deletions')"
         >
+          Список на удаление · {{ deletionCount.toLocaleString('ru') }} <ChevronRight :size="15" />
+        </button>
         <button
           class="icon-button"
           :disabled="locked || !undo"
@@ -522,12 +529,12 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
         </button>
         <button
           class="subtle-button caution"
-          aria-label="Отложить"
-          title="Отложить на удаление. Оригинал останется на диске"
+          aria-label="На удаление"
+          title="Добавить в список на удаление. Оригинал останется на диске (D)"
           :disabled="locked || !!entry.favourite"
           @click="decide('discard')"
         >
-          <Archive :size="16" />Отложить <kbd>D</kbd>
+          <ListMinus :size="16" />На удаление <kbd>D</kbd>
         </button>
       </div>
     </div>
