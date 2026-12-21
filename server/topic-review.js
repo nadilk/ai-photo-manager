@@ -114,6 +114,10 @@ function observation(row, facts) {
     pending.push('animals');
   // Shared graphics can contain a convincing posed group. Size only
   // shortlists candidates. Require visible layout or phone controls.
+  if (isPublic && row.kind === 'photo' && !facts.topicChecks?.mobile &&
+      !['screens', 'documents'].includes(topics[0]) && /игруш|упаковк/iu.test(row.label) &&
+      row.width > 0 && row.width <= 1080 && row.height >= row.width * 1.7)
+    pending.unshift('mobile');
   if (
     isPublic &&
     row.kind === 'photo' &&
@@ -130,13 +134,13 @@ function observation(row, facts) {
     const small = group && row.height > 0 && row.height <= 1080;
     const card = /^(?:(?:[а-яё-]+ ){0,2}открытка(?![а-яё])|приглашение на |поздравлени[ея] с )/iu.test(row.label);
     if (
-      greeting || card ||
+      greeting || card || /құтты болсын|мерекесімен|туған күнің/iu.test(row.label) ||
       (small && pose === 'clear') ||
       ((small || tall) && facts.scores?.moment <= 6)
     )
       pending.unshift('textCard');
-    else if (tall && !facts.topicChecks?.mobile) pending.unshift('mobile');
-    if (card && row.height >= row.width * 1.7 && !facts.topicChecks?.mobile)
+    if (((tall && !pending.includes('textCard')) || (card && row.height >= row.width * 1.7)) &&
+        !facts.topicChecks?.mobile && !pending.includes('mobile'))
       pending.unshift('mobile');
     // A full-screen editor hides the system status bar.
     if (
@@ -396,7 +400,7 @@ function withDynamicTopics(row, previous, topics) {
 export function refreshTopics(db) {
   const boxes = faceBoxes(db);
   const rows =
-    db.prepare(`SELECT id, kind, width, height, category, label, facts, topics, private, manual_private, suggested FROM photos
+    db.prepare(`SELECT id, kind, width, height, focus, truncated, category, label, facts, topics, private, manual_private, suggested FROM photos
     WHERE analysis_state='ready' AND label IS NOT NULL AND category IS NOT NULL AND facts IS NOT NULL`);
   const queue = db.prepare(`UPDATE photos SET analysis_state='retry',
     facts=json_set(facts,'$.pendingTopics',1) WHERE id=?`);

@@ -30,6 +30,17 @@ function similarity(a, b) {
   return dot;
 }
 
+// A missed view between stronger matches, or two bursts of the same
+// subject taken from different angles. Never lower the automatic threshold.
+function possibleLink(a, b, limit = 40000) {
+  const gap = b.taken_ms - a.taken_ms;
+  if (gap <= 0 || gap > limit || !nearby(a, b)) return 0;
+  if (a.lat != null && b.lat != null && distance(a.lat, a.lon, b.lat, b.lon) > 0.35)
+    return 0;
+  const match = similarity(a, b);
+  return match >= 0.64 && hashDistance(a.hash, b.hash, 36) <= 36 ? match : 0;
+}
+
 // A different object in a similar setting can pass the burst threshold.
 // Nominate only weak visual matches after a pause, never split on distance alone.
 function sceneCandidate(a, b) {
@@ -244,7 +255,9 @@ export function rebuildGroups(db) {
     }
   }
   const grouped = partition(photos);
-  const checked = reviewSeries(db, grouped.series, sceneCandidate);
+  const eligible = photos.filter((p) => p.hash != null && p.topics && p.embedding)
+    .sort((a, b) => a.taken_ms - b.taken_ms || a.id - b.id);
+  const checked = reviewSeries(db, grouped.series, sceneCandidate, eligible, possibleLink);
   grouped.series = checked.series;
   const saveFocus = checkSeriesFocus(db, grouped.series, photos);
   const picks = new Map();

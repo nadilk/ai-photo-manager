@@ -44,13 +44,26 @@ export function reviewScreenPortrait(result, facts) {
 export function motionReviewFor(row, facts) {
   const scores = facts.portrait?.originalScores;
   const shared = row.category === 'animals' && mentionsPeople(row.label);
+  const people = ['portraits', 'together', 'celebrations', 'everyday'].includes(row.category) &&
+    mentionsPeople(row.label);
   if (
     facts.selection?.purpose !== 'memory' ||
     !facts.selection.original ||
-    !modelBlurOnly(row, facts, shared) ||
-    !(scores?.composition >= 6 && scores.moment >= 7)
+    !modelBlurOnly(row, facts, shared || people) ||
+    facts.portrait.motionCap ||
+    !(scores?.composition >= 5 && scores.moment >= 7)
   )
     return null;
+  // The first pass scores the entire frame. Verify the actual subject
+  // separately before rescuing a candid memory with a single blur warning.
+  if (people && !facts.faceMotionCheck && scores.moment >= 8 && scores.lighting >= 5 &&
+      scores.sharpness >= 5 && facts.portrait.originalSuggested === 0)
+    return 'faceMotion';
+  if (row.category === 'animals' && !shared && !facts.petMotionCheck && scores.lighting >= 5 &&
+      scores.sharpness >= 4 && scores.sharpness < 6 &&
+      /(?:^|\s)(?:кот[её]нок|кошка|кот|собака|щенок|п[её]с)(?![а-яё])/iu.test(row.label))
+    return 'petMotion';
+  if (scores.composition < 6) return null;
   if (row.category === 'concerts' && !facts.stageCheck && scores.sharpness >= 4) return 'stage';
   if (
     row.category === 'animals' &&
@@ -68,7 +81,6 @@ export function motionReviewFor(row, facts) {
 // Movement in one part of the scene does not always spoil the whole shot.
 // Keep the original sharpness and warning even when lifting the portrait cap.
 export async function reviewMotion(photo, result, verify) {
-  if (!['concerts', 'animals'].includes(result.category)) return result;
   const facts = JSON.parse(result.facts);
   const topic = motionReviewFor({ ...photo, ...result }, facts);
   if (!topic) return result;
@@ -292,7 +304,14 @@ export async function reviewBacklight(photo, result, thumbnail, verify, getFace)
   return lightingResult(result, facts, answer === 'backlit' || answer === 'glass');
 }
 
+function dimCandidate(row, facts) {
+  return row.kind === 'photo' && (row.manual_private ?? row.private) === 0 &&
+    row.focus != null && row.focus < 15 && facts.selection?.purpose === 'memory' &&
+    facts.portrait?.originalSuggested === 1 && modelBlurOnly(row, facts);
+}
+
 export function needsGlareCheck(row, facts) {
+  if (!facts.glareCheck && dimCandidate(row, facts)) return true;
   if (!canCheckLighting(row, facts, 7) || facts.glareCheck || facts.portrait) return false;
   const topics = [row.category, ...(facts.extraTopics ?? [])];
   if (
@@ -391,6 +410,15 @@ export async function reviewGlare(photo, result, thumbnail) {
   const existing = facts.issues?.includes('exposure');
   try {
     const pixels = await lightingPixels(thumbnail);
+    // Only refine the rating of an already rejected low-detail shot.
+    // Sparse lights in the dark are not themselves grounds for deletion.
+    if (dimCandidate({ ...photo, ...result }, facts)) {
+      const dark = pixels.every((v) => v < 32) && pixels.filter((v) => v >= 16).length < pixels.length * 0.001;
+      facts.glareCheck = { dark, originalLighting: facts.scores.lighting };
+      const rated = lightingResult(result, facts, dark, 2);
+      if (dark) rated.score = Math.min(3.5, rated.score);
+      return rated;
+    }
     const topics = [result.category, ...(facts.extraTopics ?? [])];
     clipped = !existing && topics.includes('together') && clippedForeground(pixels);
     glare =

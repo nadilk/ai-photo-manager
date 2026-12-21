@@ -37,12 +37,12 @@ function replayPortrait(row, facts, selection) {
 export function upgradeObservations(db) {
   const key = 'catalogRules';
   const version = getSetting(db, key);
-  if (Number(version) >= 32) return;
+  if (Number(version) >= 33) return;
   if (!version || Number(version) < 2) upgradeSelection(db, version);
   transaction(db, () => {
     if (Number(version) < 16) restoreSceneScores(db);
+    refreshTopics(db);
     if (Number(version) < 31) {
-      refreshTopics(db);
       if (Number(version) < 15) restoreExhibits(db);
       revisitReadouts(db, Number(version) >= 8);
     }
@@ -61,7 +61,7 @@ export function upgradeObservations(db) {
     db.exec(`UPDATE photos SET media_state='pending',media_error=NULL
       WHERE kind='video' AND present AND available AND media_state='error'
       AND media_error='В файле не найден видеопоток.'`);
-    setSetting(db, key, '32');
+    setSetting(db, key, '33');
   });
 }
 

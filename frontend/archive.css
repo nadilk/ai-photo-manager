@@ -221,15 +221,34 @@ img {
   border-color: #dcb06e;
   background: #30291f;
 }
-.batch-tools {
+.review-toolbar {
   position: sticky;
-  top: 72px;
+  top: 68px;
   z-index: 5;
   background: #111217f5;
   backdrop-filter: blur(14px);
-  padding: 10px 0;
-  margin-bottom: 14px;
+  padding: 9px 0;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+.batch-tools {
+  flex: 1 1 auto;
+  min-height: 36px;
   font-size: 13px;
+}
+.batch-tools strong {
+  font-variant-numeric: tabular-nums;
+  margin-right: auto;
+}
+.range-tip {
+  color: var(--muted);
+  font-size: 12px;
+}
+.review-toolbar ~ .photo-day {
+  user-select: none;
+}
+.review-toolbar ~ .photo-day .tile {
+  scroll-margin-top: 140px;
 }
 .confirm-grid {
   display: grid;
@@ -247,6 +266,20 @@ img {
 }
 .modal-body .detail-select {
   margin-top: 15px;
+}
+@media (max-width: 540px) {
+  .batch-tools:has(.cancel-selection) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: 36px 32px;
+  }
+  .batch-tools .cancel-selection {
+    grid-area: 1 / 2;
+    justify-self: end;
+  }
+  .batch-tools strong {
+    grid-area: 1 / 1 / 2 / 3;
+  }
 }
 @media (max-width: 780px) {
   .people-grid {
@@ -269,9 +302,19 @@ img {
   .reason-grid svg {
     display: none;
   }
-  .batch-tools {
+  .review-toolbar {
     top: 59px;
     gap: 6px;
+  }
+  .review-toolbar .view-controls {
+    margin-left: auto;
+  }
+  .batch-tools {
+    gap: 6px;
+    font-size: 12px;
+  }
+  .range-tip {
+    display: none;
   }
   .batch-tools .subtle-button {
     font-size: 12px;

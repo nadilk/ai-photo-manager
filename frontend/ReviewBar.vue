@@ -1,35 +1,44 @@
 <script setup>
 import { ref, computed } from 'vue';
-import { Check, Archive, Trash2, Undo2, Copy, Focus, Wrench } from 'lucide-vue-next';
-import { api, image, count, fileCount, formatBytes } from './library.js';
+import { Check, Archive, Trash2, Undo2, CheckSquare, X } from 'lucide-vue-next';
+import { api, image, fileCount, formatBytes } from './library.js';
+import { reviewLimit } from '../shared/library.js';
+import { eligible, extendSelection, onScreen } from './review-selection.js';
 import Modal from './Modal.vue';
 const props = defineProps({
   view: String,
   photos: Array,
   selection: Array,
-  reason: String,
-  stats: Object,
+  total: Number,
 });
-const emit = defineEmits(['reason', 'selection', 'complete']);
+const emit = defineEmits(['selection', 'complete', 'notice']);
 const privateView = computed(() => props.view.startsWith('private'));
 const discarded = computed(() => props.view.endsWith('discarded'));
 const series = computed(() => props.view === 'series');
-const candidates = computed(() =>
-  props.photos
-    .filter((p) => !p.favourite && (!series.value || (!p.series_pick && p.decision !== 'keep')))
-    .slice(0, 72),
-);
-const labels = [
-  ['copies', 'Точные копии', Copy],
-  ['quality', 'Дефекты', Focus],
-  ['utility', 'Временные', Wrench],
-];
+const toolbar = ref();
+const wholeSeries = computed(() => series.value && props.photos.length === props.total &&
+  props.photos.length <= reviewLimit);
+function selectBatch() {
+  const visible = wholeSeries.value ? null : onScreen(
+    document.querySelectorAll('[data-review-id]'),
+    toolbar.value.closest('.gallery-toolbar').getBoundingClientRect().bottom,
+    window.innerHeight,
+  );
+  const candidates = props.photos.filter((p) =>
+    eligible(p, series.value) && (!visible || visible.has(p.id)));
+  if (!candidates.length) {
+    emit('notice', series.value ? 'Нет других кадров для выбора' : 'Прокрутите до целого ряда снимков');
+    return;
+  }
+  const ids = extendSelection([], candidates);
+  if (!ids) emit('notice', 'Выберите до ' + reviewLimit + ' файлов галочками');
+  else emit('selection', ids);
+}
 const chosen = computed(() => props.photos.filter((p) => props.selection.includes(p.id)));
 const pending = ref(null);
 const busy = ref(false);
 const error = ref('');
 const bytes = (list) => formatBytes(list.reduce((n, p) => n + p.size, 0));
-const summary = (key) => props.stats.breakdown?.find((r) => r.reason === key) || { n: 0, bytes: 0 };
 async function send(action) {
   if (busy.value) return;
   const list = pending.value || chosen.value;
@@ -68,32 +77,21 @@ async function send(action) {
 }
 </script>
 <template>
-  <div v-if="view === 'review'" class="reason-grid">
+  <div ref="toolbar" class="batch-tools">
     <button
-      v-for="[key, title, icon] in labels"
-      :key="key"
-      :aria-pressed="reason === key"
-      @click="emit('reason', reason === key ? '' : key)"
-    >
-      <component :is="icon" :size="19" /><span
-        >{{ title }}<small>{{ formatBytes(summary(key).bytes) }}</small></span
-      ><strong>{{ count(summary(key).n) }}</strong>
-    </button>
-  </div>
-  <div v-if="photos.length" class="batch-tools">
-    <button
+      v-if="!chosen.length"
       class="subtle-button"
-      :disabled="!chosen.length && !candidates.length"
-      @click="emit('selection', chosen.length ? [] : candidates.map((p) => p.id))"
+      :title="wholeSeries ? 'Пропустить лучшие кадры, избранное и оставленные' :
+        'Только полностью видимые карточки. Для диапазона зажмите Shift и отметьте первый и последний кадр.'"
+      @click="selectBatch"
     >
-      {{
-        chosen.length
-          ? 'Снять выбор'
-          : (series ? 'Выбрать остальные · ' : 'Выбрать ') + candidates.length
-      }}
+      <CheckSquare :size="15" />{{ wholeSeries ? 'Выбрать остальные' : 'Выбрать на экране' }}
     </button>
-    <template v-if="chosen.length">
-      <strong>{{ chosen.length }} · {{ bytes(chosen) }}</strong>
+    <template v-else>
+      <button class="subtle-button cancel-selection" :disabled="busy" aria-label="Снять выбор"
+        title="Снять выбор (Esc)" @click="emit('selection', [])"><X :size="16" /></button>
+      <strong role="status">Выбрано {{ chosen.length }} · {{ bytes(chosen) }}</strong>
+      <span class="range-tip">Shift + клик для диапазона</span>
       <button class="subtle-button" :disabled="busy" @click="send(discarded ? 'restore' : 'keep')">
         <component :is="discarded ? Undo2 : Check" :size="15" />{{
           discarded ? 'Вернуть' : 'Оставить'
@@ -109,15 +107,8 @@ async function send(action) {
         }}
       </button>
     </template>
-    <span v-else class="modal-note">{{
-      series
-        ? 'Лучшие варианты, избранное и уже оставленные кадры пропускаются'
-        : discarded
-          ? 'Отметьте файлы для возврата или удаления'
-          : 'Откройте кадр или отметьте несколько галочкой'
-    }}</span>
   </div>
-  <p v-if="error && !pending" class="error-box">{{ error }}</p>
+  <p v-if="error && !pending" role="alert" class="error-box">{{ error }}</p>
   <Modal
     v-if="pending"
     title="Переместить оригиналы в корзину Windows?"

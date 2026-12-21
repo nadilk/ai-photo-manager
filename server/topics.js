@@ -6,7 +6,7 @@ const previousNames = { family: 'together', friends: 'together', pets: 'animals'
 const animal =
   /(?:^|[^а-яё])(?:дельфин|кит[ауыое]?(?![а-яё])|морск\S+ (?:котик|лев|льв|свинк)|тюлен|карп[аыуое]?(?![а-яё])|рыб(?:к|ок|а|ы|у|ой|ами)|черепах|акул|кои(?![а-яё])|кошк|котён|котен|котят|кот(?:а|ом|у|ы|ов|ик\S*)?(?![а-яё])|собак|щен|пёс|песик|птиц|попуга|голуб[ьяеи]|утк|уток|лебед|аист|чаек|чайк|орёл|лошад|кон[ьяею]|олен|коров|енот|белк|обезьян|медвед|кролик|хомяк|животн|насеком|бабочк|ящериц|зме[яию]|пингвин)/iu;
 const imitation =
-  /игруш|стату[яиэ]|скульптур|памятник|резинов|плюшев|рисунок|логотип|фигурк|чучел|изображени[ея] |принт|мультфильм|мем\s|мемн|скелет|муми[яиюе]|реконструкци[яиюе] .*динозавр/iu;
+  /игруш|стату[яиэ]|скульптур|памятник|резинов|плюшев|рисун(?:ок|к)|логотип|фигурк|чучел|изображени(?:ем|[ея]) |принт|в виде |мультфильм|мем\s|мемн|скелет|муми[яиюе]|реконструкци[яиюе] .*динозавр/iu;
 
 // A toy beside an animal and a toy shaped like one require different verdicts.
 // Only independent visual confirmation can override the imitation filter.
@@ -107,7 +107,7 @@ const sharedActivity =
 const subject =
   /(?:^|\s)(?:парень|мужчина|женщина|девушка|мальчик|девочка|реб[её]нок|мама|папа|сын|дочь|молодой человек)(?![а-яё])/iu;
 const companion =
-  /\s+с\s+(?:парнем|мужчиной|женщиной|девушкой|мальчиком|девочкой|реб[её]нком|детьми|мамой|папой|сыном|дочерью|друзьями|подругой|другом|молодым человеком)(?![а-яё])/iu;
+  /\s+с\s+(?:парнем|мужчиной|женщиной|девушкой|мальчиком|девочкой|реб[её]нком|младенцем|малышом|детьми|мамой|папой|сыном|дочерью|друзьями|подругой|другом|молодым человеком)(?![а-яё])/iu;
 
 // Require two human roles. A selfie supplies the photographer, but a
 // generic "портрет с девушкой" alone does not imply a second person.
@@ -328,6 +328,17 @@ export function needsSceneryCheck(primary, extras, topics, label, checks = {}) {
 function inferTopics(category, label, extra, pose, checks) {
   let main = previousNames[category] ?? category;
   const tags = new Set(extra.filter((key) => Object.hasOwn(categories, key) && key !== 'everyday'));
+  // A toy family or a face on a product isn't a group of people.
+  const toy = /игрушечн|игрушк|плюшев/iu.test(label) && !label.match(humanRole) && !pluralPeople.test(label);
+  if (toy) {
+    if (main === 'together' || main === 'portraits') main = 'everyday';
+    tags.delete('together');
+    tags.delete('portraits');
+  }
+  if (main === 'documents' && /^(?:электро|газовый |водяной )?сч[её]тчик(?: |$)/iu.test(label) &&
+      /показани|кубометр|квт/iu.test(label) && !record.test(label)) return ['tech'];
+  if (main === 'tech' && /открыт[а-яё]* (?:браузер|програм|приложени)/iu.test(label) &&
+      /ноутбук|монитор|компьютер/iu.test(label)) return ['screens', 'tech'];
   // Distinguish a screen mounted on stage from a concert watched on a device.
   if (
     main === 'screens' &&
@@ -345,7 +356,8 @@ function inferTopics(category, label, extra, pose, checks) {
     /(?:надпись|текст)[^.!?]{0,120}на экране|на экране[^.!?]{0,80}(?:надпись|текст)/iu.test(label);
   if (main === 'screens' || screen.test(label) || screenText) {
     // A measured result on a physical device is also useful under hardware.
-    if (hasReadout(label) && !/скриншот|снимок экрана|в игре|приложени|симулятор/iu.test(label))
+    const dash = tags.has('tech') && /приборн\S* панел|панел\S* приборов/iu.test(label);
+    if ((hasReadout(label) || dash) && !/скриншот|снимок экрана|в игре|приложени|симулятор/iu.test(label))
       return ['screens', 'tech'];
     const wildlife =
       animal.test(label) &&
@@ -410,7 +422,8 @@ function inferTopics(category, label, extra, pose, checks) {
   if (/зубн\S+ паст|шампун|косметик|моющ\S+ средств/iu.test(label) && main === 'food')
     main = 'everyday';
   // A rejected statue tag should not suppress independent pose evidence.
-  const posedAtExhibit = main === 'animals' && imitation.test(label) && mentionsPeople(label);
+  const posedAtExhibit = main === 'animals' && imitation.test(label) && mentionsPeople(label) &&
+    !(checks.animals && checks.animals !== 'none' && animalBesideProp(label));
   // A rejected animal prediction must not suppress an independently posed
   // human subject. "In a person's hand" alone is not a portrait.
   const posedPerson =
@@ -435,7 +448,7 @@ function inferTopics(category, label, extra, pose, checks) {
       (posedAtExhibit || posedPerson || !['tech', 'food', 'animals'].includes(main)))
   )
     tags.add('portraits');
-  if (together(label)) tags.add('together');
+  if (!toy && together(label)) tags.add('together');
   // A decorated venue alone isn't evidence for a secondary travel tag.
   if (
     (main === 'celebrations' || tags.has('celebrations')) &&

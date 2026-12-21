@@ -30,12 +30,14 @@ import {
   Check,
   Film,
 } from 'lucide-vue-next';
-import { categories, reviewReason } from '../shared/library.js';
+import { categories, reviewReason, reviewLimit } from '../shared/library.js';
 import AnalysisMenu from './AnalysisMenu.vue';
 import AiSettings from './AiSettings.vue';
 import NotificationMenu from './NotificationMenu.vue';
 import PeopleGrid from './PeopleGrid.vue';
 import Stories from './Stories.vue';
+import ReviewReasons from './ReviewReasons.vue';
+import { toggleReview } from './review-selection.js';
 import ReviewBar from './ReviewBar.vue';
 import Folders from './Folders.vue';
 import PhotoDetail from './PhotoDetail.vue';
@@ -311,10 +313,17 @@ function filters() {
     kind: view.value === 'videos' ? 'video' : '',
   };
 }
-function toggleSelected(id) {
-  if (selection.value.includes(id)) selection.value = selection.value.filter((x) => x !== id);
-  else if (selection.value.length < 72) selection.value = [...selection.value, id];
-  else notify('За один раз можно выбрать до 72 файлов');
+let selectionAnchor;
+function setSelection(ids) {
+  selectionAnchor = null;
+  selection.value = ids;
+}
+function toggleSelected(id, event) {
+  const next = toggleReview(photos.value, selection.value, id,
+    event.shiftKey ? selectionAnchor : null, view.value === 'series');
+  if (!next) return notify('За один раз можно выбрать до ' + reviewLimit + ' файлов');
+  selection.value = next;
+  selectionAnchor = next.includes(id) ? id : null;
 }
 const photoQuery = computed(() =>
   new URLSearchParams({
@@ -390,6 +399,7 @@ watch([route, exposed, hiddenPeople], () => void refresh());
 watch(
   [photoQuery, exposed],
   () => {
+    setSelection([]);
     pageRequest?.abort();
     pageRequest = null;
     appending.value = false;
@@ -400,7 +410,6 @@ watch(
   { flush: 'sync' },
 );
 watch([sortOrder, year, reason, best], () => {
-  selection.value = [];
   photos.value = [];
   window.scrollTo(0, 0);
   void refresh();
@@ -589,6 +598,11 @@ async function nameEvent() {
 }
 
 function keyboard(event) {
+  if (event.key === 'Escape' && selection.value.length && !detail.value &&
+      !document.querySelector('dialog[open]') && !event.target.closest('input, textarea, select')) {
+    setSelection([]);
+    return;
+  }
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault();
     search.value?.focus();
@@ -795,22 +809,8 @@ onBeforeUnmount(() => {
             Отложенные
           </button>
         </div>
-        <ReviewBar
-          v-if="batchView && !requiredReveal"
-          :key="view"
-          :view="view"
-          :selection="selection"
-          :photos="photos"
-          :stats="stats"
-          :reason="reason"
-          @selection="selection = $event"
-          @reason="reason = $event"
-          @complete="
-            selection = [];
-            notify($event);
-            refresh();
-          "
-        />
+        <ReviewReasons v-if="view === 'review'" :reason="reason" :stats="stats"
+          @reason="reason = $event" />
 
         <div v-if="requiredReveal" class="empty-panel">
           <span class="empty-icon"><Shield :size="30" :stroke-width="1.55" /></span>
@@ -920,9 +920,13 @@ onBeforeUnmount(() => {
         </template>
 
         <template v-else-if="!collection && photos.length">
-          <div class="gallery-toolbar">
-            <span>{{ query ? 'Найдено · ' : '' }}{{ fileCount(total) }}</span>
-            <div class="view-controls">
+          <div class="gallery-toolbar" :class="{ 'review-toolbar': batchView }">
+            <span v-if="!selection.length">{{ query ? 'Найдено · ' : '' }}{{ fileCount(total) }}</span>
+            <ReviewBar v-if="batchView" :key="photoQuery" :view="view" :total="total"
+              :selection="selection" :photos="photos"
+              @selection="setSelection" @notice="notify"
+              @complete="setSelection([]); notify($event); refresh()" />
+            <div v-if="!selection.length" class="view-controls">
               <select
                 v-if="view !== 'series'"
                 v-model="sortOrder"
@@ -962,12 +966,13 @@ onBeforeUnmount(() => {
                 v-for="photo in block.items"
                 :key="photo.id"
                 class="tile"
+                :data-review-id="batchView ? photo.id : null"
                 :class="{ selected: selection.includes(photo.id) }"
               >
                 <button
                   class="photo-card"
                   :aria-label="photo.label || photo.name"
-                  @click="detail = photo"
+                  @click="batchView && $event.shiftKey ? toggleSelected(photo.id, $event) : detail = photo"
                 >
                   <img :src="image(photo)" alt="" loading="lazy" />
                   <span v-if="view === 'series' && photo.series_pick" class="best-label"
@@ -1002,7 +1007,8 @@ onBeforeUnmount(() => {
                   class="tile-check"
                   :aria-label="'Выбрать ' + photo.name"
                   :aria-pressed="selection.includes(photo.id)"
-                  @click="toggleSelected(photo.id)"
+                  title="Выбрать кадр · Shift для диапазона"
+                  @click="toggleSelected(photo.id, $event)"
                 >
                   <Check :size="15" />
                 </button>

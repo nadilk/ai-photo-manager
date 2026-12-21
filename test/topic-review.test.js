@@ -15,6 +15,30 @@ import { applySelection } from '../server/selection.js';
 import { possibleTaskbar } from '../server/photo-quality.js';
 import sharp from 'sharp';
 
+test('physical toys, printed animals, a real companion and device displays stay distinct', () => {
+  for (const label of ['Плед с изображением кота', 'Подушка в виде животного'])
+    assert.deepEqual(topicsFor('animals', label), ['everyday']);
+  assert.deepEqual(topicsFor('together', 'Игрушечная семья хомяков'), ['everyday']);
+  assert.ok(topicsFor('portraits', 'Девушка делает селфи с малышом').includes('together'));
+  assert.ok(topicsFor('animals', 'Кот с игрушкой', [], 'not_posed', { animals: 'cat' }).includes('animals'));
+  assert.deepEqual(topicsFor('documents', 'Счётчик воды с показаниями'), ['tech']);
+  assert.deepEqual(topicsFor('screens', 'Экран приборной панели', ['tech']), ['screens','tech']);
+  assert.deepEqual(topicsFor('screens', 'Скриншот приборной панели в игре', ['tech']), ['screens']);
+  assert.deepEqual(topicsFor('tech', 'Ноутбук с открытым браузером'), ['screens', 'tech']);
+});
+
+test('a prior negative card check still permits a status bar and multilingual greetings', async () => {
+  const image = { ...card('Игрушка в упаковке', 'tech'), kind:'photo', private:0, width:720, height:1280 };
+  image.facts = JSON.stringify({ ...JSON.parse(image.facts), topicChecks: { textCard:'photo' } });
+  const result = await refineTopics(image, (topic) => {
+    assert.equal(topic, 'mobile');
+    return 'mobile';
+  });
+  assert.equal(result.category, 'screens');
+  const greeting = { ...image, ...card('Мереке құтты болсын!', 'everyday') };
+  assert.equal((await refineTopics(greeting, () => 'card')).category, 'screens');
+});
+
 function card(label, category, ...extraTopics) {
   return {
     label,

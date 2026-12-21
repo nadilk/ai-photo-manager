@@ -296,7 +296,14 @@ export function checkSeriesFocus(db, series, photos) {
       !['inspection', 'record', 'fragment', 'accidental'].includes(facts.selection?.purpose)
     ) {
       const issues = previous?.originalIssues ?? facts.issues;
-      if (direct && (!standalone || issues?.includes('blur') || issues?.includes('eyes')))
+      // For a candid group, one moving face is not evidence that all
+      // subjects are lost. Require both the visual recheck and a separate
+      // prominent face with measurable edges. Keep the blur warning.
+      const mixedFocus = facts.faceMotionCheck?.answer === 'partial' &&
+        facts.pose === 'not_posed' && p.topics?.includes('together') &&
+        issues?.length === 1 && issues[0] === 'blur' &&
+        detected.some((f) => f.w * f.h >= 0.03 && f.acutance >= 0.5);
+      if (direct && !mixedFocus && (!standalone || issues?.includes('blur') || issues?.includes('eyes')))
         source = 'focus';
       else if (soft.has(p.id) && !intentional && facts.pose !== 'not_posed') source = 'series';
       else if (

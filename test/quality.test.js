@@ -19,6 +19,54 @@ import {
 import { commitTopicReview, refineTopics } from '../server/topic-review.js';
 import { rebuildGroups } from '../server/groups.js';
 
+function candid(changes = {}) {
+  const row = { kind: 'photo', ...modelResult({
+    category: 'portraits', extraTopics: [], portrait: 'not_posed',
+    caption: 'Мужчина делает селфи с младенцем', privacy: 'public',
+    scores: { sharpness: 6, lighting: 6, composition: 5, moment: 8 },
+    issues: ['blur'], event: '', ...changes,
+  }, 'photo') };
+  return { ...row, ...applySelection(row,
+    { purpose: 'memory', setting: 'other', attire: 'ordinary' }, 'local') };
+}
+
+test('a legible face needs a second opinion, never erasing other defects or privacy', async () => {
+  const photo = candid();
+  const restored = await reviewMotion(photo, photo, (topic) => {
+    assert.equal(topic, 'faceMotion');
+    return 'partial';
+  });
+  assert.equal(restored.suggested, 0);
+  assert.deepEqual(JSON.parse(restored.facts).issues, ['blur']);
+  assert.equal(await reviewMotion(photo, restored, assert.fail), restored);
+  for (const row of [candid({ portrait: 'clear', issues: ['blur', 'eyes'] }), candid({ issues: ['blur', 'exposure'] }),
+    { ...photo, manual_private: 1 }, { ...photo, truncated: 1 }])
+    assert.equal(await reviewMotion(row, row, assert.fail), row);
+  const animal = candid({ caption: 'Котёнок на диване', category: 'animals',
+    scores: { sharpness: 4, lighting: 6, composition: 5, moment: 7 } });
+  for (const answer of ['partial', 'soft']) {
+    const result = await reviewMotion(animal, animal, (topic) => {
+      assert.equal(topic, 'petMotion');
+      return answer;
+    });
+    assert.equal(result.suggested, Number(answer === 'soft'));
+  }
+});
+
+test('near-black evidence adjusts an existing low-detail rejection only', async () => {
+  const photo = { ...candid({ category: 'outdoors', caption: 'Ночное небо',
+    scores: { sharpness: 4, lighting: 6, composition: 7, moment: 8 } }), focus: 6 };
+  for (const dark of [true, false]) {
+    const image = await sharp({ create: {
+      width: 160, height: 100, channels: 3, background: dark ? '#040404' : '#505050',
+    } }).png().toBuffer();
+    const result = await reviewGlare(photo, photo, image);
+    assert.equal(result.suggested, photo.suggested);
+    assert.equal(result.score, dark ? 3.5 : photo.score);
+    assert.equal(JSON.parse(result.facts).issues.includes('exposure'), dark);
+  }
+});
+
 test('a distinct stage silhouette can keep the original score without erasing blur evidence', async () => {
   const raw = {
     category: 'celebrations',

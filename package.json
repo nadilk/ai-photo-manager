@@ -1,6 +1,6 @@
 {
   "name": "ai-photo-manager",
-  "version": "2.4.35",
+  "version": "2.4.36",
   "private": true,
   "type": "module",
   "engines": {
@@ -12,6 +12,7 @@
     "dev": "vite",
     "test": "node --test test/*.test.js",
     "quality": "node quality/run.js",
+    "test:ui": "npm run build && node quality/review-ui.js",
     "check": "npm run build && npm test"
   },
   "dependencies": {
@@ -28,6 +29,7 @@
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.0.10",
+    "playwright-core": "^1.66.1",
     "vite": "^8.3.5"
   }
 }

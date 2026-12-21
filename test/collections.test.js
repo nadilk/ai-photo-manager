@@ -69,6 +69,41 @@ test('covers avoid shared photos, copies and the same burst when an alternative 
   assert.equal(albums.find((a) => a.key === 'outdoors').cover, 4);
 });
 
+test('a missed view needs agreement, cannot chain or override conflicting people', (t) => {
+  const db = library(t);
+  const photos = [1, 2, 3, 4, 5].map((id) => ({ id, taken_ms:id*5000, topics:['travel'] }));
+  const original = [photos[0], photos[2], photos[4]];
+  const run = () => {
+    const result = reviewSeries(db, [original], undefined, photos, () => 0.8);
+    result.save();
+    return result.series.map((s) => s.map((p) => p.id));
+  };
+  assert.deepEqual(run(), [[1,3,5]]);
+  db.exec('UPDATE series_checks SET changed=1');
+  assert.deepEqual(run(), [[1,3,5]]);
+  db.exec('UPDATE series_checks SET changed=2');
+  for (let i = 0; i < 2; i++) assert.deepEqual(run(), [[1,2,3,5]]);
+  db.exec(`INSERT INTO people(id) VALUES(1),(2);
+    INSERT INTO faces(photo,person,w,h,quality,vector) VALUES
+      (1,1,0.25,0.3,7,X'00'),(2,2,0.25,0.3,8,X'00')`);
+  photos[3].topics = ['documents'];
+  assert.deepEqual(run(), [[1,3,5]]);
+  assert.equal(db.prepare('select count(*) n from series_checks').get().n, 0);
+});
+
+test('a weak link between differently coloured objects never needs inference', async (t) => {
+  const db = library(t);
+  const dir = await mkdtemp(join(tmpdir(), 'palette-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  for (const [id, background] of [[1, 'red'], [2, 'blue']])
+    await sharp({ create: { width: 90, height: 90, channels: 3, background } })
+      .jpeg().toFile(join(dir, id + '-1-1.jpg'));
+  db.exec('INSERT INTO series_checks(first,second,scene) VALUES(1,2,5)');
+  const queue = seriesQueue(db, dir);
+  assert.equal(await queue.compare(queue.next(), assert.fail, new AbortController().signal), false);
+  assert.equal(queue.next(), undefined);
+});
+
 test('a pause nominates a pair, only a verified change splits the scene, and picks stay stable', (t) => {
   const db = library(t);
   db.exec("UPDATE photos SET taken_ms=taken_ms+41000 WHERE id>=4");

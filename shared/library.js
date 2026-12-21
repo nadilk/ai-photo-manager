@@ -1,3 +1,5 @@
+export const reviewLimit = 72;
+
 export const categories = {
   together: 'Пары и группы',
   portraits: 'Одиночные портреты',

@@ -3,6 +3,7 @@ import { stat } from 'node:fs/promises';
 import { assertSource } from './files.js';
 import { sha256 } from './media.js';
 import { transaction, visibility } from './db.js';
+import { reviewLimit } from '../shared/library.js';
 
 function conflict(message) {
   throw Object.assign(new Error(message), { statusCode: 409 });
@@ -15,7 +16,7 @@ export async function reviewBatch(db, body, access, remove = trash) {
   if (
     !Array.isArray(items) ||
     !items.length ||
-    items.length > 72 ||
+    items.length > reviewLimit ||
     !['keep', 'discard', 'restore', 'recycle'].includes(action) ||
     ![0, 1].includes(access) ||
     new Set(items.map((x) => x?.id)).size !== items.length
