@@ -19,6 +19,8 @@ test('physical toys, printed animals, a real companion and device displays stay 
   for (const label of ['Плед с изображением кота', 'Подушка в виде животного'])
     assert.deepEqual(topicsFor('animals', label), ['everyday']);
   assert.deepEqual(topicsFor('together', 'Игрушечная семья хомяков'), ['everyday']);
+  assert.deepEqual(topicsFor('together', 'Группа людей во дворе с игрушками'), ['together']);
+  assert.deepEqual(topicsFor('together', 'Компания друзей с игрушками'), ['together']);
   assert.ok(topicsFor('portraits', 'Девушка делает селфи с малышом').includes('together'));
   assert.ok(topicsFor('animals', 'Кот с игрушкой', [], 'not_posed', { animals: 'cat' }).includes('animals'));
   assert.deepEqual(topicsFor('documents', 'Счётчик воды с показаниями'), ['tech']);

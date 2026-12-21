@@ -329,7 +329,9 @@ function inferTopics(category, label, extra, pose, checks) {
   let main = previousNames[category] ?? category;
   const tags = new Set(extra.filter((key) => Object.hasOwn(categories, key) && key !== 'everyday'));
   // A toy family or a face on a product isn't a group of people.
-  const toy = /игрушечн|игрушк|плюшев/iu.test(label) && !label.match(humanRole) && !pluralPeople.test(label);
+  const toy = /игрушечн|игрушк|плюшев/iu.test(label) &&
+    !label.match(humanRole) && !pluralPeople.test(label) &&
+    !/(?:группа|компания) (?:людей|друзей|детей|взрослых)|семья с (?:детьми|реб[её]нком)/iu.test(label);
   if (toy) {
     if (main === 'together' || main === 'portraits') main = 'everyday';
     tags.delete('together');

@@ -115,7 +115,8 @@ function observation(row, facts) {
   // Shared graphics can contain a convincing posed group. Size only
   // shortlists candidates. Require visible layout or phone controls.
   if (isPublic && row.kind === 'photo' && !facts.topicChecks?.mobile &&
-      !['screens', 'documents'].includes(topics[0]) && /игруш|упаковк/iu.test(row.label) &&
+      !['screens', 'documents'].includes(topics[0]) &&
+      /игруш|упаковк|с изображением|с надписью/iu.test(row.label) &&
       row.width > 0 && row.width <= 1080 && row.height >= row.width * 1.7)
     pending.unshift('mobile');
   if (
@@ -133,7 +134,10 @@ function observation(row, facts) {
     const tall = group && row.height >= row.width * 1.7 && pose === 'not_posed';
     const small = group && row.height > 0 && row.height <= 1080;
     const card = /^(?:(?:[а-яё-]+ ){0,2}открытка(?![а-яё])|приглашение на |поздравлени[ея] с )/iu.test(row.label);
-    if (
+    const smallAnimal = topics[0] === 'animals' && row.width > 0 && row.height > 0 &&
+      Math.max(row.width, row.height) <= 1080 && facts.issues?.includes('blur');
+    if (smallAnimal) pending.unshift('animalCaption');
+    else if (
       greeting || card || /құтты болсын|мерекесімен|туған күнің/iu.test(row.label) ||
       (small && pose === 'clear') ||
       ((small || tall) && facts.scores?.moment <= 6)
@@ -441,6 +445,11 @@ export async function refineTopics(row, check) {
     const held = topic === 'wildlife' && heldSubject.test(row.label);
     const posedGroup = topic === 'together' && row.kind === 'photo' && !mentionsOnePerson(row.label);
     const answer = await check(held ? 'heldAnimal' : posedGroup ? 'eventGroup' : topic);
+    if (topic === 'animalCaption') {
+      facts.topicChecks.textCard = answer;
+      if (answer === 'card') break;
+      continue;
+    }
     facts.topicChecks[topic] = answer;
     if (Object.hasOwn(mediaLabels, topic) && answer === topic) break;
     if ((topic === 'textCard' && answer === 'card') || (topic === 'mobile' && answer === 'mobile'))
@@ -489,6 +498,17 @@ export async function refineTopics(row, check) {
     result.label = 'Иллюстрация с текстом';
   }
   reviewScreenPortrait(result, facts);
+  // A printed or overlaid animal face must not keep a motion exemption
+  // granted before the medium was known. Replay only that exemption.
+  const previous = facts.petMotionCheck?.previous;
+  if (category === 'screens' && previous && !facts.portrait && facts.selection?.purpose === 'memory') {
+    facts.scores = previous.originalScores;
+    result.score = previous.originalScore;
+    result.suggested = previous.originalSuggested;
+    Object.assign(facts.selection.original, { score: result.score, suggested: result.suggested });
+    delete facts.petMotionCheck.previous;
+    return adjustPortrait({ ...result, facts: JSON.stringify(facts) }, facts.issues, 'model');
+  }
   result.facts = JSON.stringify(facts);
   if (facts.topicChecks.inverted === 'inverted' && !facts.portrait && category === 'portraits')
     return adjustPortrait(result, [], 'inverted');

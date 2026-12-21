@@ -67,6 +67,24 @@ test('near-black evidence adjusts an existing low-detail rejection only', async 
   }
 });
 
+test('a captioned graphic cannot retain a pet focus exemption on replay', async () => {
+  const photo = { ...candid({ category: 'animals', caption: 'Рыжий кот',
+    scores: { sharpness: 4, lighting: 6, composition: 6, moment: 7 } }), width: 550, height: 540 };
+  const rescued = await reviewMotion(photo, photo, () => 'partial');
+  assert.equal(rescued.suggested, 0);
+  const replay = await refineTopics(rescued, (topic) => {
+    assert.equal(topic, 'animalCaption');
+    return 'card';
+  });
+  assert.equal(replay.category, 'screens');
+  assert.equal(replay.suggested, 1);
+  assert.equal(replay.score, photo.score);
+  assert.equal(await refineTopics(replay, assert.fail), replay);
+  const normal = await refineTopics(photo, () => 'photo');
+  assert.equal(normal.category, 'animals');
+  assert.equal(await refineTopics(normal, assert.fail), normal);
+});
+
 test('a distinct stage silhouette can keep the original score without erasing blur evidence', async () => {
   const raw = {
     category: 'celebrations',
