@@ -118,8 +118,6 @@ function swipe(e) {
 const entry = computed(() => detail.value || props.photo);
 const playable = computed(() => entry.value.kind === 'video');
 function describeIssue(issue) {
-  if (issue === 'blur' && entry.value.facts?.portrait?.motionCap)
-    return 'Возможен локальный смаз';
   const moments = entry.value.facts?.lensCheck?.blockedAt;
   if (issue === 'obstruction' && moments?.length) {
     const times = moments.map((t) => t.toLocaleString('ru', { maximumFractionDigits: 1 }) + ' с');
@@ -133,11 +131,18 @@ const reasons = computed(() => [
     : entry.value.personal === 'keep'
       ? ['Оставить по вашему правилу']
       : []),
+  ...(entry.value.learned_review === 1
+    ? ['Вы часто отмечали похожие кадры на удаление']
+    : entry.value.learned_review === 0
+      ? ['Вы часто оставляли похожие кадры']
+      : []),
   ...(entry.value.suggested && selectionReasons[entry.value.purpose]
     ? [selectionReasons[entry.value.purpose]]
     : []),
   ...(entry.value.duplicate_of ? [defects.duplicate] : []),
-  ...(entry.value.facts?.issues || []).map(describeIssue),
+  ...(entry.value.facts?.issues || [])
+    .filter((issue) => issue !== 'blur' || !entry.value.facts?.portrait?.motionCap)
+    .map(describeIssue),
 ]);
 
 watch(
@@ -147,6 +152,7 @@ watch(
     () => props.photo.modified,
     () => props.photo.purpose,
     () => props.photo.personal,
+    () => props.photo.learned_review,
     () => props.photo.score,
   ],
   async ([id, visibility, modified], previous, onCleanup) => {

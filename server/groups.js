@@ -2,6 +2,7 @@ import { reviewSeries } from './series-review.js';
 import { distance } from './geography.js';
 import { transaction, visibility } from './db.js';
 import { topicsFor, completeAnimalSequence } from './topics.js';
+import { learnReview } from './review-learning.js';
 import { checkSeriesFocus } from './portrait-quality.js';
 
 const minute = 60000;
@@ -231,7 +232,7 @@ export function rebuildGroups(db) {
       ) END AS closeFace,
       json_extract(p.facts,'$.extraTopics') AS extraTopics,
       json_extract(p.facts,'$.topicChecks.animals') AS animalCheck,
-      p.score,p.focus,p.favourite,p.suggested,p.personal,p.album_score,p.for_review,p.decision,p.series_pick,p.duplicate_of as old_duplicate,
+      p.analysis_state,p.learned_review,p.score,p.focus,p.favourite,p.suggested,p.personal,p.album_score,p.for_review,p.decision,p.series_pick,p.duplicate_of as old_duplicate,
       v.embedding, ${visibility} AS visible
     FROM photos p LEFT JOIN vision v ON v.photo=p.id AND ${visibility}=0
     WHERE p.present = 1 AND p.available = 1 AND p.media_state = 'ready'
@@ -260,13 +261,14 @@ export function rebuildGroups(db) {
   const checked = reviewSeries(db, grouped.series, sceneCandidate, eligible, possibleLink);
   grouped.series = checked.series;
   const saveFocus = checkSeriesFocus(db, grouped.series, photos);
+  const saveReview = learnReview(db, photos, grouped.series);
   const picks = new Map();
   for (const series of grouped.series) {
     completeAnimalSequence(series);
     const candidates = series.map((p) =>
       p.personal === 'review' || p.personal === 'keep'
         ? { ...p, score: p.album_score, suggested: p.for_review }
-        : p,
+        : p.learned_review == null ? p : { ...p, suggested: p.learned_review },
     );
     choosePicks(candidates).forEach((p, i) => picks.set(p.id, i + 1));
   }
@@ -319,6 +321,7 @@ export function rebuildGroups(db) {
       const id = row.duplicate_of ?? null;
       if (row.old_duplicate !== id) updateDuplicate.run(id, row.id, id);
     }
+    saveReview();
   });
   return changed.length;
 }

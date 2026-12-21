@@ -107,7 +107,8 @@ export async function reviewBatch(db, body, access, remove = trash) {
         if (!gone) throw new Error('Файл остался на месте');
         db.prepare(
           `UPDATE photos SET present=0,decision=NULL,
-             review_example=CASE WHEN review_example='discard' THEN 'recycled' END
+             review_example=CASE review_example WHEN 'discard' THEN 'recycled'
+               WHEN 'discard:series' THEN 'recycled:series' END
            WHERE id=? AND digest=? AND path=?`,
         ).run(p.id, p.digest, p.path);
         changed++;

@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 import { openDatabase } from '../server/db.js';
 import { applySelection, reviewDetail } from '../server/selection.js';
 import { modelResult } from '../server/model.js';
-import { checkSeriesFocus, motionPreferences } from '../server/portrait-quality.js';
-import { reviewBatch } from '../server/review.js';
+import { checkSeriesFocus } from '../server/portrait-quality.js';
 
 function database(t) {
   const db = openDatabase(':memory:');
@@ -43,6 +42,25 @@ test('moderate motion in a clear scene stays a warning but strong defects surviv
   }
 });
 
+test('a detailed portrait can have an ordinary moment, fog and an inconclusive eye measurement', (t) => {
+  const db = database(t);
+  db.exec(`INSERT INTO photos(source_id,path,name,size,modified,kind,private)
+      VALUES(1,'a','a',1,1,'photo',0);
+    INSERT INTO people(name) VALUES(NULL);
+    INSERT INTO faces(photo,person,x,y,w,h,quality,vector,eye_detail,acutance,eye_opening)
+      VALUES(1,1,0.5,0.5,0.45,0.28,1,X'00',440,0.93,0)`);
+  const p = { ...photo({ caption: 'Селфи на фоне тумана', category: 'portraits',
+    scores: { sharpness: 7, lighting: 6, composition: 6, moment: 5 } }), id: 1 };
+  checkSeriesFocus(db, [[p, { id: 2 }]], [p]);
+  assert.equal(p.suggested, 0);
+  assert.equal(JSON.parse(p.facts).scores.sharpness, 7);
+  assert.equal(p.score, 6.1);
+  db.exec('UPDATE faces SET eye_detail=40,acutance=0.3');
+  checkSeriesFocus(db, [], [p]);
+  assert.equal(p.suggested, 1);
+  assert.equal(p.score, 4.5);
+});
+
 test('a detail needs visual confirmation, without overriding blocked crops or technical shots', async () => {
   const p = photo({ caption: 'Ребёнок рисует цветок', category: 'everyday', issues: ['framing'] }, 'fragment');
   const good = await reviewDetail(p, p, (key) => {
@@ -74,40 +92,4 @@ test('leftovers need framing evidence, and album rank alone never suggests delet
   assert.deepEqual(Object.values(read()), [8, 6.5, 0]);
   db.exec('UPDATE photos SET favourite=1');
   assert.equal(read().album_score, 8);
-});
-
-test('motion preference needs independent days and ignores bulk, pending, undone and private votes', async (t) => {
-  const db = database(t);
-  const p = photo();
-  const insert = db.prepare(`INSERT INTO photos(source_id,path,name,size,modified,kind,category,
-    private,media_state,taken,facts) VALUES(1,?,'a',1,1,'photo','travel',?,'ready',?,?)`);
-  const choose = (ids, action = 'keep', access = 0) => reviewBatch(db, {
-    action, items: ids.map((id) => ({ id, size: 1, modified: 1, decision: null })),
-  }, access);
-  for (let i = 1; i <= 13; i++)
-    insert.run('p' + i, Number(i === 13), '2026-01-' + String(i === 9 ? 7 : i).padStart(2, '0'), p.facts);
-  for (let i = 1; i <= 7; i++) await choose([i]);
-  await choose([9]);
-  await choose([10, 11]);
-  await choose([12], 'discard');
-  await choose([13], 'keep', 1);
-  assert.equal(motionPreferences(db).size, 0);
-  const result = await choose([8]);
-  assert.equal(motionPreferences(db).get('travel'), 'lenient');
-  const dusk = photo({ scores: { sharpness: 6, lighting: 5, composition: 7, moment: 7 } });
-  checkSeriesFocus(db, [], [dusk]);
-  assert.equal(dusk.suggested, 0);
-  await reviewBatch(db, { action: 'undo', undoId: result.undo.id }, 0);
-  assert.equal(motionPreferences(db).size, 0);
-  checkSeriesFocus(db, [], [dusk]);
-  assert.equal(dusk.suggested, 1);
-  assert.equal(dusk.score, 4.5);
-  db.exec("UPDATE photos SET present=0,decision=NULL,review_example='recycled' WHERE id<=8");
-  assert.equal(motionPreferences(db).size, 0); // Conflicting decisions on the seventh day.
-  db.exec("UPDATE photos SET manual_private=1 WHERE id=9");
-  assert.equal(motionPreferences(db).get('travel'), 'strict');
-  checkSeriesFocus(db, [], [p]);
-  assert.equal(p.suggested, 1);
-  db.exec('UPDATE photos SET present=1 WHERE id=1');
-  assert.equal(motionPreferences(db).size, 0);
 });

@@ -218,6 +218,13 @@ async function audit(page, url, width, state) {
   assert.equal(await dialog.count(), 0);
   assert.match(page.url(), /view=settings/);
   await check('settings');
+    const learning = page.getByRole('switch', { name: 'Учитывать мои решения' });
+    await learning.click();
+    await page.getByText(/Новые примеры не собираются/).waitFor();
+    assert.equal(state.learning, false);
+    await learning.click();
+    await page.getByText(/Пока действует обычный отбор/).waitFor();
+    assert.equal(state.learning, true);
   await loc('.choices label').last().click();
   await click('Использовать модель');
   await loc('.choices label').last().locator('.current').waitFor();

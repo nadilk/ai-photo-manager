@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { mkdir, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import sharp from 'sharp';
+import { learningStatus, reviewExample, setLearning } from './review-learning.js';
 import { reviewBatch } from './review.js';
 import { privateAssessment } from './selection.js';
 import { previewCopies } from './review-copies.js';
@@ -369,9 +370,9 @@ app.patch('/api/photos/:id', (req, res) => {
     values.push(typeof value === 'boolean' ? Number(value) : value);
   }
   if (!updates.length) throw invalid('Укажите изменение.');
-  if (Object.hasOwn(edits, 'decision')) {
+  if (Object.hasOwn(edits, 'decision') && photo.decision !== edits.decision) {
     updates.push('review_example=?');
-    values.push(photo.visibility === 0 && !photo.duplicate_of ? edits.decision : null);
+    values.push(photo.visibility === 0 ? reviewExample(db, photo, edits.decision) : null);
   }
   if (edits.manual_private && photo.visibility !== 1 && photo.facts) {
     const revised = privateAssessment(photo.facts, photo);
@@ -449,6 +450,14 @@ if (desktop) {
     res.json(modelSettings.command(req.body ?? {}));
   });
 }
+
+app.get('/api/settings/learning', (_req, res) => res.json(learningStatus(db)));
+app.put('/api/settings/learning', (req, res) => {
+  const saved = setLearning(db, req.body?.enabled);
+  worker.postMessage({ type: 'groups' });
+  announce();
+  res.json(saved);
+});
 
 app.get('/api/settings/prompt', (_req, res) => res.json(preferences(db)));
 app.put('/api/settings/prompt', (req, res) => {

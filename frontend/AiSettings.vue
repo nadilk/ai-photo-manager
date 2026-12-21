@@ -1,9 +1,9 @@
 <script setup>
-import { ref, onMounted, computed } from 'vue';
+import { ref, onMounted, computed, watch } from 'vue';
 import { api } from './library.js';
 import ModelSettings from './ModelSettings.vue';
 
-defineProps({ stats: Object, model: String });
+const props = defineProps({ stats: Object, model: String });
 const draft = defineModel('draft');
 const emit = defineEmits(['saved', 'updated']);
 const original = ref(null);
@@ -24,6 +24,27 @@ async function load() {
   }
 }
 onMounted(load);
+const learning = ref(null);
+const learningBusy = ref(false);
+const learningError = ref('');
+async function updateLearning(enabled) {
+  learningBusy.value = true;
+  learningError.value = '';
+  try {
+    const change = typeof enabled === 'boolean';
+    learning.value = await api('/settings/learning',
+      change ? { method: 'PUT', body: { enabled } } : {});
+    if (change) emit('updated');
+  } catch (e) {
+    learningError.value = e.message;
+  } finally {
+    learningBusy.value = false;
+  }
+}
+onMounted(() => updateLearning());
+watch(() => props.stats.review, () => {
+  if (!learningBusy.value) updateLearning();
+});
 async function save() {
   if (saving.value || !dirty.value) return;
   error.value = '';
@@ -50,6 +71,37 @@ async function save() {
       :issue="stats.modelProblem ? stats.issue : ''"
       @updated="emit('updated')"
     />
+    <section class="settings-section">
+      <header>
+        <h2><label for="learn-review">Учитывать мои решения</label></h2>
+        <input id="learn-review" type="checkbox" role="switch" :disabled="!learning || learningBusy"
+          :checked="learning?.enabled" @change="updateLearning($event.target.checked)" />
+      </header>
+      <p>«Оставить» и «На удаление» в ленте и на разборе помогают подобрать похожие фото и видео.
+        Отметка на удаление весит вдвое меньше, чем перенос в корзину. Оценки и оригиналы сохраняются.</p>
+      <template v-if="learning?.enabled">
+        <p v-if="learning.kept + learning.marked + learning.recycled" role="status">
+          Оставлено {{ learning.kept }} · На удаление {{ learning.marked }} · В корзине {{ learning.recycled }}
+        </p>
+        <p v-if="learning.added || learning.spared">
+          Дополнительно на разборе {{ learning.added }} · Снято с разбора {{ learning.spared }}
+        </p>
+        <p v-else>Пока действует обычный отбор. Нужны похожие решения минимум за пять разных дней съёмки.</p>
+      </template>
+      <p v-else-if="learning">Обычный отбор. Новые примеры не собираются. Прежние решения можно снова учесть.</p>
+      <details>
+        <summary>Как меняются рекомендации</summary>
+        <p>Приложение сравнивает тему, сюжет, назначение, резкость, свет, композицию, момент и дефекты.
+          Кадры из серий сравниваются отдельно. Каждый день съёмки даёт максимум один голос.
+          Для изменения рекомендации нужно пять голосов и согласие от 80%.</p>
+        <p>Массовые действия, точные копии и приватные файлы исключены. Отмена решения убирает его вклад.
+          Личный промпт и ручной выбор важнее рекомендаций. Всё обрабатывается на этом компьютере.</p>
+      </details>
+      <p v-if="learningError" class="error-box" role="alert">
+        {{ learningError }}
+        <button class="text-button" @click="updateLearning()">Повторить</button>
+      </p>
+    </section>
     <form class="settings-section" @submit.prevent="save">
       <header>
         <h2><label for="personal-prompt">Личный промпт</label></h2>
@@ -123,6 +175,16 @@ async function save() {
   font-size: 19px;
   margin: 0;
   letter-spacing: -0.35px;
+}
+#learn-review {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.settings-section summary {
+  font-size: 14px;
+  cursor: pointer;
 }
 .settings-section p {
   color: var(--muted);

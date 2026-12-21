@@ -132,6 +132,10 @@ export async function fixture(page) {
       stats.sources = [];
       return ok();
     }
+    if (path === '/settings/learning') {
+      if (method === 'PUT') state.learning = body.enabled;
+      return send({ enabled: state.learning ?? true, kept: 2, marked: 4, recycled: 3, added: 0, spared: 0 });
+    }
     if (path === '/settings/prompt') {
       if (method === 'PUT') state.prompt = body.prompt;
       return send({ prompt: state.prompt });

@@ -145,9 +145,15 @@ export function openDatabase(file) {
         ELSE score END) VIRTUAL`);
     setSetting(db, 'albumRanking', '2');
   });
-  if (!columns.has('for_review'))
-    db.exec(`ALTER TABLE photos ADD COLUMN for_review INTEGER GENERATED ALWAYS AS
-      (CASE personal WHEN 'review' THEN 1 WHEN 'keep' THEN 0 ELSE suggested END) VIRTUAL`);
+  if (!columns.has('learned_review')) transaction(db, () => {
+    if (db.prepare("SELECT 1 FROM pragma_table_info('photos') WHERE name='learned_review'").get()) return;
+    if (columns.has('for_review')) db.exec('ALTER TABLE photos DROP COLUMN for_review');
+    db.exec(`ALTER TABLE photos ADD COLUMN learned_review INTEGER CHECK(learned_review IN (0,1));
+      ALTER TABLE photos ADD COLUMN for_review INTEGER GENERATED ALWAYS AS
+      (CASE personal WHEN 'review' THEN 1 WHEN 'keep' THEN 0
+        ELSE coalesce(learned_review, suggested) END) VIRTUAL;
+      DROP TRIGGER IF EXISTS clear_review_example;`);
+  });
   if (!columns.has('video_color')) db.exec('ALTER TABLE photos ADD COLUMN video_color TEXT');
   if (!columns.has('topics')) {
     db.exec(`ALTER TABLE photos ADD COLUMN topics TEXT;
@@ -169,8 +175,19 @@ export function openDatabase(file) {
     WHEN NEW.review_example IS NOT NULL AND (
       OLD.size != NEW.size OR OLD.modified != NEW.modified OR
       coalesce(NEW.manual_private,NEW.private,-1) != 0 OR
-      (NEW.present=1 AND NEW.review_example='recycled'))
-    BEGIN UPDATE photos SET review_example=NULL WHERE id=NEW.id; END`);
+      (NEW.present=1 AND NEW.review_example LIKE 'recycled%'))
+    BEGIN UPDATE photos SET review_example=NULL WHERE id=NEW.id; END;
+    CREATE TRIGGER IF NOT EXISTS invalidate_prediction
+    AFTER UPDATE OF size,modified,manual_private,private,manual_category,category,
+      decision,favourite,personal,duplicate_of,present,facts,suggested,truncated ON photos
+    WHEN NEW.learned_review IS NOT NULL AND (
+      OLD.size != NEW.size OR OLD.modified != NEW.modified OR
+      coalesce(NEW.manual_private,NEW.private,-1) != 0 OR
+      OLD.manual_category IS NOT NEW.manual_category OR OLD.category IS NOT NEW.category OR
+      NEW.decision IS NOT NULL OR NEW.favourite OR NEW.personal IN ('keep','review') OR
+      NEW.duplicate_of IS NOT NULL OR NOT NEW.present OR NEW.truncated OR
+      OLD.facts IS NOT NEW.facts OR OLD.suggested != NEW.suggested)
+    BEGIN UPDATE photos SET learned_review=NULL WHERE id=NEW.id; END`);
   db.exec(`CREATE TRIGGER IF NOT EXISTS clear_copy_keeper AFTER UPDATE OF decision ON photos
     WHEN NEW.copy_keeper IS NOT NULL AND NEW.decision IS NOT 'discard'
     BEGIN UPDATE photos SET copy_keeper=NULL WHERE id=NEW.id; END`);

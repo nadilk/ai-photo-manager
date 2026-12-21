@@ -234,6 +234,18 @@ test(
     assert.equal((await released.json()).analysis_model, name);
     assert.equal((await json('/photos?q=' + encodeURIComponent('ПЕРВЫЙ'))).count, 1);
 
+    // The gallery edits via PATCH rather than the bulk review endpoint.
+    const galleryChoice = (decision) => update('/photos/' + restricted.id, { decision }, 'PATCH');
+    assert.equal((await galleryChoice('discard')).status, 200);
+    assert.equal((await json('/settings/learning')).marked, 1);
+    assert.equal((await galleryChoice(null)).status, 200);
+    assert.equal((await json('/settings/learning')).marked, 0);
+    assert.equal((await update('/settings/learning', { enabled: false }, 'PUT')).status, 200);
+    assert.equal((await galleryChoice('discard')).status, 200);
+    assert.equal((await json('/settings/learning')).marked, 0);
+    assert.equal((await galleryChoice(null)).status, 200);
+    assert.equal((await update('/settings/learning', { enabled: true }, 'PUT')).status, 200);
+
     privacy = 'public';
     assert.equal((await switchTo(alternative, alternative)).embedded, false);
     await copyFile(first, staged);

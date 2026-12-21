@@ -1,3 +1,4 @@
+import { reviewExample } from './review-learning.js';
 import { transaction, visibility } from './db.js';
 
 export function conflict(message) {
@@ -24,7 +25,7 @@ export function applyDecisions(db, access, action, changes) {
   for (const { photo, decision, keeper = null } of changes) {
     if (photo.decision === decision) continue;
     const { id, size, modified, decision: before, copy_keeper: previousKeeper } = photo;
-    const example = individual && photo.duplicate_of == null ? decision : null;
+    const example = individual ? reviewExample(db, photo, decision) : null;
     update.run(decision, keeper, example, id);
     snapshot.push({ id, size, modified, before, previousKeeper, after: decision, example: photo.review_example });
   }
