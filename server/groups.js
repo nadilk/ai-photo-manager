@@ -6,10 +6,10 @@ import { checkSeriesFocus } from './portrait-quality.js';
 
 const minute = 60000;
 
-function hashDistance(left, right) {
+function hashDistance(left, right, limit = 13) {
   let bits = left ^ right;
   let count = 0;
-  while (bits && count <= 13) {
+  while (bits && count <= limit) {
     bits &= bits - 1n;
     count++;
   }
@@ -28,6 +28,16 @@ function similarity(a, b) {
   let dot = 0;
   for (let i = 0; i < a.embedding.length; i++) dot += a.embedding[i] * b.embedding[i];
   return dot;
+}
+
+// A different object in a similar setting can pass the burst threshold.
+// Nominate only weak visual matches after a pause, never split on distance alone.
+function sceneCandidate(a, b) {
+  const minDistance = 28;
+  if (b.taken_ms - a.taken_ms < 25000 || hashDistance(a.hash, b.hash, minDistance - 1) < minDistance)
+    return false;
+  const match = similarity(a, b);
+  return match !== null && match < 0.87;
 }
 
 function affinity(burst, photo) {
@@ -234,7 +244,7 @@ export function rebuildGroups(db) {
     }
   }
   const grouped = partition(photos);
-  const checked = reviewSeries(db, grouped.series);
+  const checked = reviewSeries(db, grouped.series, sceneCandidate);
   grouped.series = checked.series;
   const saveFocus = checkSeriesFocus(db, grouped.series, photos);
   const picks = new Map();

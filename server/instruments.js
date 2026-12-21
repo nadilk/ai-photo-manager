@@ -19,7 +19,11 @@ export function workoutDisplay(label) {
   const match = label.match(
     /(?:экран[ае]?|диспле[йе]|табло) (?:\S+ ){0,2}?(?:фитнес[- ](?:трекер|браслет)|(?:вело)?тренаж[её]р|беговой дорожк|велокомпьютер)[а-яё]*/iu,
   );
-  return match?.[0];
+  // A watch may simply be an accessory. Only nominate activity displays
+  // for the visual check, never a timepiece or a brand on its own.
+  if (match) return match[0];
+  if (/пульс|трениров|километр|ккал|уд\/мин|темп бег|шагов|vo2/iu.test(label))
+    return label.match(/(?:^|\s)((?:(?:умн|спортивн)[а-яё]+ |смарт[- ])?час(?:ы|ах|ов)(?![а-яё]))/iu)?.[1];
 }
 
 export function needsWorkoutCheck(label) {

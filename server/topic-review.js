@@ -1,8 +1,10 @@
 import {
   ambiguousTopics,
+  animalBesideProp,
   animalProductOnly,
   heldSubject,
   mentionsOnePerson,
+  mentionsPeople,
   needsSceneryCheck,
   parkedVehicleCandidate,
   topicsFor,
@@ -103,6 +105,13 @@ function observation(row, facts) {
     Boolean(pose && pose !== 'not_posed') &&
     [primary, ...extras].includes('celebrations');
   const pending = ambiguousTopics(topics, row.label, facts.topicChecks, isPublic, posedEvent);
+  if (
+    isPublic &&
+    primary === 'animals' &&
+    !facts.topicChecks?.animals &&
+    animalBesideProp(row.label)
+  )
+    pending.push('animals');
   // Shared graphics can contain a convincing posed group. Size only
   // shortlists candidates. Require visible layout or phone controls.
   if (
@@ -119,9 +128,16 @@ function observation(row, facts) {
     const group = topics.includes('together') && row.width > 0 && row.width <= 1080;
     const tall = group && row.height >= row.width * 1.7 && pose === 'not_posed';
     const small = group && row.height > 0 && row.height <= 1080;
-    if (greeting || (small && pose === 'clear') || ((small || tall) && facts.scores?.moment <= 6))
+    const card = /^(?:(?:[а-яё-]+ ){0,2}открытка(?![а-яё])|приглашение на |поздравлени[ея] с )/iu.test(row.label);
+    if (
+      greeting || card ||
+      (small && pose === 'clear') ||
+      ((small || tall) && facts.scores?.moment <= 6)
+    )
       pending.unshift('textCard');
     else if (tall && !facts.topicChecks?.mobile) pending.unshift('mobile');
+    if (card && row.height >= row.width * 1.7 && !facts.topicChecks?.mobile)
+      pending.unshift('mobile');
     // A full-screen editor hides the system status bar.
     if (
       tall &&
@@ -314,9 +330,13 @@ function observation(row, facts) {
   if (
     row.kind === 'photo' &&
     isPublic &&
-    topics.includes('together') &&
     !facts.topicChecks?.together &&
-    mentionsOnePerson(row.label)
+    (topics.includes('together')
+      ? mentionsOnePerson(row.label)
+      : posedEvent &&
+        topics.includes('celebrations') &&
+        topics.includes('portraits') &&
+        !mentionsPeople(row.label))
   )
     pending.push('together');
   if (
@@ -415,7 +435,8 @@ export async function refineTopics(row, check) {
     // the primary subject and the narrower classifier (new or cached).
     if (topic === 'wildlife' && facts.topicChecks.animals !== 'none') continue;
     const held = topic === 'wildlife' && heldSubject.test(row.label);
-    const answer = await check(held ? 'heldAnimal' : topic);
+    const posedGroup = topic === 'together' && row.kind === 'photo' && !mentionsOnePerson(row.label);
+    const answer = await check(held ? 'heldAnimal' : posedGroup ? 'eventGroup' : topic);
     facts.topicChecks[topic] = answer;
     if (Object.hasOwn(mediaLabels, topic) && answer === topic) break;
     if ((topic === 'textCard' && answer === 'card') || (topic === 'mobile' && answer === 'mobile'))

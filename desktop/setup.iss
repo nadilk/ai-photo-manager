@@ -4,7 +4,7 @@
 [Setup]
 AppId={{245961FB-2482-4599-A23D-A705B55F2425}
 AppName={#Product}
-AppVersion=2.4.33
+AppVersion=2.4.34
 AppVerName={#Product}
 DefaultDirName={localappdata}\Programs\{#Product}
 PrivilegesRequired=lowest

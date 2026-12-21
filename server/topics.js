@@ -4,9 +4,16 @@ import { hasReadout } from './instruments.js';
 // Backfill existing observations locally. Keep the first topic as the card label.
 const previousNames = { family: 'together', friends: 'together', pets: 'animals', work: 'tech' };
 const animal =
-  /(?:^|[^а-яё])(?:дельфин|кит[ауыое]?(?![а-яё])|морск\S+ (?:котик|лев|льв|свинк)|тюлен|карп[аыуое]?(?![а-яё])|рыб(?:к|ок|а|ы|у|ой|ами)|черепах|акул|кои(?![а-яё])|кошк|котён|котен|котят|кот(?:а|ом|у|ы|ов|ик\S*)?(?![а-яё])|собак|щен|пёс|песик|птиц|попуга|голуб[ьяеи]|утк|уток|лебед|аист|чаек|чайк|орёл|лошад|кон[ьяею]|олен|коров|енот|белк|обезьян|медвед|кролик|животн|насеком|бабочк|ящериц|зме[яию]|пингвин)/iu;
+  /(?:^|[^а-яё])(?:дельфин|кит[ауыое]?(?![а-яё])|морск\S+ (?:котик|лев|льв|свинк)|тюлен|карп[аыуое]?(?![а-яё])|рыб(?:к|ок|а|ы|у|ой|ами)|черепах|акул|кои(?![а-яё])|кошк|котён|котен|котят|кот(?:а|ом|у|ы|ов|ик\S*)?(?![а-яё])|собак|щен|пёс|песик|птиц|попуга|голуб[ьяеи]|утк|уток|лебед|аист|чаек|чайк|орёл|лошад|кон[ьяею]|олен|коров|енот|белк|обезьян|медвед|кролик|хомяк|животн|насеком|бабочк|ящериц|зме[яию]|пингвин)/iu;
 const imitation =
-  /игруш|стату[яиэ]|скульптур|памятник|резинов|плюшев|рисунок|логотип|фигурк|чучел|изображени[ея] |принт|мультфильм|мем\s|мемн/iu;
+  /игруш|стату[яиэ]|скульптур|памятник|резинов|плюшев|рисунок|логотип|фигурк|чучел|изображени[ея] |принт|мультфильм|мем\s|мемн|скелет|муми[яиюе]|реконструкци[яиюе] .*динозавр/iu;
+
+// A toy beside an animal and a toy shaped like one require different verdicts.
+// Only independent visual confirmation can override the imitation filter.
+export function animalBesideProp(label) {
+  const prop = imitation.exec(label);
+  return Boolean(prop && animal.test(label.slice(0, prop.index)));
+}
 const party =
   /(?:день|дн[яею]|дн[её]м) рождения|юбилей|свадьб|свадеб|именин|новогодн|новый год|выпускн|праздн|торжеств|воздушн\S* шар|со свеч|фейерверк|салют/iu;
 // A possible occasion is a reason to inspect a posed portrait, never
@@ -448,7 +455,7 @@ function inferTopics(category, label, extra, pose, checks) {
     (live || /шоу|бассейн|концерт|сцене/iu.test(label))
   )
     main = 'everyday';
-  if (imitation.test(label)) {
+  if (imitation.test(label) && !(animalBesideProp(label) && checks.animals && checks.animals !== 'none')) {
     tags.delete('animals');
     if (main === 'animals') main = 'everyday';
   } else if (main === 'animals' || tags.has('animals') || (main !== 'food' && animal.test(label))) {

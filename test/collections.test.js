@@ -76,7 +76,7 @@ test('a pause nominates a pair, only a verified change splits the scene, and pic
   rebuildGroups(db);
   assert.deepEqual(read(), [[1,6,1]]);
   const queue = seriesQueue(db, '.');
-  assert.deepEqual({ ...queue.next() }, { first: 3, second: 4, changed: null });
+  assert.deepEqual({ ...queue.next() }, { first: 3, second: 4, changed: null, scene: 0 });
   db.exec('UPDATE series_checks SET changed=0');
   rebuildGroups(db);
   assert.deepEqual(read(), [[1,6,1]]);
@@ -100,6 +100,28 @@ test('a pause nominates a pair, only a verified change splits the scene, and pic
   db.exec('UPDATE photos SET series_excluded=0 WHERE id=4');
   rebuildGroups(db);
   assert.equal(queue.next().second, 4);
+});
+
+test('a weak scene link after a pause needs two votes, invalidated on subject change', (t) => {
+  const db = library(t);
+  db.exec(`UPDATE photos SET category='travel', topics='["travel"]';
+    UPDATE photos SET taken_ms=taken_ms+30000, signature='fedcba9876543210' WHERE id>3`);
+  const save = db.prepare('INSERT INTO vision(photo,embedding) VALUES(?,?)');
+  for (let i = 1; i <= 6; i++)
+    save.run(i, new Float32Array(i <= 3 ? [1, 0] : [0.85, Math.sqrt(1 - 0.85 ** 2)]));
+  const queue = seriesQueue(db, '.');
+  rebuildGroups(db);
+  assert.deepEqual({ ...queue.next() }, { first: 3, second: 4, changed: null, scene: 1 });
+  db.exec('UPDATE series_checks SET changed=1');
+  rebuildGroups(db);
+  assert.equal(collections(db, 'series').length, 1);
+  db.exec('UPDATE series_checks SET changed=2');
+  rebuildGroups(db);
+  assert.equal(collections(db, 'series').length, 2);
+  db.exec(`UPDATE photos SET category='together',topics='["together"]'`);
+  rebuildGroups(db);
+  assert.deepEqual({ ...queue.next() }, { first: 3, second: 4, changed: null, scene: 0 });
+  assert.equal(collections(db, 'series').length, 1);
 });
 
 test('a positive comparison survives restart and requires agreement with reversed frames', async (t) => {

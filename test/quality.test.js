@@ -88,6 +88,22 @@ test('partial animal movement needs a second distinct subject in focus', async (
   };
   const input = shot(6);
   assert.equal(input.suggested, 1);
+  for (const pose of ['clear', 'not_posed']) {
+    const shared = {
+      ...input,
+      label: 'Девушка с собакой',
+      facts: JSON.stringify({ ...JSON.parse(input.facts), pose }),
+    };
+    for (const answer of ['partial', 'soft', 'other']) {
+      const out = await reviewMotion(shared, shared, (topic) => {
+        assert.equal(topic, 'sharedMotion');
+        return answer;
+      });
+      assert.equal(out.suggested, answer === 'partial' ? 0 : 1);
+      assert.deepEqual(JSON.parse(out.facts).issues, ['blur']);
+      assert.equal(await reviewMotion(shared, out, assert.fail), out);
+    }
+  }
   for (const verdict of ['partial', 'soft', 'other']) {
     const result = await reviewMotion(input, input, (topic) => {
       assert.equal(topic, 'animalMotion');

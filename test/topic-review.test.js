@@ -30,6 +30,58 @@ function card(label, category, ...extraTopics) {
 
 const topics = (row) => [row.category, ...JSON.parse(row.facts).extraTopics];
 
+test('a prop near a real animal needs a positive check on photos and videos', async () => {
+  for (const kind of ['photo', 'video']) {
+    const row = { ...card('Щенок играет с игрушкой', 'animals'), kind, private: 0 };
+    for (const answer of ['dog', 'none']) {
+      const out = await refineTopics(row, (key) => {
+        assert.equal(key, 'animals');
+        return answer;
+      });
+      assert.equal(topics(out).includes('animals'), answer === 'dog');
+      assert.equal(await refineTopics(out, assert.fail), out);
+    }
+    const hidden = { ...row, manual_private: 1 };
+    assert.equal(await refineTopics(hidden, assert.fail), hidden);
+  }
+  for (const label of ['Плюшевая игрушка в форме собаки', 'Скелет животного в музее'])
+    assert.ok(!topicsFor('animals', label).includes('animals'));
+});
+
+test('an event name alone does not determine how many subjects posed', async () => {
+  const row = { ...card('Выпускной вечер', 'celebrations', 'portraits'), kind: 'photo', private: 0 };
+  row.facts = JSON.stringify({ ...JSON.parse(row.facts), pose: 'clear' });
+  for (const answer of ['group', 'solo', 'uncertain']) {
+    const result = await refineTopics(row, (key) => {
+      assert.equal(key, 'eventGroup');
+      return answer;
+    });
+    assert.equal(topics(result).includes('together'), answer === 'group');
+    assert.equal(await refineTopics(result, assert.fail), result);
+  }
+  const screen = { ...row, label: 'Свадебная открытка', width: 650, height: 1200 };
+  const result = await refineTopics(screen, (key) => {
+    assert.equal(key, 'mobile');
+    return 'mobile';
+  });
+  assert.deepEqual(topics(result), ['screens']);
+});
+
+test('a watch needs exercise context and visible results, not just a watch face', async () => {
+  const row = { ...card('Спортивные часы показывают пульс', 'tech'), kind: 'photo', private: 0 };
+  for (const answer of ['readout', 'other']) {
+    const result = await refineTopics(row, (key) => {
+      assert.equal(key, 'workout');
+      return answer;
+    });
+    assert.equal(topics(result).includes('screens'), answer === 'readout');
+  }
+  for (const label of ['Часы на стене', 'Часы с зелёным ремешком', 'Настройки пульса на часах']) {
+    const item = { ...row, label };
+    assert.equal(await refineTopics(item, assert.fail), item);
+  }
+});
+
 test('rejecting an animal tag preserves clear human poses but not incidental hands', () => {
   const classify = (label, pose = 'clear', animals = 'none') =>
     topicsFor('animals', label, ['everyday'], pose, { animals });

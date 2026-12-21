@@ -3,12 +3,12 @@ import { mentionsPeople } from './topics.js';
 
 // Only reconsider a model-only blur cap. Measured focus, blinking, exposure
 // or a second defect are independent evidence and must remain in force.
-function modelBlurOnly(row, facts) {
+function modelBlurOnly(row, facts, allowClearPose = false) {
   return (
     row.kind === 'photo' &&
     (row.manual_private ?? row.private) === 0 &&
     !row.truncated &&
-    facts.pose === 'not_posed' &&
+    (facts.pose === 'not_posed' || (allowClearPose && facts.pose === 'clear')) &&
     facts.portrait?.source === 'model' &&
     Number.isFinite(facts.portrait.originalScore) &&
     facts.issues?.length === 1 &&
@@ -43,22 +43,25 @@ export function reviewScreenPortrait(result, facts) {
 
 export function motionReviewFor(row, facts) {
   const scores = facts.portrait?.originalScores;
+  const shared = row.category === 'animals' && mentionsPeople(row.label);
   if (
     facts.selection?.purpose !== 'memory' ||
     !facts.selection.original ||
-    !modelBlurOnly(row, facts) ||
+    !modelBlurOnly(row, facts, shared) ||
     !(scores?.composition >= 6 && scores.moment >= 7)
   )
     return null;
   if (row.category === 'concerts' && !facts.stageCheck && scores.sharpness >= 4) return 'stage';
   if (
     row.category === 'animals' &&
-    !facts.animalMotionCheck &&
     scores.sharpness >= 6 &&
     facts.portrait.originalSuggested === 0 &&
     !facts.extraTopics?.includes('portraits')
-  )
-    return 'animalMotion';
+  ) {
+    if (facts.animalMotionCheck?.answer === 'soft') return null;
+    if (shared) return facts.sharedMotionCheck ? null : 'sharedMotion';
+    if (!facts.animalMotionCheck) return 'animalMotion';
+  }
   return null;
 }
 
