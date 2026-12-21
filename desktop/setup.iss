@@ -4,7 +4,7 @@
 [Setup]
 AppId={{245961FB-2482-4599-A23D-A705B55F2425}
 AppName={#Product}
-AppVersion=2.4.34
+AppVersion=2.4.35
 AppVerName={#Product}
 DefaultDirName={localappdata}\Programs\{#Product}
 PrivilegesRequired=lowest
@@ -40,6 +40,8 @@ Source: "..\data\tools\ffmpeg.exe*"; DestDir: "{app}\resources\tools"; Flags: ig
 Source: "..\data\tools\clip.onnx"; DestDir: "{app}\resources\tools"; Flags: ignoreversion
 Source: "..\data\tools\sface.onnx"; DestDir: "{app}\resources\tools"; Flags: ignoreversion
 Source: "..\data\tools\yunet.onnx"; DestDir: "{app}\resources\tools"; Flags: ignoreversion
+Source: "..\data\tools\face_landmarks.onnx"; DestDir: "{app}\resources\tools"; Flags: ignoreversion
+Source: "face-mesh-LICENSE.txt"; DestDir: "{app}\resources\tools"; Flags: ignoreversion
 Source: "..\data\geography\cities1000.zip"; DestDir: "{app}\resources\geography"; Flags: ignoreversion
 Source: "..\data\geography\countries.geojson"; DestDir: "{app}\resources\geography"; Flags: ignoreversion
 Source: "..\data\geography\ATTRIBUTION.txt"; DestDir: "{app}\resources\geography"; Flags: ignoreversion

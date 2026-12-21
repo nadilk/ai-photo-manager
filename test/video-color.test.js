@@ -11,6 +11,20 @@ import { prepareMedia, refreshVideoPreview, sampleVideo, videoInfo } from '../se
 import { playbackCopy } from '../server/playback.js';
 import { previewKey } from '../server/db.js';
 import { image } from '../frontend/library.js';
+import { mediaMessage } from '../server/notifications.js';
+
+test('container failures retain the recovery advice without displaying paths', () => {
+  assert.throws(
+    () => videoColor('private-path.mp4: moov atom not found'),
+    (error) => {
+      const message = mediaMessage(error, 'video');
+      assert.match(message, /восстановить/);
+      assert.doesNotMatch(message, /private-path/);
+      return true;
+    },
+  );
+  assert.throws(() => videoColor('Stream #0:0: Audio: aac'), /не найден видеопоток/);
+});
 
 test('only the selected stream and explicit HDR transfer function trigger tone mapping', () => {
   const stream = 'Stream #0:0: Video: hevc, yuv420p10le(tv, ';

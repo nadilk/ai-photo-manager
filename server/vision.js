@@ -1,6 +1,7 @@
 import * as ort from 'onnxruntime-node';
 import sharp from 'sharp';
 import path from 'node:path';
+import { eyeOpening } from './series-eyes.js';
 
 export function unit(data) {
   let square = 0;
@@ -161,10 +162,17 @@ export async function openFaceDetector(dir) {
 }
 
 export async function openVision(dir) {
+  let mesh;
   const [clip, yunet, sface] = await Promise.all(
     ['clip', 'yunet', 'sface'].map((name) => load(dir, name)),
   );
   return {
+    async eyeOpening(rgb) {
+      mesh ??= await load(dir, 'face_landmarks');
+      const input = new ort.Tensor('float32', Float32Array.from(rgb, (v) => v / 255), [1, 256, 256, 3]);
+      const result = await mesh.run({ input_12: input });
+      return eyeOpening(result.Identity.data, result.Identity_1.data[0]);
+    },
     embed: (input) => embedding(clip, input),
     faces: (input) => faces(input, yunet, sface),
   };

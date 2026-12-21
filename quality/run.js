@@ -71,3 +71,4 @@ if (process.argv.includes('--baseline') && !report.missing.length) {
   console.log('Исходный замер записан.');
 }
 process.exitCode = report.missing.length ? 2 : report.failed.length ? 1 : 0;
+if (existsSync(path.join(directory, 'navigation.json'))) await import('./navigation.js');

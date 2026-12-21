@@ -1,7 +1,10 @@
 // Match the same stream as -map 0:v:0. Bit depth and BT.2020 alone don't imply HDR.
 export function videoColor(metadata) {
   const stream = metadata.split(/\r?\n/).find((line) => /Stream #.*Video:/.test(line));
-  if (!stream) throw new Error('В файле не найден видеопоток.');
+  if (!stream) {
+    // Keep the probe diagnostic for mediaMessage, without exposing paths in the UI.
+    throw Object.assign(new Error('В файле не найден видеопоток.'), { stderr: metadata });
+  }
   if (/\bsmpte2084\b/i.test(stream)) return 'pq';
   if (/\barib-std-b67\b/i.test(stream)) return 'hlg';
   return 'sdr';

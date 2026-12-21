@@ -37,13 +37,15 @@ function replayPortrait(row, facts, selection) {
 export function upgradeObservations(db) {
   const key = 'catalogRules';
   const version = getSetting(db, key);
-  if (Number(version) >= 31) return;
+  if (Number(version) >= 32) return;
   if (!version || Number(version) < 2) upgradeSelection(db, version);
   transaction(db, () => {
     if (Number(version) < 16) restoreSceneScores(db);
-    refreshTopics(db);
-    if (Number(version) < 15) restoreExhibits(db);
-    revisitReadouts(db, Number(version) >= 8);
+    if (Number(version) < 31) {
+      refreshTopics(db);
+      if (Number(version) < 15) restoreExhibits(db);
+      revisitReadouts(db, Number(version) >= 8);
+    }
     // Retry only sampling failures and public short clips missing their
     // ending. Retain all previous observations until a new analysis succeeds.
     if (Number(version) < 26)
@@ -55,7 +57,11 @@ export function upgradeObservations(db) {
        AND coalesce(manual_private,private)=0 AND (analysis_state='ready' OR
           (analysis_state='retry' AND json_extract(facts,'$.pendingTopics')=1))
        AND json_extract(facts,'$.sampleTimes[#-1]') < duration*0.85;`);
-    setSetting(db, key, '31');
+    // Older probes discarded FFmpeg's reason. Recheck these files once.
+    db.exec(`UPDATE photos SET media_state='pending',media_error=NULL
+      WHERE kind='video' AND present AND available AND media_state='error'
+      AND media_error='В файле не найден видеопоток.'`);
+    setSetting(db, key, '32');
   });
 }
 

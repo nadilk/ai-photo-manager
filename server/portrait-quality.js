@@ -2,6 +2,7 @@ import sharp from 'sharp';
 import path from 'node:path';
 import { previewKey, visibility } from './db.js';
 import { mentionsPeople } from './topics.js';
+import { narrowerEyes } from './series-eyes.js';
 
 // Padding lets the detector locate a face extending outside the frame.
 // Work on the thumbnail only. A camera orientation alone is never a defect.
@@ -229,7 +230,7 @@ export function checkSeriesFocus(db, series, photos) {
   const faces = Map.groupBy(
     db
       .prepare(
-        `SELECT f.photo AS id,f.person,f.y,f.w,f.h,f.eye_detail,f.acutance,p.taken_ms
+        `SELECT f.photo AS id,f.person,f.y,f.w,f.h,f.eye_detail,f.acutance,f.eye_opening,p.taken_ms
     FROM faces f JOIN photos p ON p.id=f.photo WHERE f.person IS NOT NULL AND f.eye_detail>0
     AND p.present AND p.available AND ${visibility}=0`,
       )
@@ -237,11 +238,17 @@ export function checkSeriesFocus(db, series, photos) {
     (f) => f.id,
   );
   const soft = new Set();
+  const blinks = new Set();
   const paired = new Set();
   for (const group of series) {
     for (const p of group) paired.add(p.id);
     if (group.length < 4) continue;
-    for (const id of softPortraits(group.flatMap((p) => faces.get(p.id) ?? []))) soft.add(id);
+    const members = group.flatMap((p) => faces.get(p.id) ?? []);
+    for (const id of softPortraits(members)) soft.add(id);
+    if (members.some((f) => f.eye_opening > 0)) {
+      const clear = new Set(group.filter((p) => !p.suggested && !p.truncated).map((p) => p.id));
+      for (const id of narrowerEyes(members, clear)) blinks.add(id);
+    }
   }
   const edits = [];
   for (const p of photos) {
@@ -260,8 +267,23 @@ export function checkSeriesFocus(db, series, photos) {
     const standalone = usableMemory(p, facts, paired.has(p.id));
     if (previous?.source === 'model') {
       const before = p.facts;
-      if (updateMotionWarning(p, facts, standalone && !direct))
-        edits.push({ id: p.id, before, row: p });
+      // Advisory only. Never downgrade twice, and withdraw just our own
+      // observation when a split, identity correction or exclusion removes support.
+      const blink = blinks.has(p.id) && !p.truncated &&
+        ['portraits', 'together'].includes(p.category) &&
+        facts.selection?.purpose === 'memory' &&
+        !/целу[еюя]|поцелу|спит|спящ|сме[ею]т|подмиг|зажмур|очках/iu.test(p.label);
+      if (facts.seriesBlink && !blink) {
+        delete facts.seriesBlink;
+        facts.issues = facts.issues.filter((issue) => issue !== 'eyes');
+        p.facts = JSON.stringify(facts);
+      } else if (blink && facts.issues?.length === 1 && facts.issues[0] === 'blur') {
+        facts.seriesBlink = true;
+        facts.issues.push('eyes');
+        p.facts = JSON.stringify(facts);
+      }
+      updateMotionWarning(p, facts, standalone && !direct);
+      if (p.facts !== before) edits.push({ id: p.id, before, row: p });
       continue;
     }
     if (previous && !['series', 'focus', 'framing'].includes(previous.source)) continue;

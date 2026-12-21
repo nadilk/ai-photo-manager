@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { rename, rm, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -268,17 +268,14 @@ export async function sampleVideo(photo, ffmpeg, signal) {
   return { images, times };
 }
 
+export async function modelImage(file) {
+  const image = await sharp(file)
+    .resize(896, 896, { fit: 'inside', withoutEnlargement: true })
+    .jpeg({ quality: 86 })
+    .toBuffer();
+  return image.toString('base64');
+}
+
 export async function modelImages(photo, previews) {
-  const key = path.join(previews, previewKey(photo));
-  const buffers = [await readFile(key + '.jpg')];
-  return Promise.all(
-    buffers.map(async (buffer) =>
-      (
-        await sharp(buffer)
-          .resize(896, 896, { fit: 'inside', withoutEnlargement: true })
-          .jpeg({ quality: 86 })
-          .toBuffer()
-      ).toString('base64'),
-    ),
-  );
+  return [await modelImage(path.join(previews, previewKey(photo) + '.jpg'))];
 }

@@ -4,6 +4,27 @@ import { ollama, ModelUnavailable } from '../server/model.js';
 
 const api = ollama('http://127.0.0.1:11434');
 
+test('series compare complete pages and vehicle areas independently, abstaining on ambiguity', async (t) => {
+  const signal = new AbortController().signal;
+  const answers = ['body', 'signed', 'signed', 'body', 'id', 'rear', 'cockpit', 'cockpit', 'cockpit', 'other'];
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (_, { body }) => {
+    requests.push(JSON.parse(body).messages[0]);
+    return Response.json({ done: true, message: { content: JSON.stringify({ scene: answers.shift() }) } });
+  });
+  const compare = (mode, reverse = false) =>
+    api.compareSubjects('local', reverse ? ['b', 'a'] : ['a', 'b'], signal, mode, reverse);
+  assert.ok(await compare('page'));
+  assert.ok(await compare('page', true));
+  assert.deepEqual(requests.map((q) => q.images), [['a'], ['b'], ['b'], ['a']]);
+  assert.notEqual(requests[0].content, requests[2].content);
+  assert.equal(await compare('page'), false);
+  assert.ok(await compare('vehicle'));
+  assert.equal(await compare('vehicle'), false);
+  assert.equal(await compare('vehicle'), false);
+  assert.equal(answers.length, 0);
+});
+
 test('a rejected screenshot needs a replacement description or stays uncertain', async (t) => {
   const answers = [
     { scene: 'physical', caption: '  Фрукты на столе  ' },

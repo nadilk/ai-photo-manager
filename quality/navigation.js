@@ -54,5 +54,5 @@ try {
 console.log('Навигация · пройдено', checks - failed.length, 'из', checks);
 if (failed.length) {
   console.log('Проверьте доступность и состав подборок', failed.join(', '));
-  process.exitCode = 1;
+  process.exitCode ||= 1;
 }

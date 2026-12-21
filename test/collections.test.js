@@ -169,3 +169,20 @@ test('a new companion is checked even with one matching person, and private inpu
   assert.equal(progress.percent,75);
   assert.equal(progress.label,'Проверка серий');
 });
+
+test('reclassifying the subjects discards an obsolete verdict before rechecking the pair', (t) => {
+  const db = library(t);
+  const queue = seriesQueue(db, '.');
+  const check = (topics, labels) => {
+    const pair = labels.map((label, i) => ({ id: i + 1, topics, label }));
+    reviewSeries(db, [pair], () => true).save();
+    const next = queue.next();
+    assert.equal(next.changed, null);
+    db.exec('UPDATE series_checks SET changed=2');
+    return next.scene;
+  };
+  assert.equal(check(['documents'], ['Лист', 'Страница']), 2);
+  assert.equal(check(['tech'], ['Салон автомобиля', 'Приборная панель']), 3);
+  assert.equal(check(['everyday'], ['Офис с окнами', 'В коворкинге']), 4);
+  assert.equal(check(['tech'], ['Инструменты', 'Кофемашина']), 1);
+});

@@ -111,6 +111,7 @@ export function openDatabase(file) {
   );
   if (!faceColumns.has('eye_detail')) db.exec('ALTER TABLE faces ADD COLUMN eye_detail REAL');
   if (!faceColumns.has('acutance')) db.exec('ALTER TABLE faces ADD COLUMN acutance REAL');
+  if (!faceColumns.has('eye_opening')) db.exec('ALTER TABLE faces ADD COLUMN eye_opening REAL');
   if (!db.prepare("SELECT 1 FROM pragma_table_info('series_checks') WHERE name='scene'").get())
     db.exec('ALTER TABLE series_checks ADD COLUMN scene INTEGER NOT NULL DEFAULT 0');
   if (!columns.has('geo_state'))

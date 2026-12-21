@@ -4,6 +4,7 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { getSetting, openDatabase, previewKey, transaction, visibility } from './db.js';
 import { openVision } from './vision.js';
 import { measurePortraits } from './portrait-quality.js';
+import { measureSeriesEyes } from './series-eyes.js';
 
 import { addSample, match, readGroups, consolidate } from './face-groups.js';
 
@@ -36,6 +37,7 @@ export async function indexVision({ database, previews, tools }, publish, max = 
     'INSERT INTO faces(photo,person,x,y,w,h,quality,vector) VALUES(?,?,?,?,?,?,?,?)',
   );
   let processed = 0;
+  let nextEyes = 0;
   while (processed < max) {
     const paused = () => getSetting(db, 'paused', '0') === '1';
     if (!paused() && (initial || (changed.size && Date.now() >= nextCheck))) {
@@ -52,7 +54,15 @@ export async function indexVision({ database, previews, tools }, publish, max = 
     }
     const rows = paused() ? [] : batch.all();
     // Keep quality checks moving even during a long initial CLIP index.
-    const measured = !paused() && (await measurePortraits(db, previews, paused));
+    let measured = !paused() && (await measurePortraits(db, previews, paused));
+    if (!paused() && !measured && Date.now() >= nextEyes) {
+      try {
+        measured = await measureSeriesEyes(db, previews, paused, engine.eyeOpening);
+      } catch (error) {
+        nextEyes = Date.now() + 60000;
+        console.warn('Проверка глаз в серии', error.code ?? error.name);
+      }
+    }
     if (!rows.length) {
       if (measured) {
         publish({ visionActive: true });
