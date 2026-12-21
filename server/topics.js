@@ -239,6 +239,8 @@ export function animalProductOnly(label) {
   return rest !== label && !animal.test(rest);
 }
 
+export const heldSubject = /(?:в руке|в руках|на ладони|на руках) человека(?![а-яё])/iu;
+
 // An unknown species is not evidence of an empty scene. Only revisit a
 // rejected primary subject, never an incidental tag or a product check.
 export function wildlifeCandidate(primary, label) {
@@ -249,7 +251,7 @@ export function wildlifeCandidate(primary, label) {
     !/скелет|череп(?:а|ы|ов)?(?![а-яё])|таксидерм|костюм|муляж|ископаем|вскрыт|разрезан/iu.test(
       label,
     ) &&
-    !label.match(humanRole) &&
+    !label.replace(heldSubject, '').match(humanRole) &&
     !pluralPeople.test(label)
   );
 }
@@ -402,6 +404,13 @@ function inferTopics(category, label, extra, pose, checks) {
     main = 'everyday';
   // A rejected statue tag should not suppress independent pose evidence.
   const posedAtExhibit = main === 'animals' && imitation.test(label) && mentionsPeople(label);
+  // A rejected animal prediction must not suppress an independently posed
+  // human subject. "In a person's hand" alone is not a portrait.
+  const posedPerson =
+    main === 'animals' &&
+    checks.animals === 'none' &&
+    mentionsOnePerson(label) &&
+    (subject.test(label) || /^(?:младенец|малыш(?:ка)?|человек)(?![а-яё])/iu.test(label));
   // A posed person and the vehicle or equipment they stand beside can
   // both be subjects. A person operating a device isn't enough.
   const posedWithGear =
@@ -416,7 +425,7 @@ function inferTopics(category, label, extra, pose, checks) {
     /портрет|позиру(?:ет|ют) (?:перед камерой|для фото)/iu.test(label) ||
     (pose &&
       pose !== 'not_posed' &&
-      (posedAtExhibit || !['tech', 'food', 'animals'].includes(main)))
+      (posedAtExhibit || posedPerson || !['tech', 'food', 'animals'].includes(main)))
   )
     tags.add('portraits');
   if (together(label)) tags.add('together');

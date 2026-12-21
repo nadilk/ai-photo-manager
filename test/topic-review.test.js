@@ -30,6 +30,46 @@ function card(label, category, ...extraTopics) {
 
 const topics = (row) => [row.category, ...JSON.parse(row.facts).extraTopics];
 
+test('rejecting an animal tag preserves clear human poses but not incidental hands', () => {
+  const classify = (label, pose = 'clear', animals = 'none') =>
+    topicsFor('animals', label, ['everyday'], pose, { animals });
+  assert.deepEqual(classify('Маленький ребёнок держит блистер'), ['portraits']);
+  assert.deepEqual(classify('Младенец смотрит в камеру'), ['portraits']);
+  assert.deepEqual(classify('Младенец спит', 'not_posed'), ['everyday']);
+  assert.deepEqual(classify('Маленький хомяк в руках человека'), ['everyday']);
+  assert.deepEqual(classify('Мальчик кормит собаку', 'clear', 'dog'), ['animals']);
+});
+
+test('a hand in the caption allows visual verification of a small animal, never automatic acceptance', async () => {
+  const row = { ...card('Хомяк в руке человека', 'animals'), kind: 'photo', private: 0 };
+  const facts = JSON.parse(row.facts);
+  row.facts = JSON.stringify({ ...facts, topicChecks: { animals: 'none' } });
+  for (const answer of ['wildlife', 'absent']) {
+    const result = await refineTopics(row, (key) => {
+      assert.equal(key, 'heldAnimal');
+      return answer;
+    });
+    assert.equal(result.category, answer === 'wildlife' ? 'animals' : 'everyday');
+    await refineTopics(result, assert.fail);
+  }
+  await refineTopics({ ...row, private: 1 }, assert.fail);
+});
+
+test('overlaid greetings need visual confirmation even on solo portraits', async () => {
+  for (const label of ['Дети-ангелы на фоне текста', 'С рождением девочки!']) {
+    const base = card(label, 'portraits');
+    const row = { ...base, kind: 'photo', private: 0, width: 700, height: 700 };
+    const graphic = await refineTopics(row, (key) => {
+      assert.equal(key, 'textCard');
+      return 'card';
+    });
+    assert.deepEqual(topics(graphic), ['screens']);
+    assert.equal(await refineTopics(graphic, assert.fail), graphic);
+    assert.deepEqual(topics(await refineTopics(row, () => 'photo')), ['portraits']);
+    await refineTopics({ ...row, manual_private: 1 }, assert.fail);
+  }
+});
+
 test('a captioned illustration does not establish a personal relationship', async () => {
   const base = card('Мужчина с женщиной в спальне', 'everyday');
   const row = {

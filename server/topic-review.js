@@ -1,6 +1,7 @@
 import {
   ambiguousTopics,
   animalProductOnly,
+  heldSubject,
   mentionsOnePerson,
   needsSceneryCheck,
   parkedVehicleCandidate,
@@ -112,7 +113,7 @@ function observation(row, facts) {
   ) {
     // A physical card may just be underneath the actual subject.
     const greeting =
-      /^(?:поздравительная открытка|открытка с (?:надписью|поздравлени)|поздравление с )/iu.test(
+      /^(?:поздравительная открытка|открытка с (?:надписью|поздравлени)|поздравление с |с (?:рождением |дн[её]м |новым годом|праздником))| на фоне текста(?![а-яё])/iu.test(
         row.label,
       );
     const group = topics.includes('together') && row.width > 0 && row.width <= 1080;
@@ -413,7 +414,8 @@ export async function refineTopics(row, check) {
     // Keep a positive species check. Only resolve a disagreement between
     // the primary subject and the narrower classifier (new or cached).
     if (topic === 'wildlife' && facts.topicChecks.animals !== 'none') continue;
-    const answer = await check(topic);
+    const held = topic === 'wildlife' && heldSubject.test(row.label);
+    const answer = await check(held ? 'heldAnimal' : topic);
     facts.topicChecks[topic] = answer;
     if (Object.hasOwn(mediaLabels, topic) && answer === topic) break;
     if ((topic === 'textCard' && answer === 'card') || (topic === 'mobile' && answer === 'mobile'))

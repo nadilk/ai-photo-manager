@@ -4,7 +4,7 @@
 [Setup]
 AppId={{245961FB-2482-4599-A23D-A705B55F2425}
 AppName={#Product}
-AppVersion=2.4.32
+AppVersion=2.4.33
 AppVerName={#Product}
 DefaultDirName={localappdata}\Programs\{#Product}
 PrivilegesRequired=lowest
@@ -52,6 +52,7 @@ Root: HKCU; Subkey: "Software\{#Product}"; ValueType: string; ValueName: "DataDi
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#Product}"; ValueData: """{app}\{#Exe}"" --background"; Flags: uninsdeletevalue; Check: ShouldStartAtLogin
 
 [Run]
+Filename: "{app}\{#Exe}"; Parameters: "--background"; WorkingDir: "{app}"; Flags: skipifnotsilent nowait; Check: ResumeTray
 Filename: "{app}\{#Exe}"; Parameters: "--setup-ai"; WorkingDir: "{app}"; StatusMsg: "{cm:CheckingAI}"; Flags: skipifsilent waituntilterminated
 Filename: "{app}\{#Exe}"; Flags: postinstall nowait skipifsilent
 
@@ -62,6 +63,7 @@ en.CheckingAI=Checking local AI and setting up Qwen 3.5 9B…
 [Code]
 var
   StartAtLogin: Boolean;
+  WasRunning: Boolean;
 
 function InitializeSetup: Boolean;
 begin
@@ -84,6 +86,11 @@ begin
   Result := StartAtLogin;
 end;
 
+function ResumeTray: Boolean;
+begin
+  Result := WasRunning;
+end;
+
 function StopApp: Boolean;
 var
   Code: Integer;
@@ -97,6 +104,7 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
+  WasRunning := WasRunning or CheckForMutexes('Local\AIPhotoManager-4318-Instance');
   if not StopApp then Result := 'Close AI Photo Manager and retry.';
 end;
 
