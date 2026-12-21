@@ -29,6 +29,8 @@ import {
   Users,
   Check,
   Film,
+  Undo2,
+  Copy,
 } from 'lucide-vue-next';
 import { categories, reviewReason, reviewLimit } from '../shared/library.js';
 import AnalysisMenu from './AnalysisMenu.vue';
@@ -40,6 +42,8 @@ import PeopleGrid from './PeopleGrid.vue';
 import Stories from './Stories.vue';
 import ReviewReasons from './ReviewReasons.vue';
 import { toggleReview } from './review-selection.js';
+import CopyReview from './CopyReview.vue';
+import { bookmark, remember, undoTitle } from './review.js';
 import ReviewBar from './ReviewBar.vue';
 import Folders from './Folders.vue';
 import PhotoDetail from './PhotoDetail.vue';
@@ -48,6 +52,8 @@ import {
   api,
   count,
   fileCount,
+  formatBytes,
+  access,
   dateLabel,
   image,
   readRoute,
@@ -99,7 +105,7 @@ const back = {
 };
 const descriptions = {
   categories: 'Совместные селфи входят в «Пары и группы».',
-  review: 'Временные снимки, случайные кадры, технические дефекты и дубли.',
+  review: 'Отложенные файлы останутся на диске до подтверждения удаления.',
   'private-review': 'Предложения по приватным снимкам видны только здесь.',
   discarded: 'Файлы, которые вы отложили на удаление. Оригиналы остаются в папках.',
   private: 'Снимки, скрытые из общей ленты и коллекций.',
@@ -122,11 +128,39 @@ const sentinel = ref(null);
 const appending = ref(false);
 const appendFailed = ref(false);
 let pageRequest;
-const sortOrder = ref('new');
+const savedReview = ref(bookmark());
+const initialFilters = (route.value.view === 'review' && savedReview.value) || {};
+const sortOrder = ref(initialFilters.sort || 'new');
+const mediaKind = ref(initialFilters.kind || '');
+const copyDialog = ref(false);
+const undo = ref(null);
+const undoBusy = ref(false);
+const undoError = ref('');
+const resultBytes = ref(0);
+const breakdown = ref(null);
+const mediaSummary = ref([]);
+const videoSummary = computed(() => mediaSummary.value.find((item) => item.kind === 'video'));
+const savingStars = ref(new Set());
+async function toggleFavourite(photo) {
+  if (savingStars.value.has(photo.id)) return;
+  savingStars.value.add(photo.id);
+  const current = route.value;
+  try {
+    const result = await api('/photos/' + photo.id + access(photo), {
+      method: 'PATCH',
+      body: { favourite: !photo.favourite },
+    });
+    if (current === route.value) updatePhoto(result, photo.visibility);
+  } catch (e) {
+    notify(e.message);
+  } finally {
+    savingStars.value.delete(photo.id);
+  }
+}
 const query = ref('');
-const year = ref('');
+const year = ref(initialFilters.year || '');
 const best = ref(false);
-const reason = ref('');
+const reason = ref(initialFilters.reason || '');
 const selection = ref([]);
 const hiddenPeople = ref(false);
 const mergeFrom = ref(null);
@@ -225,8 +259,35 @@ const title = computed(
 const activeNav = computed(() => back[view.value]?.[0] || view.value);
 const titleNote = computed(() => descriptions[view.value] || '');
 const detailIndex = computed(() => photos.value.findIndex(({ id }) => id === detail.value?.id));
-watch(detailIndex, (i) => {
+watch([detailIndex, () => photos.value.length], ([i]) => {
   if (i >= 0 && i >= photos.value.length - 4 && photos.value.length < total.value) void more();
+});
+const queueView = computed(() => reviewing.value || view.value.endsWith('discarded'));
+const canResume = computed(() => {
+  const saved = savedReview.value;
+  return (
+    view.value === 'review' &&
+    saved &&
+    !query.value &&
+    saved.reason === reason.value &&
+    saved.sort === sortOrder.value &&
+    saved.kind === mediaKind.value &&
+    saved.year === year.value
+  );
+});
+watch(detail, (photo) => {
+  undoError.value = '';
+  if (!photo || view.value !== 'review' || query.value) return;
+  const position = {
+    id: photo.id,
+    index: Math.max(0, detailIndex.value),
+    sort: sortOrder.value,
+    kind: mediaKind.value,
+    year: year.value,
+    reason: reason.value,
+  };
+  savedReview.value = position;
+  remember(position);
 });
 const activeDetails = computed(
   () => detail.value && (photos.value.find(({ id }) => id === detail.value.id) || detail.value),
@@ -280,6 +341,7 @@ function go(next, key, name, city) {
     const point = {
       y: window.scrollY,
       loaded: photos.value.length,
+      kind: mediaKind.value,
       query: query.value,
       sort: sortOrder.value,
       best: best.value,
@@ -314,6 +376,12 @@ function navigation() {
   restorePoint = history.state?.point;
   notice.value = '';
   folderDialog.value = errors.value = null;
+  copyDialog.value = false;
+  undo.value = null;
+  undoError.value = '';
+  resultBytes.value = 0;
+  mediaSummary.value = [];
+  breakdown.value = null;
   rename.value = sidebarOpen.value = false;
   queue.value?.close();
   albumQuery.value = restorePoint?.albumQuery || '';
@@ -326,10 +394,12 @@ function navigation() {
   photos.value = [];
   albums.value = [];
   query.value = restorePoint?.query || '';
-  sortOrder.value = restorePoint?.sort || 'new';
-  year.value = restorePoint?.year || '';
+  const defaults = restorePoint || (next.view === 'review' && savedReview.value) || {};
+  sortOrder.value = defaults.sort || 'new';
+  year.value = defaults.year || '';
+  mediaKind.value = defaults.kind || '';
   best.value = !!restorePoint?.best;
-  reason.value = restorePoint?.reason || '';
+  reason.value = defaults.reason || '';
   selection.value = [];
   loading.value = true;
   total.value = 0;
@@ -355,7 +425,7 @@ function filters() {
     year: year.value,
     reason: reason.value,
     best: best.value ? '1' : '0',
-    kind: view.value === 'videos' ? 'video' : '',
+    kind: view.value === 'videos' ? 'video' : mediaKind.value,
   };
 }
 let selectionAnchor;
@@ -424,6 +494,10 @@ async function refresh({ background = false } = {}) {
         );
       if (detail.value && !photos.value.some((row) => row.id === detail.value.id))
         detail.value = null;
+      resultBytes.value = result.bytes || 0;
+      mediaSummary.value = result.media || [];
+      breakdown.value = result.breakdown || null;
+      undo.value = result.undo ?? null;
       total.value = result.count;
       void restorePosition();
     } else {
@@ -469,17 +543,20 @@ watch(
   { flush: 'sync' },
 );
 // Collapse navigation and filter resets into one request. Debounce typing only.
-watch([route, exposed, hiddenPeople, sortOrder, year, reason, best, query], (next, old) => {
-  clearTimeout(queryTimer);
-  const navigating = next[0] !== old[0];
-  if (!navigating) restorePoint = null;
-  photos.value = [];
-  loading.value = true;
-  window.scrollTo(0, 0);
-  if (next.slice(0, -1).every((value, i) => value === old[i]))
-    queryTimer = setTimeout(refresh, 220);
-  else void refresh();
-});
+watch(
+  [route, exposed, hiddenPeople, sortOrder, year, reason, best, mediaKind, query],
+  (next, old) => {
+    clearTimeout(queryTimer);
+    const navigating = next[0] !== old[0];
+    if (!navigating) restorePoint = null;
+    photos.value = [];
+    loading.value = true;
+    window.scrollTo(0, 0);
+    if (next.slice(0, -1).every((value, i) => value === old[i]))
+      queryTimer = setTimeout(refresh, 220);
+    else void refresh();
+  },
+);
 watch(grid, (size) => localStorage.setItem('fototeka-grid', size));
 
 // Reobserve after appending: on a wide screen the next boundary may still be visible.
@@ -550,6 +627,11 @@ function openModels() {
 function clearFilters() {
   searchValue.value = '';
   reason.value = '';
+  mediaKind.value = '';
+  if (view.value === 'review') {
+    savedReview.value = null;
+    remember(null);
+  }
   year.value = '';
   best.value = false;
 }
@@ -586,10 +668,102 @@ async function restoreSeries() {
   }
 }
 
-function completeReview(message, removed) {
+async function startReview() {
+  const saved = canResume.value && savedReview.value;
+  const originalQuery = photoQuery.value;
+  if (saved && saved.index >= photos.value.length) {
+    restorePoint = { loaded: Math.min(total.value, saved.index + pageSize), y: window.scrollY };
+    await refresh();
+  }
+  if (originalQuery !== photoQuery.value || !photos.value.length) return;
+  detail.value = photos.value.find((p) => p.id === saved?.id) || photos.value[0];
+}
+function closePhoto() {
+  const id = detail.value?.id;
+  detail.value = null;
+  if (queueView.value) {
+    void refresh();
+    nextTick(() =>
+      document.querySelector('[data-review-id="' + id + '"]')?.scrollIntoView({ block: 'nearest' }),
+    );
+  }
+}
+function decided(photo, action, result) {
+  const index = photos.value.findIndex((p) => p.id === photo.id);
+  if (index < 0 || !reviewing.value) return void refresh();
+  // Remove the exact row locally. Never wait for thousands of rows to be queried
+  // again before letting the reviewer see the next picture.
+  refreshSerial++;
+  photos.value.splice(index, 1);
+  setSelection([]);
+  total.value = Math.max(0, total.value - 1);
+  resultBytes.value = Math.max(0, resultBytes.value - photo.size);
+  undo.value = result.undo;
+  const counter = privateView.value ? 'privateReview' : 'review';
+  stats.value[counter] = Math.max(0, stats.value[counter] - 1);
+  if (detail.value?.id === photo.id)
+    detail.value = photos.value[index] || photos.value[index - 1] || null;
+  if (!detail.value) {
+    if (view.value === 'review' && !query.value) {
+      remember(null);
+      savedReview.value = null;
+    }
+    notify(action === 'discard' ? 'Файл отложен' : 'Файл оставлен');
+    void refresh();
+  }
+}
+async function undoReview() {
+  if (!undo.value || undoBusy.value || requiredReveal.value) return;
+  const routeAtStart = route.value;
+  const inViewer = !!detail.value;
+  undoBusy.value = true;
+  undoError.value = '';
+  try {
+    const result = await api('/review' + (privateView.value ? '?access=private' : ''), {
+      method: 'POST',
+      body: { action: 'undo', undoId: undo.value.id },
+    });
+    if (routeAtStart !== route.value) return;
+    undo.value = result.undo;
+    setSelection([]);
+    // An insertion can change page boundaries, so rebuild all loaded pages on undo.
+    restorePoint = { loaded: photos.value.length + result.changed, y: window.scrollY };
+    await refresh();
+    if (routeAtStart !== route.value) return;
+    const focus = photos.value.find((p) => p.id === result.focus);
+    if (inViewer && focus) detail.value = focus;
+    else notify('Решение отменено · ' + fileCount(result.changed));
+  } catch (e) {
+    if (routeAtStart === route.value) {
+      undoError.value = e.message;
+      if (!detail.value) notify(e.message);
+      void refresh();
+    }
+  } finally {
+    undoBusy.value = false;
+  }
+}
+function copyDone(result) {
+  copyDialog.value = false;
+  if (savedReview.value?.reason === 'copies') {
+    savedReview.value = null;
+    remember(null);
+  }
+  photos.value = [];
+  setSelection([]);
+  undo.value = result.undo;
+  notify('Отложено · ' + fileCount(result.discarded));
+  void refresh();
+}
+function completeReview(message, removed, result) {
+  if (result.undo) undo.value = result.undo;
   setSelection([]);
   const ids = new Set(removed);
   if (ids.size) photos.value = photos.value.filter((photo) => !ids.has(photo.id));
+  if (savedReview.value && ids.has(savedReview.value.id)) {
+    savedReview.value = null;
+    remember(null);
+  }
   notify(message);
   void refresh();
 }
@@ -692,6 +866,19 @@ function keyboard(event) {
     return;
   }
   if (document.querySelector('dialog[open]')) return;
+  if (
+    queueView.value &&
+    undo.value &&
+    !requiredReveal.value &&
+    (event.ctrlKey || event.metaKey) &&
+    event.code === 'KeyZ' &&
+    !event.shiftKey &&
+    !event.target.closest('input,textarea,select')
+  ) {
+    event.preventDefault();
+    if (!event.repeat) void undoReview();
+    return;
+  }
   if (search.value && (event.metaKey || event.ctrlKey) && event.code === 'KeyK') {
     event.preventDefault();
     search.value?.focus();
@@ -857,7 +1044,7 @@ onBeforeUnmount(() => {
         <button v-if="back[view]" class="back-button" @click="go(back[view][0])">
           <ChevronLeft :size="16" /> {{ back[view][1] }}
         </button>
-        <div class="page-heading">
+        <div class="page-heading" :class="{ 'queue-heading': queueView }">
           <div>
             <h1>{{ title }}</h1>
             <p v-if="titleNote">{{ titleNote }}</p>
@@ -866,6 +1053,26 @@ onBeforeUnmount(() => {
                 На проверке ({{ count(stats.pending) }})
               </button>
             </p>
+          </div>
+          <div v-if="queueView && !requiredReveal" class="review-start">
+            <button
+              v-if="undo"
+              class="subtle-button"
+              :disabled="undoBusy"
+              aria-label="Отменить решение"
+              :title="undoTitle(undo)"
+              @click="undoReview"
+            >
+              <Undo2 :size="15" />Отменить <span v-if="undo.count > 1">· {{ undo.count }}</span>
+            </button>
+            <button
+              v-if="reviewing && photos.length"
+              :disabled="!!selection.length"
+              class="primary-button"
+              @click="startReview"
+            >
+              <Play :size="15" />{{ canResume ? 'Продолжить разбор' : 'Начать разбор' }}
+            </button>
           </div>
           <button v-if="view === 'person'" class="subtle-button" @click="editPerson">
             Изменить
@@ -896,6 +1103,16 @@ onBeforeUnmount(() => {
             <button :aria-pressed="!best" @click="best = false">Все кадры</button>
             <button :aria-pressed="best" @click="best = true"><Star :size="14" /> Лучшие</button>
           </div>
+          <select
+            v-if="view !== 'videos'"
+            v-model="mediaKind"
+            class="sort-order"
+            aria-label="Тип файла"
+          >
+            <option value="">Фото и видео</option>
+            <option value="photo">Только фото</option>
+            <option value="video">Только видео</option>
+          </select>
           <select v-if="view !== 'story'" v-model="year" class="sort-order" aria-label="Год съёмки">
             <option value="">Все годы</option>
             <option v-for="y in stats.years" :key="y">{{ y }}</option>
@@ -915,7 +1132,7 @@ onBeforeUnmount(() => {
             :class="{ active: view === 'discarded' }"
             @click="go('discarded')"
           >
-            Отложенные
+            Отложенные <span v-if="stats.discarded">· {{ count(stats.discarded) }}</span>
           </button>
           <button v-if="stats.privateReview" @click="go('private-review')">
             <Shield :size="14" /> Приватное
@@ -933,15 +1150,61 @@ onBeforeUnmount(() => {
             @click="go('private-discarded')"
           >
             Отложенные
+            <span v-if="stats.privateDiscarded">· {{ count(stats.privateDiscarded) }}</span>
           </button>
         </div>
         <ReviewReasons
           v-if="view === 'review'"
           :reason="reason"
-          :stats="stats"
+          :stats="breakdown ? { breakdown } : stats"
           @reason="reason = $event"
         />
 
+        <div v-if="queueView && !requiredReveal" class="queue-filters">
+          <select v-model="mediaKind" class="sort-order" aria-label="Тип файла">
+            <option value="">Фото и видео</option>
+            <option value="photo">Только фото</option>
+            <option value="video">Только видео</option>
+          </select>
+          <select v-if="!privateView" v-model="year" class="sort-order" aria-label="Год съёмки">
+            <option value="">Все годы</option>
+            <option v-for="y in stats.years" :key="y">{{ y }}</option>
+          </select>
+          <button
+            v-if="videoSummary && !mediaKind && reason !== 'copies'"
+            class="text-button largest-video"
+            title="Показать сначала самые большие видео"
+            @click="
+              mediaKind = 'video';
+              sortOrder = 'size';
+            "
+          >
+            <Film :size="14" />Видео · {{ count(videoSummary.n) }} ·
+            {{ formatBytes(videoSummary.bytes) }}
+          </button>
+          <button
+            v-if="
+              view === 'review' &&
+              reason === 'copies' &&
+              !mediaKind &&
+              !year &&
+              !query &&
+              photos.length
+            "
+            :disabled="!!selection.length"
+            class="subtle-button"
+            @click="copyDialog = true"
+          >
+            <Copy :size="15" />Сравнить копии
+          </button>
+          <button
+            v-if="(mediaKind || year || reason || query) && photos.length"
+            class="text-button"
+            @click="clearFilters"
+          >
+            Сбросить фильтры
+          </button>
+        </div>
         <AiSettings
           v-if="view === 'settings'"
           v-model:draft="promptDraft"
@@ -1072,7 +1335,10 @@ onBeforeUnmount(() => {
         <template v-else-if="!collection && photos.length">
           <div class="gallery-toolbar" :class="{ 'review-toolbar': batchView }">
             <span v-if="!selection.length"
-              >{{ query ? 'Найдено · ' : '' }}{{ fileCount(total) }}</span
+              >{{ query ? 'Найдено · ' : '' }}{{ fileCount(total)
+              }}<small v-if="queueView && resultBytes" class="queue-size">{{
+                formatBytes(resultBytes)
+              }}</small></span
             >
             <ReviewBar
               v-if="batchView"
@@ -1149,12 +1415,15 @@ onBeforeUnmount(() => {
                     ><Play :size="14" />{{ duration(photo.duration) }}</span
                   >
                   <span
-                    v-if="photo.score"
+                    v-if="photo.score && !(queueView && sortOrder === 'size')"
                     class="photo-score"
                     :class="{ 'low-score': photo.score <= 5 }"
                     ><Star :size="12" />{{ score(photo.score) }}</span
                   >
-                  <span v-if="photo.favourite" class="photo-heart"
+                  <span v-if="queueView && sortOrder === 'size'" class="photo-score">{{
+                    formatBytes(photo.size)
+                  }}</span>
+                  <span v-if="photo.favourite && batchView" class="photo-heart"
                     ><Heart :size="16" fill="currentColor"
                   /></span>
                   <span v-if="reviewing" class="review-caption"
@@ -1166,6 +1435,20 @@ onBeforeUnmount(() => {
                       categories[photo.category] || (photo.kind === 'video' ? 'Видео' : '')
                     }}</small></span
                   >
+                </button>
+                <button
+                  v-if="!batchView && photo.visibility === 0"
+                  class="tile-favourite"
+                  :class="{ saved: photo.favourite }"
+                  :disabled="savingStars.has(photo.id)"
+                  :aria-pressed="!!photo.favourite"
+                  :aria-label="
+                    (photo.favourite ? 'Убрать из избранного · ' : 'В избранное · ') + photo.name
+                  "
+                  :title="photo.favourite ? 'Убрать из избранного' : 'В избранное'"
+                  @click="toggleFavourite(photo)"
+                >
+                  <Heart :size="16" :fill="photo.favourite ? 'currentColor' : 'none'" />
                 </button>
                 <button
                   v-if="batchView && !photo.favourite"
@@ -1205,26 +1488,30 @@ onBeforeUnmount(() => {
           /></span>
           <h2>
             {{
-              searchValue || year || best || reason
-                ? 'Ничего не нашлось'
-                : !stats.sources.length
-                  ? 'Добавьте папку с фотографиями'
-                  : collection
-                    ? 'Коллекция пока пуста'
-                    : view === 'all'
-                      ? 'Здесь появятся снимки'
-                      : 'Здесь пока пусто'
+              reason && !searchValue && !year && !mediaKind && !best
+                ? 'В этой группе больше нет предложений'
+                : searchValue || year || best || reason || mediaKind
+                  ? 'Ничего не нашлось'
+                  : !stats.sources.length
+                    ? 'Добавьте папку с фотографиями'
+                    : collection
+                      ? 'Коллекция пока пуста'
+                      : view === 'all'
+                        ? 'Здесь появятся снимки'
+                        : 'Здесь пока пусто'
             }}
           </h2>
           <button
-            v-if="searchValue || year || best || reason"
+            v-if="searchValue || year || best || reason || mediaKind"
             class="subtle-button"
             @click="clearFilters"
           >
-            Сбросить фильтры
+            {{
+              reason && !year && !mediaKind && !searchValue ? 'Все предложения' : 'Сбросить фильтры'
+            }}
           </button>
           <p v-else-if="view === 'favourites' && stats.sources.length">
-            Откройте снимок и нажмите «В избранное».
+            Нажмите на сердечко в углу миниатюры или откройте снимок и нажмите «В избранное».
           </p>
           <p v-else-if="view === 'review' && stats.sources.length">
             Сейчас нет снимков, требующих решения.
@@ -1274,6 +1561,7 @@ onBeforeUnmount(() => {
       refresh();
     "
   />
+  <CopyReview v-if="copyDialog" @close="copyDialog = false" @done="copyDone" />
   <PhotoDetail
     v-if="activeDetails"
     :photo="activeDetails"
@@ -1282,8 +1570,14 @@ onBeforeUnmount(() => {
     :series="view === 'series'"
     :person="view === 'person'"
     :review="reviewing"
+    :remaining="total"
+    :undo="undo"
+    :undo-busy="undoBusy"
+    :undo-error="undoError"
+    @decided="decided"
+    @undo="undoReview"
     @exclude="personEdit({ exclude: $event })"
-    @close="detail = null"
+    @close="closePhoto"
     @move="(offset) => (detail = photos[detailIndex + offset])"
     @updated="updatePhoto"
     @browse="go"

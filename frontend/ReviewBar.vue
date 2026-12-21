@@ -1,7 +1,8 @@
 <script setup>
 import { ref, computed } from 'vue';
 import { Check, Archive, Trash2, Undo2, CheckSquare, X } from 'lucide-vue-next';
-import { api, image, fileCount, formatBytes } from './library.js';
+import { reviewRequest } from './review.js';
+import { image, fileCount, formatBytes } from './library.js';
 import { reviewLimit } from '../shared/library.js';
 import { eligible, extendSelection, onScreen } from './review-selection.js';
 import Modal from './Modal.vue';
@@ -37,8 +38,10 @@ function selectBatch() {
     );
     return;
   }
-  const ids = extendSelection([], candidates);
-  if (!ids) emit('notice', 'Выберите до ' + reviewLimit + ' файлов галочками');
+  const ids = extendSelection(props.selection, candidates);
+  if (!ids)
+    emit('notice', 'За раз можно выбрать до ' + reviewLimit + ' файлов. Текущий выбор сохранён.');
+  else if (ids.length === props.selection.length) emit('notice', 'Все видимые кадры уже выбраны');
   else emit('selection', ids);
 }
 const chosen = computed(() => props.photos.filter((p) => props.selection.includes(p.id)));
@@ -52,16 +55,7 @@ async function send(action) {
   busy.value = true;
   error.value = '';
   try {
-    const items = list.map(({ id, size, modified, decision }) => ({
-      id,
-      size,
-      modified,
-      decision,
-    }));
-    const result = await api('/review' + (privateView.value ? '?access=private' : ''), {
-      method: 'POST',
-      body: { items, action, confirm: action === 'recycle' ? 'windows-recycle' : undefined },
-    });
+    const result = await reviewRequest(privateView.value, action, list);
     pending.value = null;
     const message = {
       recycle: 'В корзине',
@@ -69,11 +63,16 @@ async function send(action) {
       keep: 'Оставлено',
       restore: 'Возвращено',
     }[action];
-    const failed = new Set(result.failed);
+    const failed = new Set(result.failedIds);
+    if (failed.size)
+      error.value =
+        'Остались в отложенных · ' +
+        [...failed].length +
+        '. Проверьте доступность файлов и сохранённых копий.';
     const removed =
       series.value && action === 'keep'
         ? []
-        : list.filter((item) => !failed.has(item.name)).map(({ id }) => id);
+        : list.filter((item) => !failed.has(item.id)).map(({ id }) => id);
     emit(
       'complete',
       message +
@@ -81,6 +80,7 @@ async function send(action) {
         result.changed +
         (result.failed?.length ? ' · Не удалось переместить ' + result.failed.length : ''),
       removed,
+      result,
     );
   } catch (e) {
     error.value = e.message;
@@ -114,7 +114,15 @@ async function send(action) {
         <X :size="16" />
       </button>
       <strong role="status">Выбрано {{ chosen.length }} · {{ bytes(chosen) }}</strong>
-      <span class="range-tip">Shift + клик для диапазона</span>
+      <button
+        v-if="!wholeSeries"
+        class="subtle-button range-tip"
+        :disabled="busy"
+        title="Добавить видимые кадры к выбору. Shift + клик для диапазона"
+        @click="selectBatch"
+      >
+        <CheckSquare :size="15" />Добавить с экрана
+      </button>
       <button class="subtle-button" :disabled="busy" @click="send(discarded ? 'restore' : 'keep')">
         <component :is="discarded ? Undo2 : Check" :size="15" />{{
           discarded ? 'Вернуть' : 'Оставить'
@@ -141,7 +149,8 @@ async function send(action) {
     <div class="modal-body">
       <p>{{ fileCount(pending.length) }} · {{ bytes(pending) }}</p>
       <p class="modal-note">
-        Файлы исчезнут из исходных папок. OneDrive синхронизирует удаление на других устройствах.
+        Файлы исчезнут из исходных папок. Если они в OneDrive, удаление синхронизируется на других
+        устройствах.
       </p>
       <div class="confirm-grid">
         <img v-for="p in pending" :key="p.id" :src="image(p)" :alt="p.name" :title="p.name" />

@@ -5,6 +5,9 @@ import {
   ChevronLeft,
   ChevronRight,
   EyeOff,
+  Archive,
+  Undo2,
+  SkipForward,
   Heart,
   MapPin,
   Maximize,
@@ -13,7 +16,14 @@ import {
   Shield,
   Star,
 } from 'lucide-vue-next';
-import { categories, criteria, defects, selectionReasons } from '../shared/library.js';
+import { reviewRequest, undoTitle } from './review.js';
+import {
+  categories,
+  reviewReason,
+  criteria,
+  defects,
+  selectionReasons,
+} from '../shared/library.js';
 import Modal from './Modal.vue';
 import VideoPlayer from './VideoPlayer.vue';
 import { access, api, dateLabel, image, score, formatBytes } from './library.js';
@@ -31,10 +41,31 @@ const props = defineProps({
   series: Boolean,
   person: Boolean,
   review: Boolean,
+  remaining: Number,
+  undo: Object,
+  undoBusy: Boolean,
+  undoError: String,
 });
-const emit = defineEmits(['close', 'move', 'updated', 'browse', 'exclude']);
+const emit = defineEmits(['close', 'move', 'updated', 'browse', 'exclude', 'decided', 'undo']);
 const detail = ref(null);
 const error = ref('');
+const info = ref();
+const decisionBusy = ref(false);
+const locked = computed(() => busy.value || props.undoBusy || decisionBusy.value);
+async function decide(action) {
+  if (locked.value) return;
+  const photo = props.photo;
+  decisionBusy.value = true;
+  error.value = '';
+  try {
+    const result = await reviewRequest(photo.visibility === 1, action, [photo]);
+    emit('decided', photo, action, result);
+  } catch (e) {
+    error.value = e.message;
+  } finally {
+    decisionBusy.value = false;
+  }
+}
 const busy = ref(false);
 const playing = ref(false);
 const stage = ref();
@@ -110,6 +141,7 @@ watch(
     const controller = new AbortController();
     onCleanup(() => controller.abort());
     if (id !== previous[0] || visibility !== previous[1] || modified !== previous[2]) {
+      info.value?.scrollTo(0, 0);
       detail.value = null;
       playing.value = false;
       convert.value = false;
@@ -135,7 +167,7 @@ watch(
 );
 
 async function edit(values) {
-  if (busy.value) return;
+  if (locked.value) return;
   const photo = entry.value;
   busy.value = true;
   error.value = '';
@@ -155,7 +187,18 @@ async function edit(values) {
 
 function keyboard(event) {
   if (event.target.closest('select,input,textarea') && !event.target.closest('.player')) return;
-  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if (
+    props.review &&
+    (event.ctrlKey || event.metaKey) &&
+    !event.shiftKey &&
+    event.code === 'KeyZ'
+  ) {
+    event.preventDefault();
+    if (!locked.value && props.undo && !event.repeat) emit('undo');
+    return;
+  }
+  if (event.ctrlKey || event.metaKey || event.altKey || decisionBusy.value || props.undoBusy)
+    return;
   if (event.code === 'KeyF') {
     event.preventDefault();
     void toggleFullscreen();
@@ -177,8 +220,8 @@ function keyboard(event) {
     return;
   }
   if (props.review && !busy.value && !event.repeat) {
-    if (event.code === 'KeyK') void edit({ decision: 'keep' });
-    if (event.code === 'KeyD' && !entry.value.favourite) void edit({ decision: 'discard' });
+    if (event.code === 'KeyK') void decide('keep');
+    if (event.code === 'KeyD' && !entry.value.favourite) void decide('discard');
   }
   if (event.key === 'ArrowLeft' && props.previous) emit('move', -1);
   if (event.key === 'ArrowRight' && props.next) emit('move', 1);
@@ -191,7 +234,13 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
 </script>
 
 <template>
-  <Modal :title="entry.name" wide @close="emit('close')">
+  <Modal
+    :title="entry.name"
+    :busy="decisionBusy || undoBusy"
+    :class="{ 'review-viewer': review }"
+    wide
+    @close="emit('close')"
+  >
     <div class="lightbox">
       <div
         ref="stage"
@@ -257,7 +306,10 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
           <ChevronRight />
         </button>
       </div>
-      <aside class="lightbox-info">
+      <aside ref="info" class="lightbox-info">
+        <strong v-if="review" class="decision-reason">{{
+          reviewReason(entry) || 'Проверьте кадр'
+        }}</strong>
         <p class="image-date">
           {{ dateLabel(entry.taken) }}
           <span v-if="entry.width">· {{ entry.width }} × {{ entry.height }}</span>
@@ -269,7 +321,6 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
         <button v-if="person" class="text-button" @click="emit('exclude', entry.id)">
           Здесь другой человек
         </button>
-        <p v-if="review" class="modal-note">K — оставить · D — отложить</p>
         <p v-if="entry.duplicate_of" class="modal-note">
           Такая же копия в библиотеке
           <img
@@ -294,7 +345,7 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
             'До проверки качества — ' + score(entry.facts.portrait.originalScore) + ' из 10.'
           }}
         </p>
-        <p v-else-if="entry.facts?.selection?.original.score > entry.score" class="modal-note">
+        <p v-else-if="entry.facts?.selection?.original?.score > entry.score" class="modal-note">
           До отбора по сюжету — {{ score(entry.facts.selection.original.score) }} из 10.
         </p>
         <div v-for="(value, key) in entry.facts?.scores" :key="key" class="score-row">
@@ -335,7 +386,7 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
         <button
           v-if="detail && entry.visibility === 0 && (entry.series_id || entry.series_excluded)"
           class="text-button"
-          :disabled="busy"
+          :disabled="locked"
           @click="edit({ series_excluded: !entry.series_excluded })"
         >
           {{ entry.series_excluded ? 'Вернуть в автоматические серии' : 'Убрать из серии' }}
@@ -344,7 +395,7 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
           Основная тема
           <select
             :value="entry.category || ''"
-            :disabled="busy"
+            :disabled="locked"
             @change="edit({ manual_category: $event.target.value || null })"
           >
             <option value="">Автоопределение</option>
@@ -384,7 +435,7 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
         <div class="detail-actions">
           <button
             class="subtle-button"
-            :disabled="busy"
+            :disabled="locked"
             v-if="entry.decision !== 'discard'"
             @click="edit({ favourite: !entry.favourite })"
           >
@@ -393,7 +444,7 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
           </button>
           <button
             class="subtle-button"
-            :disabled="busy"
+            :disabled="locked"
             @click="edit({ manual_private: entry.visibility !== 1 })"
           >
             <component :is="entry.visibility === 1 ? Shield : EyeOff" :size="16" />
@@ -401,27 +452,84 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
           </button>
           <button
             v-if="
+              !review &&
               entry.decision !== 'discard' &&
-              (review || entry.suggested || entry.duplicate_of || entry.decision)
+              (entry.suggested || entry.duplicate_of || entry.decision)
             "
             class="subtle-button"
-            :disabled="busy"
+            :disabled="locked"
             @click="edit({ decision: entry.decision === 'keep' ? null : 'keep' })"
           >
             <Check :size="16" />
             {{ entry.decision === 'keep' ? 'Отменить «Оставить»' : 'Оставить' }}
           </button>
           <button
-            v-if="entry.visibility !== -1 && (!entry.favourite || entry.decision === 'discard')"
+            v-if="
+              !review &&
+              entry.visibility !== -1 &&
+              (!entry.favourite || entry.decision === 'discard')
+            "
             class="subtle-button caution"
-            :disabled="busy"
+            :disabled="locked"
             @click="edit({ decision: entry.decision === 'discard' ? null : 'discard' })"
           >
             {{ entry.decision === 'discard' ? 'Вернуть в ленту' : 'Отложить на удаление' }}
           </button>
         </div>
-        <p v-if="error" role="alert" class="error-box">{{ error }}</p>
+        <p v-if="!review && error" role="alert" class="error-box">{{ error }}</p>
       </aside>
+    </div>
+    <div v-if="review" class="decision-footer">
+      <p v-if="error || undoError" role="alert" class="error-box">{{ error || undoError }}</p>
+      <div class="decision-row">
+        <span role="status">Осталось {{ remaining.toLocaleString('ru') }}</span>
+        <small class="last-action" v-if="undo"
+          >{{
+            {
+              keep: 'Оставлено',
+              discard: 'Отложено',
+              restore: 'Возвращено',
+              copies: 'Разобраны копии',
+            }[undo.action]
+          }}
+          · {{ undo.count }}</small
+        >
+        <button
+          class="icon-button"
+          :disabled="locked || !undo"
+          :title="undoTitle(undo) || 'Нет решений для отмены'"
+          aria-label="Отменить решение"
+          @click="emit('undo')"
+        >
+          <Undo2 :size="17" />
+        </button>
+        <button
+          class="subtle-button"
+          :disabled="locked || !next"
+          aria-label="Пропустить"
+          title="Следующий кадр без решения (→)"
+          @click="emit('move', 1)"
+        >
+          <SkipForward :size="16" /><span>Пропустить</span>
+        </button>
+        <button
+          class="subtle-button keep"
+          aria-label="Оставить"
+          :disabled="locked"
+          @click="decide('keep')"
+        >
+          <Check :size="17" />Оставить <kbd>K</kbd>
+        </button>
+        <button
+          class="subtle-button caution"
+          aria-label="Отложить"
+          title="Отложить на удаление. Оригинал останется на диске"
+          :disabled="locked || !!entry.favourite"
+          @click="decide('discard')"
+        >
+          <Archive :size="16" />Отложить <kbd>D</kbd>
+        </button>
+      </div>
     </div>
   </Modal>
 </template>

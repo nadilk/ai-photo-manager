@@ -1,6 +1,7 @@
 import { categories } from '../shared/library.js';
 import { pendingSeriesCheck, visibility } from './db.js';
 import { urbanScene } from './topics.js';
+import { lastReview } from './review-history.js';
 
 const visible = 'p.present=1 AND p.available=1';
 const publicPhotos = `${visible} AND ${visibility}=0`;
@@ -45,6 +46,8 @@ export function libraryStatus(db) {
       count(*) FILTER (WHERE ${visible} AND ${visibility}=1) AS private,
       count(*) FILTER (WHERE ${visible} AND ${visibility}=1 AND ${review}) AS privateReview,
       count(*) FILTER (WHERE ${publicPhotos} AND p.favourite=1 AND coalesce(p.decision,'') != 'discard') AS favourites,
+      count(*) FILTER (WHERE ${publicPhotos} AND p.decision='discard') AS discarded,
+      count(*) FILTER (WHERE ${visible} AND ${visibility}=1 AND p.decision='discard') AS privateDiscarded,
       count(*) FILTER (WHERE ${publicPhotos} AND ${review}) AS review
     FROM photos p WHERE p.present=1
   `,
@@ -74,8 +77,12 @@ export function libraryStatus(db) {
       `SELECT ${reason} reason,count(*) n,sum(p.size) bytes FROM photos p WHERE ${publicPhotos} AND ${review} GROUP BY 1`,
     )
     .all();
-  const series = db.prepare(`SELECT count(*) seriesTotal,
-    count(*) FILTER (WHERE ${pendingSeriesCheck}) seriesPending FROM series_checks`).get();
+  const series = db
+    .prepare(
+      `SELECT count(*) seriesTotal,
+    count(*) FILTER (WHERE ${pendingSeriesCheck}) seriesPending FROM series_checks`,
+    )
+    .get();
   return { ...photos, ...vision, ...series, years, breakdown, sources };
 }
 
@@ -91,17 +98,9 @@ export function listPhotos(db, query) {
   if (scope === 'review' || scope === 'private-review') conditions.push(review);
   if (scope === 'discarded' || scope === 'private-discarded')
     conditions.push("p.decision='discard'");
-  if (scope === 'review' && ['copies', 'utility', 'quality'].includes(query.reason)) {
-    conditions.push(reason + '=$reason');
-    values.reason = query.reason;
-  }
   if (scope === 'person') {
     conditions.push('p.id IN (SELECT photo FROM faces WHERE person=$person)');
     values.person = Number(query.key) || 0;
-  }
-  if (query.kind === 'video' || query.kind === 'photo') {
-    conditions.push('p.kind=$kind');
-    values.kind = query.kind;
   }
   if (/^\d{4}$/.test(query.year)) {
     conditions.push('substr(p.taken,1,4)=$year');
@@ -154,10 +153,49 @@ export function listPhotos(db, query) {
         (SELECT f.photo FROM faces f JOIN people pe ON pe.id=f.person WHERE pe.name IS NOT NULL AND instr(fold(pe.name),$q${index})>0))`);
     });
   }
+  const reviewing = ['review', 'private-review', 'discarded', 'private-discarded'].includes(scope);
+  const kind = ['video', 'photo'].includes(query.kind) ? query.kind : '';
+  const group =
+    scope === 'review' && ['copies', 'utility', 'quality'].includes(query.reason)
+      ? query.reason
+      : '';
+  let summary;
+  if (reviewing && !Number(query.offset)) {
+    // A single scan supplies both facets. Changing one updates the other.
+    const rows = db
+      .prepare(
+        `SELECT p.kind, ${reason} reason, count(*) n, sum(p.size) bytes
+      FROM photos p WHERE ${conditions.join(' AND ')} GROUP BY 1,2`,
+      )
+      .all(values);
+    const breakdown = [],
+      media = [];
+    function add(list, key, name, row) {
+      const item = list.find((entry) => entry[key] === name) ?? { [key]: name, n: 0, bytes: 0 };
+      if (!item.n) list.push(item);
+      item.n += row.n;
+      item.bytes += row.bytes;
+    }
+    summary = { count: 0, bytes: 0, media, breakdown, undo: lastReview(db, values.visibility) };
+    for (const row of rows) {
+      if (!kind || row.kind === kind) add(breakdown, 'reason', row.reason, row);
+      if (!group || row.reason === group) add(media, 'kind', row.kind, row);
+      if ((!kind || row.kind === kind) && (!group || row.reason === group)) {
+        summary.count += row.n;
+        summary.bytes += row.bytes;
+      }
+    }
+  }
+  if (group) {
+    conditions.push(reason + '=$reason');
+    values.reason = group;
+  }
+  if (kind) {
+    conditions.push('p.kind=$kind');
+    values.kind = kind;
+  }
   const filter = conditions.join(' AND ');
-  const count = db
-    .prepare(`SELECT count(*) AS count FROM photos p WHERE ${filter}`)
-    .get(values).count;
+  summary ??= db.prepare(`SELECT count(*) count FROM photos p WHERE ${filter}`).get(values);
   const order =
     scope === 'series'
       ? '(p.series_pick=0),p.series_pick,' + ranking
@@ -180,7 +218,7 @@ export function listPhotos(db, query) {
       `SELECT ${selected} FROM photos p WHERE ${filter} ORDER BY ${order} LIMIT $limit OFFSET $offset`,
     )
     .all({ ...values, limit, offset });
-  return { items, count };
+  return { items, ...summary };
 }
 
 export function details(db, id) {
@@ -215,19 +253,21 @@ function categoryCovers(rows) {
   const used = new Set();
   const albums = [];
   const groups = Map.groupBy(rows, (r) => r.key);
-  const identity = (r) => [
-    'id:' + r.id,
-    r.digest && 'digest:' + r.digest,
-    r.series_id && 'series:' + r.series_id,
-    r.signature && 'signature:' + r.signature,
-  ].filter(Boolean);
+  const identity = (r) =>
+    [
+      'id:' + r.id,
+      r.digest && 'digest:' + r.digest,
+      r.series_id && 'series:' + r.series_id,
+      r.signature && 'signature:' + r.signature,
+    ].filter(Boolean);
   for (const [key, choices] of groups) {
     const fresh = choices.filter((r) => !identity(r).some((id) => used.has(id)));
     const options = fresh.length ? fresh : choices;
-    const cover = options.find((r) => {
-      if (/иллюстраци|постер|открытк|рекламн|логотип|мем /iu.test(r.label)) return false;
-      return key !== 'travel' || (urbanScene(r.label) && !/изображением|мозаик/iu.test(r.label));
-    }) ?? options[0];
+    const cover =
+      options.find((r) => {
+        if (/иллюстраци|постер|открытк|рекламн|логотип|мем /iu.test(r.label)) return false;
+        return key !== 'travel' || (urbanScene(r.label) && !/изображением|мозаик/iu.test(r.label));
+      }) ?? options[0];
     for (const id of identity(cover)) used.add(id);
     albums.push({ key, count: cover.count, cover: cover.id, title: categories[key] });
   }

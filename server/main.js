@@ -6,6 +6,7 @@ import { mkdir, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import sharp from 'sharp';
 import { reviewBatch } from './review.js';
+import { previewCopies } from './review-copies.js';
 import { playbackCopy } from './playback.js';
 import { Worker } from 'node:worker_threads';
 import { createServer } from 'node:http';
@@ -241,9 +242,17 @@ app.get('/api/folders', async (req, res) => {
 });
 
 app.get('/api/photos', (req, res) => res.json(listPhotos(db, req.query)));
+app.get('/api/review/copies', (_req, res) => res.json(previewCopies(db)));
+// Deciding on consecutive frames shouldn't rebuild every series between keystrokes.
+let reviewTimer;
+function updateGroupsAfterReview() {
+  clearTimeout(reviewTimer);
+  reviewTimer=setTimeout(()=>{ if (!stopping) worker.postMessage({ type: 'groups' }); },1200);
+  reviewTimer.unref();
+}
 app.post('/api/review', async (req, res) => {
   const result = await reviewBatch(db, req.body, requestedVisibility(req));
-  worker.postMessage({ type: 'groups' });
+  updateGroupsAfterReview();
   announce();
   res.json(result);
 });

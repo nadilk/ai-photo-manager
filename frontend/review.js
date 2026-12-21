@@ -1,0 +1,41 @@
+import { api, fileCount } from './library.js';
+
+export function reviewRequest(privateView, action, rows) {
+  const items = rows.map(({ id, size, modified, decision }) => ({ id, size, modified, decision }));
+  return api('/review' + (privateView ? '?access=private' : ''), {
+    method: 'POST',
+    body: { items, action, confirm: action === 'recycle' ? 'windows-recycle' : undefined },
+  });
+}
+
+export function undoTitle(step) {
+  if (!step) return '';
+  const label = {
+    keep: 'Оставить',
+    discard: 'Отложить',
+    restore: 'Вернуть',
+    copies: 'Разбор копий',
+  }[step.action];
+  return 'Отменить «' + label + '» · ' + fileCount(step.count) + ' (Ctrl+Z)';
+}
+
+// Keep one public bookmark on this device, never filenames or free text.
+const key = 'apm-review-position';
+export function bookmark() {
+  try {
+    const value = JSON.parse(localStorage.getItem(key));
+    if (Number.isSafeInteger(value?.id) && Number.isSafeInteger(value.index) && value.index >= 0)
+      return value;
+  } catch {
+    /* Browsers can disable persistent storage. */
+  }
+  return null;
+}
+export function remember(position) {
+  try {
+    if (position) localStorage.setItem(key, JSON.stringify(position));
+    else localStorage.removeItem(key);
+  } catch {
+    /* The current session still works. */
+  }
+}

@@ -4,14 +4,16 @@ import { assertSource } from './files.js';
 import { sha256 } from './media.js';
 import { transaction, visibility } from './db.js';
 import { reviewLimit } from '../shared/library.js';
+import { applyDecisions, conflict, undoDecision } from './review-history.js';
+import { stageCopies } from './review-copies.js';
 
-function conflict(message) {
-  throw Object.assign(new Error(message), { statusCode: 409 });
-}
 const inFlight = new Set();
 
 export async function reviewBatch(db, body, access, remove = trash) {
   const { items, action } = body ?? {};
+  if (action === 'undo' && [0, 1].includes(access))
+    return undoDecision(db, access, body.undoId, inFlight);
+  if (action === 'copies' && access === 0) return stageCopies(db, body);
   const recycle = action === 'recycle';
   if (
     !Array.isArray(items) ||
@@ -37,26 +39,59 @@ export async function reviewBatch(db, body, access, remove = trash) {
       conflict('Выбор изменился или содержит избранное. Обновите список.');
     return row;
   }
-  const rows = items.map(check);
-  if (rows.some((p) => inFlight.has(p.id))) conflict('Эти файлы уже обрабатываются.');
-  if (!recycle) {
-    const update = db.prepare('UPDATE photos SET decision=? WHERE id=?');
-    transaction(db, () => {
-      for (const p of rows) update.run(action === 'restore' ? null : action, p.id);
-    });
-    return { changed: rows.length };
+  function checkedRows() {
+    const rows = items.map(check);
+    if (rows.some((p) => inFlight.has(p.id))) conflict('Эти файлы уже обрабатываются.');
+    return rows;
   }
+  if (!recycle) {
+    return transaction(db, () =>
+      applyDecisions(
+        db,
+        access,
+        action,
+        checkedRows().map((photo) => ({
+          photo,
+          decision: action === 'restore' ? null : action,
+        })),
+      ),
+    );
+  }
+  const rows = checkedRows();
   for (const p of rows) inFlight.add(p.id);
   let changed = 0;
   const failed = [];
+  const failedIds = [];
   try {
     for (const p of rows) {
       try {
         await assertSource(p);
         if ((await sha256(p.path)) !== p.digest) throw new Error('Файл изменён');
+        if (p.copy_keeper != null) {
+          const keeper = read.get(p.copy_keeper, access);
+          if (
+            !keeper ||
+            keeper.decision === 'discard' ||
+            keeper.path === p.path ||
+            keeper.digest !== p.digest
+          )
+            throw new Error('Сохранённая копия недоступна');
+          await assertSource(keeper);
+          if ((await sha256(keeper.path)) !== p.digest)
+            throw new Error('Сохранённая копия изменена');
+          await assertSource(keeper);
+          const again = read.get(keeper.id, access);
+          if (!again || again.path !== keeper.path || again.decision === 'discard')
+            throw new Error('Копия недоступна');
+        }
         await assertSource(p);
         const current = check(p);
-        if (current.path !== p.path || current.digest !== p.digest) throw new Error('Файл заменён');
+        if (
+          current.path !== p.path ||
+          current.digest !== p.digest ||
+          current.copy_keeper !== p.copy_keeper
+        )
+          throw new Error('Файл заменён');
         await remove([p.path], { glob: false });
         const gone = await stat(p.path).then(
           () => false,
@@ -69,10 +104,19 @@ export async function reviewBatch(db, body, access, remove = trash) {
         changed++;
       } catch {
         failed.push(p.name);
+        failedIds.push(p.id);
       }
     }
   } finally {
     for (const p of rows) inFlight.delete(p.id);
   }
-  return { changed, failed };
+  if (changed) {
+    const gone = rows.filter((row) => !failedIds.includes(row.id)).map((row) => row.id);
+    db.prepare(
+      `DELETE FROM review_history WHERE access=? AND EXISTS (
+       SELECT 1 FROM json_each(changes) WHERE json_extract(value,'$.id') IN (SELECT value FROM json_each(?))
+    )`,
+    ).run(access, JSON.stringify(gone));
+  }
+  return { changed, failed, failedIds };
 }

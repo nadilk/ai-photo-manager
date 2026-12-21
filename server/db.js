@@ -59,6 +59,10 @@ export function openDatabase(file) {
       PRIMARY KEY(kind, id)
     );
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS review_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, access INTEGER NOT NULL,
+      action TEXT NOT NULL, changes TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS vision (
       photo INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
       embedding BLOB, faces_done INTEGER NOT NULL DEFAULT 0, error TEXT
@@ -143,6 +147,10 @@ export function openDatabase(file) {
   }
   if (!columns.has('truncated'))
     db.exec('ALTER TABLE photos ADD COLUMN truncated INTEGER NOT NULL DEFAULT 0');
+  if (!columns.has('copy_keeper')) db.exec('ALTER TABLE photos ADD COLUMN copy_keeper INTEGER');
+  db.exec(`CREATE TRIGGER IF NOT EXISTS clear_copy_keeper AFTER UPDATE OF decision ON photos
+    WHEN NEW.copy_keeper IS NOT NULL AND NEW.decision IS NOT 'discard'
+    BEGIN UPDATE photos SET copy_keeper=NULL WHERE id=NEW.id; END`);
   return db;
 }
 
