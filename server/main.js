@@ -1,4 +1,5 @@
 import express from 'express';
+import { localRequest } from './local-request.js';
 import { createInterface } from 'node:readline';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -112,20 +113,7 @@ function invalid(message, statusCode = 400) {
 }
 
 app.disable('x-powered-by');
-app.use((req, res, next) => {
-  const host = req.get('host');
-  if (!host || !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host)) {
-    return res.status(403).end();
-  }
-  const origin = req.get('origin');
-  if (req.get('sec-fetch-site') === 'cross-site' || (origin && origin !== 'http://' + host)) {
-    return res.status(403).end();
-  }
-  res.set('X-Content-Type-Options', 'nosniff');
-  res.set('Referrer-Policy', 'no-referrer');
-  res.set('Cross-Origin-Resource-Policy', 'same-origin');
-  next();
-});
+app.use(localRequest);
 app.use('/api', express.json({ limit: '16kb' }));
 app.use('/api', (_req, res, next) => {
   res.set('Cache-Control', 'no-store');
@@ -481,7 +469,7 @@ app.get('/api/errors', (_req, res) =>
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Маршрут не найден.' }));
 app.use(express.static(path.join(root, 'dist'), { etag: true, maxAge: '1h', index: false }));
 app.get('/', (_req, res) =>
-  res.sendFile(path.join(root, 'dist', 'index.html'), { cacheControl: false }),
+  res.set('Cache-Control', 'no-store').sendFile(path.join(root, 'dist', 'index.html')),
 );
 app.use((error, _req, res, _next) => {
   const code = error.statusCode ?? error.status ?? 500;

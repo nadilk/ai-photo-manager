@@ -37,10 +37,11 @@ function replayPortrait(row, facts, selection) {
 export function upgradeObservations(db) {
   const key = 'catalogRules';
   const version = getSetting(db, key);
-  if (Number(version) >= 34) return;
+  if (Number(version) >= 35) return;
   if (!version || Number(version) < 2) upgradeSelection(db, version);
   transaction(db, () => {
     if (Number(version) < 16) restoreSceneScores(db);
+    restoreVideoPurpose(db);
     refreshTopics(db);
     if (Number(version) < 31) {
       if (Number(version) < 15) restoreExhibits(db);
@@ -61,8 +62,28 @@ export function upgradeObservations(db) {
     db.exec(`UPDATE photos SET media_state='pending',media_error=NULL
       WHERE kind='video' AND present AND available AND media_state='error'
       AND media_error='В файле не найден видеопоток.'`);
-    setSetting(db, key, '34');
+    setSetting(db, key, '35');
   });
+}
+
+function restoreVideoPurpose(db) {
+  const rows = db.prepare(`SELECT id,kind,category,label,facts FROM photos
+    WHERE kind='video' AND analysis_state='ready' AND suggested AND NOT truncated
+      AND coalesce(manual_private,private)=0
+      AND json_extract(facts,'$.selection.purpose') IN ('inspection','fragment')`);
+  const save = db.prepare('UPDATE photos SET score=?,suggested=?,facts=? WHERE id=?');
+  for (const row of rows.all()) {
+    const facts = JSON.parse(row.facts);
+    const { selection } = facts;
+    if (
+      !selection.original ||
+      selection.purpose !== selection.observedPurpose ||
+      resolvePurpose(row, selection.purpose, facts) === selection.purpose
+    )
+      continue;
+    const result = applySelection(row, selection, selection.model, selection.verification);
+    save.run(result.score, result.suggested, result.facts, row.id);
+  }
 }
 
 // Only restore the model's own cap on complete memories. Keep subsequent

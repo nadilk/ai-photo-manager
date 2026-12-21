@@ -39,14 +39,7 @@ export async function reviewDarkClip(photo, result, thumbnail, loadFrames) {
   facts.darkCheck = check;
   if (await mostlyBlack(thumbnail)) {
     const { images, times } = await loadFrames();
-    if (
-      images.length >= 3 &&
-      images.length === times.length &&
-      row.duration > 0 &&
-      times[0] <= row.duration * 0.15 &&
-      times.at(-1) >= row.duration * 0.85 &&
-      times.every((t, i) => t >= 0 && t <= row.duration && (!i || times[i - 1] < t))
-    ) {
+    if (coversClip(row.duration, images, times)) {
       for (const image of images) {
         if (!(await mostlyBlack(Buffer.from(image, 'base64')))) break;
         check.darkFrames++;
@@ -102,4 +95,81 @@ export async function reviewLens(photo, result, loadFrames, check) {
   // Keep the clip and its score: other moments may still be valuable.
   if (blockedAt.length) facts.issues.push('obstruction');
   return { ...result, facts: JSON.stringify(facts) };
+}
+
+// A low clip-wide score describes quality, not whether the recording is
+// disposable. Look for usable moments before acting on blur or exposure.
+export function needsMomentCheck(row, facts) {
+  return (
+    row.kind === 'video' &&
+    (row.manual_private ?? row.private) === 0 &&
+    !!row.suggested &&
+    !row.truncated &&
+    !facts.momentCheck &&
+    (facts.darkCheck?.darkFrames ?? 0) < facts.sampleTimes?.length &&
+    facts.selection?.purpose === 'memory' &&
+    facts.selection.original?.suggested === 0 &&
+    facts.sampleTimes?.length >= 3 &&
+    facts.scores?.sharpness >= 3 &&
+    facts.scores.lighting >= 2 &&
+    facts.issues?.some((issue) => issue === 'blur' || issue === 'exposure')
+  );
+}
+
+function personalScene(row, facts) {
+  return (
+    [row.category, ...(facts.extraTopics ?? [])].some((topic) =>
+      ['portraits', 'together', 'celebrations', 'concerts', 'animals'].includes(topic),
+    ) || /реб[её]н|дети|младен|малыш|друзь|семь[яёй]|люди за столом/iu.test(row.label)
+  );
+}
+
+// Compare adjacent pixels at a common resolution. Require both visible
+// midtones and edges so a flat wall or a few lights in darkness don't count.
+// A recognisable person or performance can matter even in deep shadow.
+async function visibleMoment(input, personal) {
+  const side = 128;
+  const grey = await sharp(input).resize(side, side, { fit: 'fill' }).greyscale().raw().toBuffer();
+  let lit = 0,
+    edges = 0;
+  for (let i = side; i < grey.length; i++) {
+    if (i % side === 0) continue;
+    const value = grey[i];
+    if (value > 20) lit++;
+    const contrast = Math.max(Math.abs(value - grey[i - side]), Math.abs(value - grey[i - 1]));
+    if (contrast >= (personal ? 8 : 22)) edges++;
+  }
+  return lit >= grey.length * (personal ? 0.03 : 0.1) && edges >= grey.length * 0.02;
+}
+
+export async function reviewVideoMoments(photo, result, loadFrames) {
+  const facts = JSON.parse(result.facts);
+  const row = { ...photo, ...result };
+  if (!needsMomentCheck(row, facts)) return result;
+  const personal = personalScene(row, facts);
+  const { images, times } = await loadFrames();
+  if (!coversClip(row.duration, images, times)) return result;
+  const visibleAt = [];
+  for (const [i, image] of images.entries()) {
+    if (await visibleMoment(Buffer.from(image, 'base64'), personal)) visibleAt.push(times[i]);
+  }
+  // A single flash, or two samples from nearly the same instant, aren't
+  // enough. Short incidental pans need more than the presence of edges.
+  const enough =
+    visibleAt.length >= 2 &&
+    visibleAt.at(-1) - visibleAt[0] >= row.duration * 0.15 &&
+    (personal || row.duration >= 5);
+  facts.momentCheck = { visibleAt, personal };
+  return { ...result, suggested: enough ? 0 : result.suggested, facts: JSON.stringify(facts) };
+}
+
+function coversClip(duration, images, times) {
+  return (
+    images.length >= 3 &&
+    images.length === times.length &&
+    duration > 0 &&
+    times[0] <= duration * 0.15 &&
+    times.at(-1) >= duration * 0.85 &&
+    times.every((t, i) => t >= 0 && t <= duration && (!i || times[i - 1] < t))
+  );
 }

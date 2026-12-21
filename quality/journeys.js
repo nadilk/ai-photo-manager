@@ -25,11 +25,29 @@ async function audit(page, url, width, state) {
     if (process.env.UI_CAPTURE)
       await page.screenshot({ path: '.build/ui-' + width + '-' + phase + '.png' });
   };
-  await page.goto(url);
+  let interrupted;
+  await page.route(/\/api\/photos\/\d+\/thumb(\?|$)/, (route) => {
+    if (!interrupted) {
+      interrupted = route.request().url();
+      return route.fulfill({ status: 503 });
+    }
+    return route.fallback();
+  });
+  await page.goto(url.replace(/\/$/, ''));
   await click('Выбрать папку');
   await page.getByLabel('Путь к папке').fill('D:/Альбом');
   await click('Подключить папку');
   await card.waitFor();
+  await page.waitForFunction(
+    () => document.querySelector('.photo-card img[loading=eager]')?.naturalWidth > 0,
+  );
+  await page.waitForFunction(
+    (src) =>
+      [...document.querySelectorAll('.photo-card img')].some(
+        (img) => img.src === src && img.naturalWidth > 0,
+      ),
+    interrupted,
+  );
   await check('library');
   assert.doesNotMatch(await loc('.status-button').innerText(), /100%/);
   await loc('.status-button').click();

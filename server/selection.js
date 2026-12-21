@@ -39,7 +39,27 @@ export function temporaryPurpose(purpose) {
   return Object.hasOwn(limits, purpose);
 }
 
+const valuableScreen =
+  /(?:^|[^а-яё])чат[а-яё]*|переписк|мессенджер|сообщени|редактор[а-яё]* кода|квитанци|кассовый чек|банк|плат[её]ж|договор|презентаци|урок|инструкци/iu;
+
 export function resolvePurpose(photo, observed, facts = {}) {
+  if (photo.kind === 'video') {
+    // The first two classifiers may disagree about a small moving subject.
+    // Keep the clip without asserting an unconfirmed animal tag.
+    if (
+      observed === 'fragment' &&
+      ['outdoors', 'travel'].includes(photo.category) &&
+      facts.observedTopics?.includes('animals')
+    )
+      return 'memory';
+    if (observed === 'inspection') {
+      if (photo.category === 'screens' && valuableScreen.test(photo.label)) return 'record';
+      if (
+        /выполня[а-яё]* упражнен|тренируетс|тренируются|танцуют|играют вместе/iu.test(photo.label)
+      )
+        return 'memory';
+    }
+  }
   if (observed === 'memory' && facts.topicChecks?.productDetail === 'detail') return 'inspection';
   if (observed === 'memory' && facts.topicChecks?.surface === 'fragment') return 'fragment';
   if (
@@ -143,9 +163,7 @@ export function needsScreenCheck(row, facts) {
     facts.issues?.includes('blur') &&
     facts.observedTopics?.includes('tech') &&
     !facts.observedTopics.includes('documents') &&
-    !/чат|переписк|мессенджер|сообщени|редактор кода|квитанци|кассовый чек|банк|плат[её]ж|договор|презентаци|урок|инструкци/iu.test(
-      row.label,
-    )
+    !valuableScreen.test(row.label)
   );
 }
 

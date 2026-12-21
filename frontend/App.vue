@@ -1,5 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { retryThumbnail } from './thumbnails.js';
 import {
   Aperture,
   Archive,
@@ -911,7 +912,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="app-layout">
+  <div class="app-layout" @error.capture="retryThumbnail">
     <button
       v-if="sidebarOpen"
       class="mobile-overlay"
@@ -1384,13 +1385,13 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </div>
-          <section v-for="block in blocks" :key="block.day" class="photo-day">
+          <section v-for="(block, section) in blocks" :key="block.day" class="photo-day">
             <div v-if="block.day" class="section-heading">
               <h2>{{ dateLabel(block.day) }}</h2>
             </div>
             <div class="photo-grid" :class="{ compact: grid === 'compact' }">
               <div
-                v-for="photo in block.items"
+                v-for="(photo, index) in block.items"
                 :key="photo.id"
                 class="tile"
                 :data-review-id="batchView ? photo.id : null"
@@ -1405,7 +1406,7 @@ onBeforeUnmount(() => {
                       : (detail = photo)
                   "
                 >
-                  <img :src="image(photo)" alt="" loading="lazy" />
+                  <img :src="image(photo)" alt="" :loading="section === 0 && index < 8 ? 'eager' : 'lazy'" />
                   <span v-if="view === 'series' && photo.series_pick" class="best-label"
                     ><Star :size="13" />{{
                       photo.series_pick === 1 ? 'Лучший в серии' : 'Другой ракурс'

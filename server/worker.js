@@ -28,7 +28,7 @@ import {
 import { upgradeObservations } from './upgrade-observations.js';
 import { commitTopicReview, refineTopics, standingFace, videoGroup } from './topic-review.js';
 import { possibleTaskbar, reviewBacklight, reviewGlare, reviewMotion } from './photo-quality.js';
-import { reviewDarkClip, reviewLens } from './video-quality.js';
+import { reviewDarkClip, reviewLens, reviewVideoMoments } from './video-quality.js';
 import { faceBoxes, photoBoxes, groupCrops, reviewEyes } from './group-eyes.js';
 import { invertedCloseUp } from './portrait-quality.js';
 import { soloCrops } from './eye-shape.js';
@@ -729,6 +729,7 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
         return frames;
       };
       result = await reviewDarkClip(photo, result, thumbnail, loadFrames);
+      result = await reviewVideoMoments(photo, result, loadFrames);
       return await reviewLens(photo, result, loadFrames, (samples) =>
         withRetry(() => modelService.checkLens(name, samples, signal), signal),
       );

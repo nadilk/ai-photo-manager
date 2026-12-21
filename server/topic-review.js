@@ -17,7 +17,7 @@ import {
   reviewScreenPortrait,
 } from './photo-quality.js';
 import { applySelection, needsScreenCheck } from './selection.js';
-import { needsDarkCheck, needsLensCheck } from './video-quality.js';
+import { needsDarkCheck, needsLensCheck, needsMomentCheck } from './video-quality.js';
 import { needsEyeCheck, faceBoxes } from './group-eyes.js';
 import { needsWorkoutCheck, weighingScale } from './instruments.js';
 import { adjustPortrait } from './portrait-quality.js';
@@ -426,6 +426,7 @@ export function refreshTopics(db) {
       needsBacklightCheck(updated, facts) ||
       needsScreenCheck(updated, facts) ||
       needsDarkCheck(updated, facts) ||
+      needsMomentCheck(updated, facts) ||
       needsLensCheck(updated, facts) ||
       needsEyeCheck(updated, facts, boxes)
     )
