@@ -685,6 +685,67 @@ test('lighting replay flags a washed-out portrait once and preserves the origina
   assert.equal(await reviewGlare(current, current, null), current);
 });
 
+test('moderate motion on a standalone memory stays visible and a new series restores the cap', (t) => {
+  const db = makeDatabase(t);
+  const raw = {
+    caption: 'Девочка едет на велосипеде по ночной дороге',
+    category: 'outdoors',
+    extraTopics: [],
+    portrait: 'not_posed',
+    scores: { sharpness: 6, lighting: 7, composition: 6, moment: 8 },
+    issues: ['blur'],
+    privacy: 'public',
+    event: '',
+  };
+  const shot = (changes = {}) => {
+    const row = { kind: 'photo', visible: 0, ...modelResult({ ...raw, ...changes }, 'photo') };
+    const selection = { purpose: 'memory', setting: 'other', attire: 'ordinary' };
+    return { ...row, ...applySelection(row, selection, 'local') };
+  };
+  const p = { id: 1, ...shot() };
+  const capped = structuredClone(p);
+  const update = (series = []) => checkSeriesFocus(db, series, [p]);
+  update();
+  assert.equal(p.suggested, 0);
+  assert.equal(p.score, 6.8);
+  assert.deepEqual(JSON.parse(p.facts).issues, ['blur']);
+  const saved = structuredClone(p);
+  update();
+  assert.deepEqual(p, saved);
+  update([[p, { id: 2 }]]);
+  assert.deepEqual(p, capped);
+  update();
+  assert.deepEqual(p, saved);
+  for (const row of [
+    { ...shot(), truncated: 1 },
+    { ...shot(), visible: 1 },
+    shot({ portrait: 'smear' }),
+    shot({ scores: { ...raw.scores, sharpness: 4 } }),
+    shot({ caption: 'Тёмная улица' }),
+    shot({ issues: ['blur', 'exposure'] }),
+  ]) {
+    checkSeriesFocus(db, [], [row]);
+    assert.equal(row.suggested, 1);
+  }
+});
+
+test('a soft face measurement alone needs another frame before penalizing a memory', (t) => {
+  const db = makeDatabase(t);
+  db.exec(`INSERT INTO people(id) VALUES (1);
+    INSERT INTO photos(id,source_id,path,name,kind,size,modified,category,private,media_state,
+      score,suggested,decision,facts) VALUES(1,1,'a','a','photo',1,1,'portraits',0,'ready',
+      7.5,0,'keep','{"scores":{"sharpness":7},"issues":[],"selection":{"purpose":"memory"}}');
+    INSERT INTO faces(photo,person,w,h,y,eye_detail,acutance,vector)
+      VALUES(1,1,0.3,0.4,0.5,40,0.3,X'00')`);
+  const read = () => db.prepare('SELECT *,0 AS visible FROM photos').get();
+  const original = read();
+  checkSeriesFocus(db, [[original, { id: 2 }]], [read()])();
+  assert.equal(read().suggested, 1);
+  assert.equal(JSON.parse(read().facts).portrait.source, 'focus');
+  checkSeriesFocus(db, [], [read()])();
+  assert.deepEqual(read(), original);
+});
+
 test('poor composition needs a single displaced face and independent framing evidence', (t) => {
   const db = makeDatabase(t);
   db.exec(`INSERT INTO people(id) VALUES (1),(2);

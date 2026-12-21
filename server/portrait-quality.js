@@ -1,6 +1,7 @@
 import sharp from 'sharp';
 import path from 'node:path';
 import { previewKey, visibility } from './db.js';
+import { mentionsPeople } from './topics.js';
 
 // Padding lets the detector locate a face extending outside the frame.
 // Work on the thumbnail only. A camera orientation alone is never a defect.
@@ -175,6 +176,55 @@ function lowFraming(faces, issues, scores) {
   return w * h >= 0.08 && y >= 0.7 && y + h / 2 >= 0.96 && y - h / 2 >= 0.4;
 }
 
+// Low detail on a single face can also be compression or smooth skin.
+// Require corroboration before downgrading an otherwise usable memory.
+function usableMemory(p, facts, inSeries) {
+  const original = facts.portrait;
+  return (
+    !inSeries &&
+    p.kind === 'photo' &&
+    p.visible === 0 &&
+    !p.truncated &&
+    facts.selection?.purpose === 'memory' &&
+    (original?.originalSuggested ?? p.suggested) === 0 &&
+    (original?.originalScore ?? p.score) >= 6 &&
+    (original?.originalScores ?? facts.scores)?.sharpness >= 6
+  );
+}
+
+// Selection stores the pre-grouping assessment. Preserve it so a new
+// alternative or a later face measurement can restore the exact penalty.
+function updateMotionWarning(p, facts, standalone) {
+  const portrait = facts.portrait;
+  const scores = portrait.originalScores;
+  if (facts.selection?.purpose !== 'memory') return false;
+  const warning = Boolean(
+    standalone &&
+      facts.pose === 'not_posed' &&
+      facts.issues?.length === 1 &&
+      facts.issues[0] === 'blur' &&
+      scores?.moment >= 8 &&
+      scores.composition >= 6 &&
+      scores.lighting >= 5 &&
+      ['portraits', 'together', 'celebrations', 'travel', 'everyday', 'outdoors'].includes(p.category) &&
+      mentionsPeople(p.label),
+  );
+  if (warning === Boolean(portrait.motionCap)) return false;
+  if (warning) {
+    portrait.motionCap = { score: p.score, scores: facts.scores, suggested: p.suggested };
+    p.score = portrait.originalScore;
+    p.suggested = portrait.originalSuggested;
+    facts.scores = scores;
+  } else {
+    p.score = portrait.motionCap.score;
+    p.suggested = portrait.motionCap.suggested;
+    facts.scores = portrait.motionCap.scores;
+    delete portrait.motionCap;
+  }
+  p.facts = JSON.stringify(facts);
+  return true;
+}
+
 export function checkSeriesFocus(db, series, photos) {
   const faces = Map.groupBy(
     db
@@ -187,7 +237,9 @@ export function checkSeriesFocus(db, series, photos) {
     (f) => f.id,
   );
   const soft = new Set();
+  const paired = new Set();
   for (const group of series) {
+    for (const p of group) paired.add(p.id);
     if (group.length < 4) continue;
     for (const id of softPortraits(group.flatMap((p) => faces.get(p.id) ?? []))) soft.add(id);
   }
@@ -205,6 +257,13 @@ export function checkSeriesFocus(db, series, photos) {
       continue;
     const facts = JSON.parse(p.facts);
     const previous = facts.portrait;
+    const standalone = usableMemory(p, facts, paired.has(p.id));
+    if (previous?.source === 'model') {
+      const before = p.facts;
+      if (updateMotionWarning(p, facts, standalone && !direct))
+        edits.push({ id: p.id, before, row: p });
+      continue;
+    }
     if (previous && !['series', 'focus', 'framing'].includes(previous.source)) continue;
     const intentional = /целу[еюя]|поцелу|спит|спящ|сме[ею]т|подмиг/iu.test(p.label);
     let source;
@@ -214,7 +273,9 @@ export function checkSeriesFocus(db, series, photos) {
       facts.scores &&
       !['inspection', 'record', 'fragment', 'accidental'].includes(facts.selection?.purpose)
     ) {
-      if (direct) source = 'focus';
+      const issues = previous?.originalIssues ?? facts.issues;
+      if (direct && (!standalone || issues?.includes('blur') || issues?.includes('eyes')))
+        source = 'focus';
       else if (soft.has(p.id) && !intentional && facts.pose !== 'not_posed') source = 'series';
       else if (
         !intentional &&

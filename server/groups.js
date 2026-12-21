@@ -195,7 +195,7 @@ export function rebuildGroups(db) {
   const photos = db
     .prepare(
       `
-    SELECT p.id, p.kind, p.digest, p.signature, p.width, p.height, p.taken, p.taken_ms,
+    SELECT p.id, p.kind, p.digest, p.signature, p.width, p.height, p.taken, p.taken_ms, p.truncated,
       p.lat, p.lon, p.city, p.country, p.series_id, p.event_id,
       p.facts,p.label,p.category,p.manual_category,p.topics AS oldTopics,
       CASE WHEN p.category='together' THEN EXISTS (
