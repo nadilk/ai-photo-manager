@@ -2,6 +2,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { browseTopics } from './topics.js';
 
 export const visibility = 'coalesce(p.manual_private, p.private, -1)';
+// changed counts affirmative comparisons. NULL = unseen, 0 = no change,
+// 1 = needs the reverse comparison, 2 = confirmed, -1 = unavailable.
+export const pendingSeriesCheck = '(changed IS NULL OR changed=1)';
 
 export function openDatabase(file) {
   const db = new DatabaseSync(file);

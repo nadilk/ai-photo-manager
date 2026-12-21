@@ -461,8 +461,12 @@ async function analyze() {
       try {
         if (photo.pair) {
           const { signal } = controller;
-          await seriesChecks.compare(photo.pair, (image) => service.compareSubjects(name, image, signal), signal);
-          queueGroups();
+          const split = await seriesChecks.compare(
+            photo.pair,
+            (image) => service.compareSubjects(name, image, signal),
+            signal,
+          );
+          if (split) queueGroups();
           continue;
         }
         if (photo.batch) {

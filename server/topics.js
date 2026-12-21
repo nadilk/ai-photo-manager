@@ -54,11 +54,8 @@ export function browseTopics(raw, label, paired) {
       : landmark.test(subject) ? 'travel'
       : tags.find((tag) => tag === 'travel' || tag === 'outdoors');
   }
-  const group = tags.includes('together') || (
-    tags.includes('portraits') &&
-    !/коллаж|отражени|плакат|постер|портретн[а-яё]* фото|две фотографии|на заднем плане|на экране/iu.test(label) &&
-    (paired || /(?:двое|трое|четверо|два|двух|три|четыре) (?:друз[а-яё]+|друга|подруг[а-яё]*|людей|человек[а-яё]*|мужчин[а-яё]*|девуш[а-яё]+|лыжник[а-яё]+)|молодож[её]н|селфи пары|муж и жена|с младенцем/iu.test(label))
-  );
+  const group = tags.includes('together') ||
+    (tags.includes('portraits') && groupPortrait(label ?? '', paired));
   if (!setting && !group) return raw;
   const result = new Set();
   for (const tag of tags) {
@@ -67,6 +64,19 @@ export function browseTopics(raw, label, paired) {
     else result.add(tag);
   }
   return JSON.stringify([...result]);
+}
+
+function groupPortrait(label, paired) {
+  if (/коллаж|отражени|плакат|постер|портретн[а-яё]* фото|две фотографии|на заднем плане|на экране/iu.test(label))
+    return false;
+  if (paired) return true;
+  // The face of a carried infant can be much smaller than the adult's.
+  // Require both roles to avoid promoting a solo baby portrait.
+  if (
+    /(?:^|\s)(?:мать|отец|мама|папа|женщина|мужчина|девушка|парень|молодой человек)(?![а-яё])/iu.test(label) &&
+    /(?: и | с |держит [^.!?]*|обнимает [^.!?]*)(?:младенц[а-яё]*|младенец|малыш[а-яё]*|реб[её]н[а-яё]*)/iu.test(label)
+  ) return true;
+  return /(?:двое|трое|четверо|два|двух|три|четыре) (?:друз[а-яё]+|друга|подруг[а-яё]*|людей|человек[а-яё]*|мужчин[а-яё]*|девуш[а-яё]+|лыжник[а-яё]+)|молодож[её]н|селфи пары|муж и жена|селфи с младенцем/iu.test(label);
 }
 const excursion =
   /(?:^|[^а-яё])(?:турист|поход[аеуы]?(?![а-яё])|смотров|троп[аеыу](?![а-яё])|крепост|перевал|канатн|фуникул|экскурс)/iu;

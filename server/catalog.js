@@ -1,5 +1,5 @@
 import { categories } from '../shared/library.js';
-import { visibility } from './db.js';
+import { pendingSeriesCheck, visibility } from './db.js';
 import { urbanScene } from './topics.js';
 
 const visible = 'p.present=1 AND p.available=1';
@@ -75,7 +75,7 @@ export function libraryStatus(db) {
     )
     .all();
   const series = db.prepare(`SELECT count(*) seriesTotal,
-    count(*) FILTER (WHERE changed IS NULL) seriesPending FROM series_checks`).get();
+    count(*) FILTER (WHERE ${pendingSeriesCheck}) seriesPending FROM series_checks`).get();
   return { ...photos, ...vision, ...series, years, breakdown, sources };
 }
 

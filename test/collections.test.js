@@ -1,10 +1,23 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import sharp from 'sharp';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { openDatabase } from '../server/db.js';
 import { collections, details, listPhotos } from '../server/catalog.js';
 import { rebuildGroups } from '../server/groups.js';
 import { reviewSeries, seriesQueue } from '../server/series-review.js';
 import { analysisProgress } from '../frontend/progress.js';
+import { browseTopics } from '../server/topics.js';
+
+test('adult and infant portraits stay together despite a scale difference', () => {
+  const topic = (label) => JSON.parse(browseTopics('["portraits"]', label, false));
+  for (const caption of ['Мать держит на руках младенца', 'Молодой человек и младенец лежат'])
+    assert.deepEqual(topic(caption), ['together']);
+  assert.deepEqual(topic('Младенец держит игрушку'), ['portraits']);
+  assert.deepEqual(topic('Малыш на кровати'), ['portraits']);
+});
 
 function library(t) {
   const db = openDatabase(':memory:');
@@ -63,11 +76,14 @@ test('a pause nominates a pair, only a verified change splits the scene, and pic
   rebuildGroups(db);
   assert.deepEqual(read(), [[1,6,1]]);
   const queue = seriesQueue(db, '.');
-  assert.deepEqual({ ...queue.next() }, { first: 3, second: 4 });
+  assert.deepEqual({ ...queue.next() }, { first: 3, second: 4, changed: null });
   db.exec('UPDATE series_checks SET changed=0');
   rebuildGroups(db);
   assert.deepEqual(read(), [[1,6,1]]);
   db.exec('UPDATE series_checks SET changed=1');
+  rebuildGroups(db);
+  assert.deepEqual(read(), [[1,6,1]]);
+  db.exec('UPDATE series_checks SET changed=2');
   rebuildGroups(db);
   assert.deepEqual(read(), [[2,3,1],[1,3,1]]);
   rebuildGroups(db);
@@ -84,6 +100,33 @@ test('a pause nominates a pair, only a verified change splits the scene, and pic
   db.exec('UPDATE photos SET series_excluded=0 WHERE id=4');
   rebuildGroups(db);
   assert.equal(queue.next().second, 4);
+});
+
+test('a positive comparison survives restart and requires agreement with reversed frames', async (t) => {
+  const db = library(t);
+  const dir = await mkdtemp(join(tmpdir(), 'series-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  for (const [id, background] of [[1, 'red'], [2, 'blue']]) {
+    await sharp({ create: { width: 144, height: 160, channels: 3, background } })
+      .jpeg().toFile(join(dir, id + '-1-1.jpg'));
+  }
+  db.exec('INSERT INTO series_checks(first,second) VALUES(1,2)');
+  const signal = new AbortController().signal;
+  const compare = async (reverse, answer) => {
+    const queue = seriesQueue(db, dir);
+    return queue.compare(queue.next(), async (image) => {
+      const pixel = await sharp(Buffer.from(image, 'base64')).raw().toBuffer();
+      assert.ok(pixel[reverse ? 2 : 0] > 240);
+      return answer;
+    }, signal);
+  };
+  assert.equal(await compare(false, true), false);
+  assert.equal(await compare(true, false), false);
+  assert.equal(seriesQueue(db, dir).next(), undefined);
+  db.exec('UPDATE series_checks SET changed=NULL');
+  assert.equal(await compare(false, true), false);
+  assert.equal(await compare(true, true), true);
+  assert.equal(seriesQueue(db, dir).next(), undefined);
 });
 
 test('a new companion is checked even with one matching person, and private inputs are dropped', async (t) => {

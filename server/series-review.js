@@ -1,6 +1,6 @@
 import path from 'node:path';
 import sharp from 'sharp';
-import { previewKey, visibility } from './db.js';
+import { pendingSeriesCheck, previewKey, visibility } from './db.js';
 
 // A shared backdrop can dominate the scene embedding. Face clusters may
 // fragment on a turn of the head, so they only nominate pairs for review.
@@ -41,7 +41,7 @@ export function reviewSeries(db, bursts) {
       const check = old.get(id);
       old.delete(id);
       if (!check) pending.push([a.id, b.id]);
-      if (check?.changed === 1) {
+      if (check?.changed === 2) {
         if (i - start >= 2) series.push(burst.slice(start, i));
         start = i;
       }
@@ -58,11 +58,12 @@ export function reviewSeries(db, bursts) {
 }
 
 export function seriesQueue(db, previews) {
-  const next = db.prepare('SELECT first,second FROM series_checks WHERE changed IS NULL ORDER BY second DESC LIMIT 1');
+  const next = db.prepare(`SELECT first,second,changed FROM series_checks
+    WHERE ${pendingSeriesCheck} ORDER BY changed DESC,second DESC LIMIT 1`);
   const read = db.prepare(`SELECT id,size,modified FROM photos p
     WHERE id=? AND present AND available AND ${visibility}=0 AND media_state='ready'
       AND decision IS NOT 'discard' AND NOT series_excluded`);
-  const finish = db.prepare('UPDATE series_checks SET changed=? WHERE first=? AND second=? AND changed IS NULL');
+  const finish = db.prepare('UPDATE series_checks SET changed=? WHERE first=? AND second=? AND changed IS ?');
   const remove = db.prepare('DELETE FROM series_checks WHERE first=? AND second=?');
   const paths = ({ first, second }) => [first, second].map((id) => {
     const row = read.get(id);
@@ -73,15 +74,23 @@ export function seriesQueue(db, previews) {
     async compare(pair, verify, signal) {
       const files = paths(pair);
       const valid = () => paths(pair).every((file, i) => file && file === files[i]);
-      if (!valid()) return remove.run(pair.first, pair.second);
-      const image = await comparisonImage(files);
+      if (!valid()) {
+        remove.run(pair.first, pair.second);
+        return false;
+      }
+      // The model can misread a change in pose as a different outfit. Reverse
+      // only positive pairs. A disagreement preserves the original series.
+      const image = await comparisonImage(pair.changed === 1 ? files.toReversed() : files);
       signal.throwIfAborted();
       if (!valid()) return;
       const changed = await verify(image);
       signal.throwIfAborted();
-      if (valid()) finish.run(Number(changed), pair.first, pair.second);
+      if (!valid()) return false;
+      const votes = changed ? (pair.changed ?? 0) + 1 : 0;
+      const saved = finish.run(votes, pair.first, pair.second, pair.changed);
+      return votes === 2 && saved.changes === 1;
     },
-    skip: (pair) => finish.run(-1, pair.first, pair.second),
+    skip: (pair) => finish.run(-1, pair.first, pair.second, pair.changed),
   };
 }
 
