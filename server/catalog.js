@@ -235,7 +235,8 @@ export function details(db, id) {
   const row = db
     .prepare(
       `
-    SELECT ${selected},p.path,p.facts,p.lat,p.lon,p.media_error,p.analysis_error,p.analysis_model,p.series_excluded,${topics} AS topics,
+    SELECT ${selected},p.path,p.facts,p.lat,p.lon,p.media_error,p.analysis_error,p.analysis_model,p.series_excluded,
+      p.score AS visualScore,${topics} AS topics,
       (SELECT coalesce(custom_title,title) FROM groups WHERE kind='event' AND groups.id=p.event_id) AS event_title
     FROM photos p WHERE ${visible} AND p.id=?
   `,

@@ -93,18 +93,24 @@ test('recycling requires an explicit second decision and rejects content replace
     };
     await assert.rejects(reviewBatch(db, request, 0, simulate));
     await reviewBatch(db, { ...request, action: 'discard' }, 0, simulate);
+    const feedback = () => db.prepare('SELECT review_example FROM photos WHERE id=1').get().review_example;
+    assert.equal(feedback(), 'discard');
     item.decision = 'discard';
     await assert.rejects(reviewBatch(db, { ...request, confirm: '' }, 0, simulate));
     await assert.rejects(reviewBatch(db, request, 1, simulate));
     await writeFile(file, 'modified');
     await utimes(file, new Date(modified), new Date(modified));
     assert.equal((await reviewBatch(db, request, 0, simulate)).changed, 0);
+    assert.equal(feedback(), 'discard');
     assert.equal(calls, 0);
     await writeFile(file, 'original');
     await utimes(file, new Date(modified), new Date(modified));
     assert.equal((await reviewBatch(db, request, 0, simulate)).changed, 1);
+    assert.equal(feedback(), 'recycled');
     assert.equal(await readFile(file + '.staged', 'utf8'), 'original');
     assert.equal(listPhotos(db, { scope: 'discarded' }).count, 0);
+    db.exec('UPDATE photos SET present=1 WHERE id=1');
+    assert.equal(feedback(), null);
   } finally {
     db.close();
     await rm(folder, { recursive: true, force: true });

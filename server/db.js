@@ -131,10 +131,20 @@ export function openDatabase(file) {
     db.exec(
       "ALTER TABLE photos ADD COLUMN personal TEXT CHECK(personal IN ('default','keep','review'))",
     );
-  // Keep the unmodified visual assessment so clearing the prompt is immediate.
-  if (!columns.has('album_score'))
+  // Album ranking is separate from quality and never sets a review flag.
+  // Replacing a virtual column leaves the measured scores intact.
+  if (getSetting(db, 'albumRanking') !== '2') transaction(db, () => {
+    if (getSetting(db, 'albumRanking') === '2') return;
+    if (columns.has('album_score')) db.exec('ALTER TABLE photos DROP COLUMN album_score');
     db.exec(`ALTER TABLE photos ADD COLUMN album_score REAL GENERATED ALWAYS AS
-      (CASE WHEN personal='review' AND decision IS NULL AND favourite=0 THEN min(score,3.5) ELSE score END) VIRTUAL`);
+      (CASE WHEN personal='review' AND decision IS NULL AND favourite=0 THEN min(score,3.5)
+        WHEN kind='photo' AND coalesce(manual_private,private)=0
+          AND coalesce(manual_category,category) IN ('documents','screens')
+          AND favourite=0 AND decision IS NOT 'keep' AND personal IS NOT 'keep'
+          THEN min(score,6.5)
+        ELSE score END) VIRTUAL`);
+    setSetting(db, 'albumRanking', '2');
+  });
   if (!columns.has('for_review'))
     db.exec(`ALTER TABLE photos ADD COLUMN for_review INTEGER GENERATED ALWAYS AS
       (CASE personal WHEN 'review' THEN 1 WHEN 'keep' THEN 0 ELSE suggested END) VIRTUAL`);
@@ -148,6 +158,19 @@ export function openDatabase(file) {
   if (!columns.has('truncated'))
     db.exec('ALTER TABLE photos ADD COLUMN truncated INTEGER NOT NULL DEFAULT 0');
   if (!columns.has('copy_keeper')) db.exec('ALTER TABLE photos ADD COLUMN copy_keeper INTEGER');
+  // Only explicit individual choices are examples. A missing file does not
+  // imply rejection: confirmation is recorded by the successful recycle path.
+  if (!columns.has('review_example'))
+    db.exec('ALTER TABLE photos ADD COLUMN review_example TEXT');
+  db.exec(`CREATE INDEX IF NOT EXISTS by_review_example ON photos(review_example)
+      WHERE review_example IS NOT NULL;
+    CREATE TRIGGER IF NOT EXISTS clear_review_example
+    AFTER UPDATE OF size,modified,manual_private,private,present ON photos
+    WHEN NEW.review_example IS NOT NULL AND (
+      OLD.size != NEW.size OR OLD.modified != NEW.modified OR
+      coalesce(NEW.manual_private,NEW.private,-1) != 0 OR
+      (NEW.present=1 AND NEW.review_example='recycled'))
+    BEGIN UPDATE photos SET review_example=NULL WHERE id=NEW.id; END`);
   db.exec(`CREATE TRIGGER IF NOT EXISTS clear_copy_keeper AFTER UPDATE OF decision ON photos
     WHEN NEW.copy_keeper IS NOT NULL AND NEW.decision IS NOT 'discard'
     BEGIN UPDATE photos SET copy_keeper=NULL WHERE id=NEW.id; END`);

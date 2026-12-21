@@ -118,6 +118,8 @@ function swipe(e) {
 const entry = computed(() => detail.value || props.photo);
 const playable = computed(() => entry.value.kind === 'video');
 function describeIssue(issue) {
+  if (issue === 'blur' && entry.value.facts?.portrait?.motionCap)
+    return 'Возможен локальный смаз';
   const moments = entry.value.facts?.lensCheck?.blockedAt;
   if (issue === 'obstruction' && moments?.length) {
     const times = moments.map((t) => t.toLocaleString('ru', { maximumFractionDigits: 1 }) + ' с');
@@ -349,6 +351,13 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
         >
           Оценка для альбома учитывает личный промпт.
         </p>
+        <p v-else-if="entry.visualScore > entry.score" class="modal-note">
+          Техническая оценка — {{ score(entry.visualScore) }}. У документов и снимков экрана
+          ниже приоритет в альбоме. «Оставить» или добавление в избранное снимет ограничение.
+        </p>
+        <p v-else-if="entry.facts?.portrait?.motionCap" class="modal-note">
+          Смаз главного объекта не подтвердился.
+        </p>
         <p v-else-if="entry.facts?.portrait" class="modal-note">
           {{
             portraitNotes[entry.facts.portrait.source] ??
@@ -464,7 +473,7 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
             v-if="
               !review &&
               entry.decision !== 'discard' &&
-              (entry.suggested || entry.duplicate_of || entry.decision)
+              (entry.suggested || entry.duplicate_of || entry.decision || entry.visualScore > entry.score)
             "
             class="subtle-button"
             :disabled="locked"

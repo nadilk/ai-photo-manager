@@ -18,13 +18,15 @@ export function lastReview(db, access) {
 // Call in a write transaction. A batch of decisions always forms one undo step.
 // No paths, names or thumbnails are retained here.
 export function applyDecisions(db, access, action, changes) {
-  const update = db.prepare('UPDATE photos SET decision=?,copy_keeper=? WHERE id=?');
+  const update = db.prepare('UPDATE photos SET decision=?,copy_keeper=?,review_example=? WHERE id=?');
+  const individual = !access && changes.length === 1 && ['keep', 'discard'].includes(action);
   const snapshot = [];
   for (const { photo, decision, keeper = null } of changes) {
     if (photo.decision === decision) continue;
     const { id, size, modified, decision: before, copy_keeper: previousKeeper } = photo;
-    update.run(decision, keeper, id);
-    snapshot.push({ id, size, modified, before, previousKeeper, after: decision });
+    const example = individual && photo.duplicate_of == null ? decision : null;
+    update.run(decision, keeper, example, id);
+    snapshot.push({ id, size, modified, before, previousKeeper, after: decision, example: photo.review_example });
   }
   if (snapshot.length) {
     db.prepare('INSERT INTO review_history(access,action,changes) VALUES(?,?,?)').run(
@@ -55,8 +57,8 @@ export function undoDecision(db, access, id, busy) {
     db.prepare('DELETE FROM review_history WHERE id=?').run(id);
     // Drop a stale step rather than partially reversing it or trapping the user behind it.
     if (!changes.every((c) => valid.get(c.id, c.size, c.modified, c.after, access))) return null;
-    const restore = db.prepare('UPDATE photos SET decision=?,copy_keeper=? WHERE id=?');
-    for (const c of changes) restore.run(c.before, c.previousKeeper, c.id);
+    const restore = db.prepare('UPDATE photos SET decision=?,copy_keeper=?,review_example=? WHERE id=?');
+    for (const c of changes) restore.run(c.before, c.previousKeeper, c.example ?? null, c.id);
     return { changed: changes.length, focus: changes[0].id, undo: lastReview(db, access) };
   });
   if (!outcome) conflict('Файлы изменились. Отменить это решение целиком уже нельзя.');

@@ -369,6 +369,10 @@ app.patch('/api/photos/:id', (req, res) => {
     values.push(typeof value === 'boolean' ? Number(value) : value);
   }
   if (!updates.length) throw invalid('Укажите изменение.');
+  if (Object.hasOwn(edits, 'decision')) {
+    updates.push('review_example=?');
+    values.push(photo.visibility === 0 && !photo.duplicate_of ? edits.decision : null);
+  }
   if (edits.manual_private && photo.visibility !== 1 && photo.facts) {
     const revised = privateAssessment(photo.facts, photo);
     if (revised && !photo.facts.issues?.includes('truncated')) {

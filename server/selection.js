@@ -42,6 +42,66 @@ export function temporaryPurpose(purpose) {
 const valuableScreen =
   /(?:^|[^а-яё])чат[а-яё]*|переписк|мессенджер|сообщени|редактор[а-яё]* кода|квитанци|кассовый чек|банк|плат[её]ж|договор|презентаци|урок|инструкци/iu;
 
+// Positive evidence of an activity or a keepsake. Merely mentioning a
+// person, an item of clothing or a body part is deliberately insufficient.
+const activity = /(?:реб[её]нок|малыш|девочк[аи]|мальчик|дети).{0,48}(?:рису[ею]т|игра[ею]т|леп[ия]т|танцу[ею]т|обнима|сме[ею]т)|держит на руках (?:младен|реб[её]н|малыш)|вручение подар|задува[ею]т свеч/iu;
+const keepsake = /(?:^|[^а-яё])(?:букет|открытк|подарок|подарочн|граффити|маникюр|вышитым именем|ручная работа|детск[а-яё]+ рисунк|кольц[оа] на .{0,16}пальце|кольцом на .{0,16}пальце|экспонат|коллекция|образец минерала)/iu;
+const practical = /ценник|этикетк|штрихкод|поврежд|поломк|царапин|измерени|инструкци|показани|экран компьютер/iu;
+
+export function needsDetailCheck(photo, facts) {
+  const { purpose, original } = facts.selection ?? {};
+  if (
+    (photo.manual_private ?? photo.private) !== 0 || photo.truncated || facts.detailCheck ||
+    !Number.isFinite(original?.score) || original.suggested !== 0 || facts.portrait ||
+    photo.kind !== 'photo' || !['fragment', 'inspection'].includes(purpose) ||
+    !photo.label || practical.test(photo.label) || facts.topicChecks?.productDetail === 'detail' ||
+    facts.topicChecks?.surface === 'fragment' ||
+    !(facts.scores?.sharpness >= 5 && facts.scores.lighting >= 4) ||
+    facts.issues?.some((issue) => issue !== 'framing')
+  ) return false;
+  return activity.test(photo.label) || (purpose === 'fragment' &&
+    (keepsake.test(photo.label) || /детск[а-яё]+ (?:ножки|ручки)|рук[аи] .{0,20}на (?:руке|ноге|плече)/iu.test(photo.label)));
+}
+
+export function needsFaceCropCheck(photo, facts) {
+  return photo.kind === 'photo' && (photo.manual_private ?? photo.private) === 0 &&
+    photo.category === 'portraits' && facts.pose === 'not_posed' && !photo.truncated &&
+    !facts.faceCrop && !photo.suggested && facts.selection?.purpose === 'memory' &&
+    /крупный план|близкий план|лиц[ао]|улыбается в камер/iu.test(photo.label);
+}
+
+export function temporaryFood(photo, facts) {
+  return photo.kind === 'photo' && photo.category === 'food' &&
+    /остатк[иа] (?:ед|пищ)|недоеден/iu.test(photo.label) &&
+    !facts.event && facts.pose === 'not_posed' && facts.issues?.includes('framing') &&
+    facts.scores?.composition <= 5;
+}
+
+// Captions can invent an activity just outside the frame. Require a second
+// look at the larger image, without feeding it the prior description.
+export async function reviewDetail(photo, result, check) {
+  const facts = JSON.parse(result.facts);
+  const row = { ...photo, ...result };
+  if (needsFaceCropCheck(row, facts)) {
+    facts.faceCrop = await check('faceCrop');
+    if (facts.faceCrop === 'inspection') facts.selection.purpose = 'inspection';
+    return applyPurposeLimit(result, facts);
+  }
+  if (!needsDetailCheck(row, facts)) return result;
+  const answer = await check('intentionalDetail');
+  facts.detailCheck = answer;
+  const { selection } = facts;
+  // A weakly composed crop needs a particularly good moment or a
+  // well-resolved detail. Otherwise retain the original suggestion.
+  const composed = facts.scores.composition >= 6;
+  if ((answer === 'activity' && (composed || facts.scores.moment >= 7)) ||
+      (answer === 'keepsake' && (composed || photo.focus >= 200))) {
+    selection.purpose = 'memory';
+    result = { ...result, score: selection.original.score, suggested: 0 };
+  }
+  return { ...result, facts: JSON.stringify(facts) };
+}
+
 export function resolvePurpose(photo, observed, facts = {}) {
   if (photo.kind === 'video') {
     // The first two classifiers may disagree about a small moving subject.
@@ -134,6 +194,8 @@ export function applySelection(photo, observation, model, verification = null) {
   const isPrivate = Number(privacy !== 'public');
   if (photo.manual_private ?? isPrivate)
     return { private: isPrivate, ...privateAssessment({ ...facts, privacy, selection }, photo) };
+  if (purpose === 'memory' && (temporaryFood(photo, facts) || facts.faceCrop === 'inspection'))
+    selection.purpose = 'inspection';
   return applyPurposeLimit(
     {
       private: isPrivate,

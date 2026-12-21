@@ -22,6 +22,7 @@ import {
   needsAttireCheck,
   needsPurposeCheck,
   needsFramingCheck,
+  reviewDetail,
   reviewScreenClip,
   temporaryPurpose,
 } from './selection.js';
@@ -677,6 +678,7 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
           const samples = await loadImages();
           return withRetry(() => modelService.checkTopic(name, samples, signal, topic), signal);
         };
+        lit = await reviewDetail(photo, lit, checkScene);
         lit = await reviewBacklight(
           photo,
           lit,

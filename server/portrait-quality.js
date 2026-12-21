@@ -193,27 +193,86 @@ function usableMemory(p, facts, inSeries) {
   );
 }
 
+// A blur tag alone is ambiguous. Use the unmodified subject scores and
+// independent checks. Global edge energy cannot overrule a soft main face.
+function readableSubject(p, facts, faces, preference) {
+  const { originalScores: scores, originalSuggested } = facts.portrait;
+  if (
+    p.kind !== 'photo' || p.visible !== 0 || p.truncated || originalSuggested !== 0 ||
+    !['not_posed', 'clear'].includes(facts.pose) ||
+    !facts.issues?.includes('blur') || facts.issues.some((k) => !['blur', 'noise'].includes(k)) ||
+    !(scores?.sharpness >= 6 && scores.lighting >= 5 && scores.composition >= 5) ||
+    preference === 'strict' ||
+    [facts.faceMotionCheck, facts.petMotionCheck, facts.animalMotionCheck, facts.sharedMotionCheck]
+      .some((check) => check?.answer === 'soft')
+  ) return false;
+  const prominent = faces.filter((f) => f.w * f.h >= 0.03);
+  if (prominent.length) {
+    if (!['portraits', 'together', 'celebrations', 'everyday'].includes(p.category) ||
+        prominent.some((f) => f.eye_opening === 0 || f.eye_detail < 60 || f.acutance < 0.4) ||
+        (prominent.length >= 3 && scores.lighting <= 5))
+      return false;
+    return prominent.some((f) => f.eye_detail >= 100 && f.acutance >= 0.5) &&
+      scores.composition >= 6 && scores.moment >= 6;
+  }
+  if (p.category === 'concerts') return facts.stageCheck?.answer === 'lit';
+  if (p.category === 'animals')
+    return scores.moment >= 6 && p.focus >= 200 && !/спиной к камере|лотк[аеу]/iu.test(p.label);
+  if (p.category === 'portraits' && facts.extraTopics?.includes('animals'))
+    return scores.sharpness >= 7 && scores.composition >= 6 && p.focus >= 600;
+  if (['outdoors', 'travel'].includes(p.category) && !mentionsPeople(p.label))
+    return p.focus >= 600 && scores.composition >= 6 &&
+      (scores.moment >= 5 || p.focus >= 2000) &&
+      (scores.lighting >= 6 || preference === 'lenient') &&
+      !/светофор|в пробке|затор на дороге/iu.test(p.label);
+  return false;
+}
+
+// One vote per shooting day and topic. Conflicting days abstain. Only
+// isolated blur on a memory can inform another borderline blur decision.
+export function motionPreferences(db) {
+  const rows = db.prepare(`WITH days AS (
+    SELECT p.category, substr(p.taken,1,10) AS day, min(p.review_example) AS vote
+    FROM photos p WHERE p.review_example IN ('keep','recycled') AND p.kind='photo'
+      AND ((p.review_example='keep' AND p.decision='keep' AND p.present)
+        OR (p.review_example='recycled' AND NOT p.present))
+      AND ${visibility}=0 AND p.taken IS NOT NULL AND p.duplicate_of IS NULL AND NOT p.truncated
+      AND p.personal IS NOT 'review' AND p.personal IS NOT 'keep'
+      AND json_extract(p.facts,'$.selection.purpose')='memory'
+      AND json_extract(p.facts,'$.portrait.source')='model'
+      AND json_extract(p.facts,'$.portrait.originalScores.sharpness')>=6
+      AND json_array_length(p.facts,'$.issues')=1 AND json_extract(p.facts,'$.issues[0]')='blur'
+    GROUP BY p.category,day HAVING min(p.review_example)=max(p.review_example))
+    SELECT category,avg(vote='keep') AS kept FROM days GROUP BY category HAVING count(*)>=8`).all();
+  const preferences = new Map();
+  for (const { category, kept } of rows) {
+    if (kept <= 0.2) preferences.set(category, 'strict');
+    if (kept >= 0.8) preferences.set(category, 'lenient');
+  }
+  return preferences;
+}
+
 // Selection stores the pre-grouping assessment. Preserve it so a new
 // alternative or a later face measurement can restore the exact penalty.
-function updateMotionWarning(p, facts, standalone) {
+function updateMotionWarning(p, facts, standalone, faces, confirmed, preference) {
   const portrait = facts.portrait;
   const scores = portrait.originalScores;
   if (facts.selection?.purpose !== 'memory') return false;
-  const warning = Boolean(
+  const candid =
     standalone &&
-      facts.pose === 'not_posed' &&
-      facts.issues?.length === 1 &&
-      facts.issues[0] === 'blur' &&
-      scores?.moment >= 8 &&
-      scores.composition >= 6 &&
-      scores.lighting >= 5 &&
-      ['portraits', 'together', 'celebrations', 'travel', 'everyday', 'outdoors'].includes(p.category) &&
-      mentionsPeople(p.label),
-  );
+    facts.pose === 'not_posed' &&
+    facts.issues?.length === 1 &&
+    facts.issues[0] === 'blur' &&
+    scores?.moment >= 8 &&
+    scores.composition >= 6 &&
+    scores.lighting >= 5 &&
+    ['portraits', 'together', 'celebrations', 'travel', 'everyday', 'outdoors'].includes(p.category) &&
+    mentionsPeople(p.label);
+  const warning = !confirmed && Boolean(candid || readableSubject(p, facts, faces, preference));
   if (warning === Boolean(portrait.motionCap)) return false;
   if (warning) {
     portrait.motionCap = { score: p.score, scores: facts.scores, suggested: p.suggested };
-    p.score = portrait.originalScore;
+    p.score = candid ? portrait.originalScore : Math.min(7, portrait.originalScore);
     p.suggested = portrait.originalSuggested;
     facts.scores = scores;
   } else {
@@ -227,6 +286,7 @@ function updateMotionWarning(p, facts, standalone) {
 }
 
 export function checkSeriesFocus(db, series, photos) {
+  const preferences = motionPreferences(db);
   const faces = Map.groupBy(
     db
       .prepare(
@@ -282,7 +342,7 @@ export function checkSeriesFocus(db, series, photos) {
         facts.issues.push('eyes');
         p.facts = JSON.stringify(facts);
       }
-      updateMotionWarning(p, facts, standalone && !direct);
+      updateMotionWarning(p, facts, standalone, detected, direct || soft.has(p.id), preferences.get(p.category));
       if (p.facts !== before) edits.push({ id: p.id, before, row: p });
       continue;
     }

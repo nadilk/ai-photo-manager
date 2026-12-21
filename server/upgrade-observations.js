@@ -1,6 +1,14 @@
 import { getSetting, setSetting, transaction } from './db.js';
 import { topicsFor } from './topics.js';
-import { applySelection, needsFramingCheck, privateAssessment, resolvePurpose } from './selection.js';
+import {
+  applySelection,
+  needsDetailCheck,
+  needsFaceCropCheck,
+  needsFramingCheck,
+  privateAssessment,
+  resolvePurpose,
+  temporaryFood,
+} from './selection.js';
 import { modelResult } from './model.js';
 import { refreshTopics } from './topic-review.js';
 import { revisitReadouts } from './personal.js';
@@ -37,23 +45,50 @@ function replayPortrait(row, facts, selection) {
 export function upgradeObservations(db) {
   const key = 'catalogRules';
   const version = getSetting(db, key);
-  if (Number(version) >= 37) return;
+  if (Number(version) >= 38) return;
   if (!version || Number(version) < 2) upgradeSelection(db, version);
   transaction(db, () => {
     if (Number(version) < 35) upgradeCatalog(db, Number(version));
-    const save = db.prepare('UPDATE photos SET score=?,suggested=?,facts=? WHERE id=?');
-    const rows = db.prepare(`SELECT id,kind,label,facts FROM photos
+    if (Number(version) < 37) restorePrivateScores(db);
+    queueDetails(db);
+    setSetting(db, key, '38');
+  });
+}
+
+function queueDetails(db) {
+  const rows = db.prepare(`SELECT id,kind,label,category,facts,private,manual_private,suggested FROM photos
+    WHERE kind='photo' AND private=0 AND manual_private IS NULL AND NOT truncated
+    AND analysis_state='ready' AND decision IS NULL AND NOT favourite
+    AND present AND available AND duplicate_of IS NULL AND coalesce(personal,'default')='default'
+    AND ((suggested AND json_extract(facts,'$.selection.purpose') IN ('fragment','inspection'))
+      OR (NOT suggested AND category IN ('portraits','food')
+        AND json_extract(facts,'$.selection.purpose')='memory'))`);
+  const update = db.prepare('UPDATE photos SET score=?,suggested=?,facts=? WHERE id=?');
+  const queue = db.prepare(`UPDATE photos SET analysis_state='retry',
+    facts=json_set(facts,'$.pendingTopics',1) WHERE id=?`);
+  for (const row of rows.all()) {
+    const facts = JSON.parse(row.facts);
+    if (needsDetailCheck(row, facts) || needsFaceCropCheck(row, facts)) queue.run(row.id);
+    else if (temporaryFood(row, facts) && facts.selection.original && !facts.portrait) {
+      const s = facts.selection;
+      const result = applySelection(row, s, s.model, s.verification);
+      update.run(result.score, result.suggested, result.facts, row.id);
+    }
+  }
+}
+
+function restorePrivateScores(db) {
+  const save = db.prepare('UPDATE photos SET score=?,suggested=?,facts=? WHERE id=?');
+  const rows = db.prepare(`SELECT id,kind,label,facts FROM photos
       WHERE coalesce(manual_private,private)=1 AND NOT truncated
       AND analysis_state IN ('ready','retry') AND facts IS NOT NULL
       AND ((suggested AND decision IS NULL AND personal IS NOT 'review' AND personal IS NOT 'keep')
         OR json_extract(facts,'$.selection.purpose') IN ('fragment','inspection')
         OR json_extract(facts,'$.selection.observedPurpose')='fragment')`);
-    for (const row of rows.all()) {
-      const result = privateAssessment(JSON.parse(row.facts), row);
-      if (result) save.run(result.score, result.suggested, result.facts, row.id);
-    }
-    setSetting(db, key, '37');
-  });
+  for (const row of rows.all()) {
+    const result = privateAssessment(JSON.parse(row.facts), row);
+    if (result) save.run(result.score, result.suggested, result.facts, row.id);
+  }
 }
 
 function upgradeCatalog(db, version) {
