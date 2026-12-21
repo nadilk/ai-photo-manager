@@ -62,6 +62,15 @@ const companion =
 function together(label) {
   if (gathering.test(label)) return true;
   if (pluralPeople.test(label) && sharedActivity.test(label)) return true;
+  // A workshop is a shared activity even when everyone works on a
+  // separate canvas. An illustration of a group is not a workshop.
+  if (
+    pluralPeople.test(label) &&
+    /(?:^|\s)(?:рисуют|лепят|раскрашивают|пишут картины)\s/iu.test(label) &&
+    /студи[ия]|заняти|мастер-класс|мастерско|мольберт|холст/iu.test(label) &&
+    !/картин[ае] изображен|нарисован|иллюстраци|на экран/iu.test(label)
+  )
+    return true;
   // Captions can place the second person behind or next to the first.
   // Each side still needs a human subject, not a car, pet or reflection.
   const parts = label.split(/\s+(?:и|(?:рядом с|за|перед) н(?:им|ей)|позади н(?:его|е[её]))\s+/iu);
@@ -132,6 +141,9 @@ export function parkedVehicleCandidate(label) {
 }
 
 export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
+  if (checks.editor === 'editor') return ['screens'];
+  if (checks.article === 'article') return ['documents'];
+  if (checks.painting === 'painting') return ['travel'];
   if (checks.textCard === 'card') return ['screens'];
   if (checks.equipmentPortrait === 'portrait' || checks.standingPortrait === 'portrait')
     return ['portraits'];

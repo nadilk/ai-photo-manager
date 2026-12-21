@@ -2,6 +2,28 @@ import sharp from 'sharp';
 import path from 'node:path';
 import { previewKey, visibility } from './db.js';
 
+// Padding lets the detector locate a face extending outside the frame.
+// Work on the thumbnail only. A camera orientation alone is never a defect.
+export async function invertedCloseUp(thumbnail, detect, signal) {
+  const padding = 120;
+  const image = await sharp(thumbnail)
+    .rotate(180)
+    .resize(400, 400, { fit: 'contain' })
+    .extend({ top: padding, bottom: padding, left: padding, right: padding, background: '#888' })
+    .jpeg()
+    .toBuffer();
+  signal.throwIfAborted();
+  const faces = await detect(image);
+  if (faces.length !== 1) return false;
+  const [{ x, y, w, h }] = faces;
+  const edge = padding / 640;
+  return (
+    w * h >= 0.25 &&
+    Math.abs(x - 0.5) < 0.2 &&
+    (y - h / 2 < edge - 0.04 || y + h / 2 > 1 - edge + 0.04)
+  );
+}
+
 // Normalize the scale before measuring the central face, away from hair and clothing.
 export async function eyeDetail(file, face) {
   const image = sharp(file);
@@ -111,9 +133,10 @@ export function adjustPortrait(photo, issues, source) {
   if (source === 'model' && sceneBlurWarning(facts, facts.scores)) return photo;
   const eyes = issues.includes('eyes'),
     blur = issues.includes('blur');
-  if (!eyes && !blur && source !== 'framing') return photo;
+  const framing = source === 'framing' || source === 'inverted';
+  if (!eyes && !blur && !framing) return photo;
   const scores = { ...facts.scores };
-  if (source === 'framing') scores.composition = Math.min(scores.composition, 3);
+  if (framing) scores.composition = Math.min(scores.composition, 3);
   if (eyes) scores.moment = Math.min(scores.moment, 3);
   if (blur) scores.sharpness = Math.min(scores.sharpness, 3);
   const score = Math.min(photo.score, eyes && blur ? 3.5 : 4.5);

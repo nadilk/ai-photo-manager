@@ -17,6 +17,15 @@ import { applySelection, needsScreenCheck } from './selection.js';
 import { needsDarkCheck, needsLensCheck } from './video-quality.js';
 import { needsEyeCheck, faceBoxes } from './group-eyes.js';
 import { needsWorkoutCheck, weighingScale } from './instruments.js';
+import { adjustPortrait } from './portrait-quality.js';
+
+// These checks concern the medium. Stop checking the people depicted
+// inside a confirmed graphic, article or painting.
+const mediaLabels = {
+  editor: 'Снимок экрана с редактором фотографии',
+  article: 'Публикация с фотографией',
+  painting: 'Портрет в раме',
+};
 
 // Use face geometry only. A solo portrait needs a sustained, central
 // close-up. Group evidence requires simultaneous foreground faces.
@@ -81,7 +90,11 @@ function observation(row, facts) {
   const [primary, ...extras] = facts.observedTopics ?? [row.category, ...(facts.extraTopics ?? [])];
   const pose = row.kind === 'video' ? 'not_posed' : facts.pose;
   const topics = topicsFor(primary, row.label, extras, pose, facts.topicChecks);
-  if (facts.topicChecks?.textCard === 'card' || facts.topicChecks?.mobile === 'mobile')
+  if (
+    facts.topicChecks?.textCard === 'card' ||
+    facts.topicChecks?.mobile === 'mobile' ||
+    Object.keys(mediaLabels).some((key) => facts.topicChecks?.[key] === key)
+  )
     return { primary, extras, pose, topics, pending: [] };
   const isPublic = (row.manual_private ?? row.private) === 0;
   const posedEvent =
@@ -98,15 +111,56 @@ function observation(row, facts) {
     !['screens', 'documents'].includes(topics[0])
   ) {
     // A physical card may just be underneath the actual subject.
-    const greeting = /^(?:поздравительная открытка|открытка с (?:надписью|поздравлени))/iu.test(
-      row.label,
-    );
+    const greeting =
+      /^(?:поздравительная открытка|открытка с (?:надписью|поздравлени)|поздравление с )/iu.test(
+        row.label,
+      );
     const group = topics.includes('together') && row.width > 0 && row.width <= 1080;
     const tall = group && row.height >= row.width * 1.7 && pose === 'not_posed';
     const small = group && row.height > 0 && row.height <= 1080;
     if (greeting || (small && pose === 'clear') || ((small || tall) && facts.scores?.moment <= 6))
       pending.unshift('textCard');
     else if (tall && !facts.topicChecks?.mobile) pending.unshift('mobile');
+    // A full-screen editor hides the system status bar.
+    if (
+      tall &&
+      topics.includes('portraits') &&
+      !facts.topicChecks?.editor &&
+      (!facts.topicChecks?.mobile || facts.topicChecks.mobile === 'other')
+    )
+      pending.push('editor');
+  }
+  if (
+    isPublic &&
+    row.kind === 'photo' &&
+    topics.includes('portraits') &&
+    !topics.includes('together')
+  ) {
+    if (
+      extras.includes('documents') &&
+      !facts.topicChecks?.article &&
+      row.width > 0 &&
+      row.width <= 1080 &&
+      row.height <= 1600
+    )
+      pending.unshift('article');
+    if (
+      topics.includes('travel') &&
+      !facts.topicChecks?.painting &&
+      /^портрет /iu.test(row.label) &&
+      ((row.width > 0 && Math.max(row.width, row.height) <= 1600) ||
+        /нимб|историческ|в раме|полотно|живопис|в музее/iu.test(row.label))
+    )
+      pending.unshift('painting');
+    if (
+      topics[0] === 'portraits' &&
+      pose === 'clear' &&
+      !facts.topicChecks?.inverted &&
+      !facts.portrait &&
+      facts.issues?.includes('framing') &&
+      facts.scores?.composition <= 5
+    )
+      pending.push('inverted');
   }
   if (
     isPublic &&
@@ -361,6 +415,7 @@ export async function refineTopics(row, check) {
     if (topic === 'wildlife' && facts.topicChecks.animals !== 'none') continue;
     const answer = await check(topic);
     facts.topicChecks[topic] = answer;
+    if (Object.hasOwn(mediaLabels, topic) && answer === topic) break;
     if ((topic === 'textCard' && answer === 'card') || (topic === 'mobile' && answer === 'mobile'))
       break;
     if (topic === 'wildlife') {
@@ -395,7 +450,11 @@ export async function refineTopics(row, check) {
     label = 'Средство для уборки или мытья посуды';
   }
   const result = { ...row, label, category };
-  if (facts.topicChecks.mobile === 'mobile' && primary !== 'documents') {
+  const medium = Object.keys(mediaLabels).find((key) => facts.topicChecks[key] === key);
+  if (medium) {
+    facts.observedLabel ??= label;
+    result.label = mediaLabels[medium];
+  } else if (facts.topicChecks.mobile === 'mobile' && primary !== 'documents') {
     facts.observedLabel ??= label;
     result.label = 'Снимок экрана телефона';
   } else if (facts.topicChecks.textCard === 'card') {
@@ -404,6 +463,8 @@ export async function refineTopics(row, check) {
   }
   reviewScreenPortrait(result, facts);
   result.facts = JSON.stringify(facts);
+  if (facts.topicChecks.inverted === 'inverted' && !facts.portrait && category === 'portraits')
+    return adjustPortrait(result, [], 'inverted');
   // A fresh analysis runs selection after this pass. Replay the same
   // policy on cached observations without replacing a stronger penalty.
   const selection = facts.selection;

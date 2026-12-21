@@ -29,6 +29,7 @@ import { commitTopicReview, refineTopics, standingFace, videoGroup } from './top
 import { possibleTaskbar, reviewBacklight, reviewGlare, reviewMotion } from './photo-quality.js';
 import { reviewDarkClip, reviewLens } from './video-quality.js';
 import { faceBoxes, photoBoxes, groupCrops, reviewEyes } from './group-eyes.js';
+import { invertedCloseUp } from './portrait-quality.js';
 import { soloCrops } from './eye-shape.js';
 import { preferenceQueue } from './personal.js';
 import { nameStories, storiesFor } from './stories.js';
@@ -608,9 +609,14 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
       manual_private: photo.manual_private,
     },
     async (topic) => {
-      if (topic === 'standingPortrait') {
+      if (topic === 'standingPortrait' || topic === 'inverted') {
         try {
-          if (!standingFace(await getBoxes())) return 'scene';
+          if (topic === 'standingPortrait' && !standingFace(await getBoxes())) return 'scene';
+          if (
+            topic === 'inverted' &&
+            !(await invertedCloseUp(thumb ?? thumbnail, await getFaceDetector(), signal))
+          )
+            return 'normal';
         } catch (error) {
           signal.throwIfAborted();
           console.warn('Проверка портрета', photo.id, error.code);
