@@ -336,6 +336,8 @@ app.patch('/api/photos/:id', (req, res) => {
   const values = [];
   const fields = {
     favourite: (value) => typeof value === 'boolean',
+    series_excluded: (value) =>
+      photo.kind === 'photo' && photo.visibility === 0 && typeof value === 'boolean',
     manual_private: (value) => value === null || typeof value === 'boolean',
     manual_category: (value) =>
       value === null || (typeof value === 'string' && Object.hasOwn(categories, value)),
@@ -348,6 +350,7 @@ app.patch('/api/photos/:id', (req, res) => {
     values.push(typeof value === 'boolean' ? Number(value) : value);
   }
   if (!updates.length) throw invalid('Укажите изменение.');
+  if (edits.series_excluded) updates.push('series_id=NULL', 'series_pick=0');
   db.prepare(`UPDATE photos SET ${updates.join(',')} WHERE id=?`).run(...values, id);
   worker.postMessage({ type: 'groups' });
   announce();

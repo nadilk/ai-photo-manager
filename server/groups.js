@@ -1,3 +1,4 @@
+import { reviewSeries } from './series-review.js';
 import { distance } from './geography.js';
 import { transaction, visibility } from './db.js';
 import { topicsFor, completeAnimalSequence } from './topics.js';
@@ -120,6 +121,7 @@ export function partition(photos) {
     if (
       photo.kind === 'photo' &&
       photo.signature &&
+      !photo.series_excluded &&
       photo.decision !== 'discard' &&
       !photo.duplicate_of &&
       (photo.visible ?? 0) === 0
@@ -196,7 +198,7 @@ export function rebuildGroups(db) {
     .prepare(
       `
     SELECT p.id, p.kind, p.digest, p.signature, p.width, p.height, p.taken, p.taken_ms, p.truncated,
-      p.lat, p.lon, p.city, p.country, p.series_id, p.event_id,
+      p.lat, p.lon, p.city, p.country, p.series_id, p.event_id, p.series_excluded,
       p.facts,p.label,p.category,p.manual_category,p.topics AS oldTopics,
       CASE WHEN p.category='together' THEN EXISTS (
         SELECT 1 FROM faces f WHERE f.photo=p.id AND f.w*f.h>=0.06
@@ -232,6 +234,8 @@ export function rebuildGroups(db) {
     }
   }
   const grouped = partition(photos);
+  const checked = reviewSeries(db, grouped.series);
+  grouped.series = checked.series;
   const saveFocus = checkSeriesFocus(db, grouped.series, photos);
   const picks = new Map();
   for (const series of grouped.series) {
@@ -245,6 +249,7 @@ export function rebuildGroups(db) {
   }
   const changed = [];
   transaction(db, () => {
+    checked.save();
     saveFocus();
     const save = db.prepare(`
       INSERT INTO groups(kind, id, title) VALUES (?, ?, ?)

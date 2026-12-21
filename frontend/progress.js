@@ -1,4 +1,13 @@
 export function analysisProgress(s) {
+  if (s.seriesPending && (s.comparing || (!s.queued && !s.personalPending && !s.toPrepare))) {
+    const total = s.seriesTotal;
+    const done = total - s.seriesPending;
+    const label = s.paused ? 'На паузе' : s.issue ? 'Анализ остановлен' : 'Проверка серий';
+    return {
+      label, done, total, left: s.seriesPending,
+      percent: Math.floor(100 * done / total), eta: '', comparing: true,
+    };
+  }
   const done = s.analyzed || 0;
   const total = Math.max(done, (s.total || 0) - (s.errors || 0) - (s.offline || 0));
   const left = total - done;

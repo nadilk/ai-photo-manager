@@ -1,6 +1,6 @@
 export const categories = {
-  together: 'Вместе',
-  portraits: 'Портреты и селфи',
+  together: 'Пары и группы',
+  portraits: 'Одиночные портреты',
   travel: 'Города и достопримечательности',
   celebrations: 'Праздники',
   concerts: 'Концерты и выступления',

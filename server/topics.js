@@ -33,6 +33,41 @@ const residential =
   /(?:^|\s)(?:у дома|возле дома|во дворе дома|на даче|(?:частн|дачн)(?:ый дом|ого дома|ом доме))(?![-а-яё])/iu;
 const landmark =
   /музе[йяеюи]|памятник|достопримечательност|историческ|дворе?ц|храм|собор|замок|замк[аеу]|крепост/iu;
+const builtScene = /(?:^|[^а-яё])(?:мост(?:а|у|ом|ы|ов|е)?|набережн[а-яё]+|жилые дома|крыши домов|авеню|проспект|аквапарк|площад[ьи]|мечеть|церков[ьи]|колокольн[а-яё]+)(?![а-яё])/iu;
+
+export function urbanScene(label) {
+  return cityView.test(label) || landmark.test(label) || builtScene.test(label);
+}
+
+// Model tags are independent evidence for quality checks. For browsing, choose
+// one people composition and one setting, preserving unrelated subjects.
+export function browseTopics(raw, label, paired) {
+  if (!raw || (!raw.includes('"portraits"') && !raw.includes('"travel"'))) return raw;
+  const tags = JSON.parse(raw);
+  let setting;
+  if (tags.includes('travel') && tags.includes('outdoors')) {
+    const caption = label ?? '';
+    const [subject] = caption.split(/ на фоне | вдали | на заднем плане /iu);
+    const city = urbanScene(subject);
+    const nature = landscape.test(subject);
+    setting = city !== nature ? (city ? 'travel' : 'outdoors')
+      : landmark.test(subject) ? 'travel'
+      : tags.find((tag) => tag === 'travel' || tag === 'outdoors');
+  }
+  const group = tags.includes('together') || (
+    tags.includes('portraits') &&
+    !/коллаж|отражени|плакат|постер|портретн[а-яё]* фото|две фотографии|на заднем плане|на экране/iu.test(label) &&
+    (paired || /(?:двое|трое|четверо|два|двух|три|четыре) (?:друз[а-яё]+|друга|подруг[а-яё]*|людей|человек[а-яё]*|мужчин[а-яё]*|девуш[а-яё]+|лыжник[а-яё]+)|молодож[её]н|селфи пары|муж и жена|с младенцем/iu.test(label))
+  );
+  if (!setting && !group) return raw;
+  const result = new Set();
+  for (const tag of tags) {
+    if (group && tag === 'portraits') result.add('together');
+    else if (setting && (tag === 'travel' || tag === 'outdoors')) result.add(setting);
+    else result.add(tag);
+  }
+  return JSON.stringify([...result]);
+}
 const excursion =
   /(?:^|[^а-яё])(?:турист|поход[аеуы]?(?![а-яё])|смотров|троп[аеыу](?![а-яё])|крепост|перевал|канатн|фуникул|экскурс)/iu;
 

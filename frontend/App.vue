@@ -94,7 +94,7 @@ const back = {
   pending: ['all', 'Все снимки'],
 };
 const descriptions = {
-  categories: 'Один снимок может быть в нескольких темах.',
+  categories: 'Совместные селфи входят в «Пары и группы».',
   review: 'Временные снимки, случайные кадры, технические дефекты и дубли.',
   'private-review': 'Предложения по приватным снимкам видны только здесь.',
   discarded: 'Файлы, которые вы отложили на удаление. Оригиналы остаются в папках.',
@@ -131,6 +131,7 @@ const grid = ref(localStorage.getItem('fototeka-grid') || 'normal');
 const exposed = ref('');
 const error = ref('');
 const notice = ref('');
+const undoSeries = ref(null);
 const loading = ref(true);
 const folderDialog = ref(null);
 const aiSettings = ref(false);
@@ -222,7 +223,8 @@ const sourceLabel = computed(() =>
     : 'Подключите папку',
 );
 
-function notify(message) {
+function notify(message, excludedId = null) {
+  undoSeries.value = excludedId;
   notice.value = message;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
@@ -498,7 +500,24 @@ function markRead(ids) {
   for (const item of stats.value.notifications ?? []) if (ids.includes(item.id)) item.read = true;
 }
 
+async function restoreSeries() {
+  const id = undoSeries.value;
+  undoSeries.value = null;
+  try {
+    await api('/photos/' + id, { method: 'PATCH', body: { series_excluded: false } });
+    notify('Автоматическая группировка включена');
+  } catch (e) {
+    notify(e.message);
+  }
+}
+
 function updatePhoto(photo, previousVisibility) {
+  if (view.value === 'series' && photo.series_excluded) {
+    detail.value = null;
+    notify('Снимок убран из серии и остался в библиотеке', photo.id);
+    void refresh();
+    return;
+  }
   if (
     photo.visibility !== previousVisibility ||
     (photo.decision === 'discard' && !view.value.endsWith('discarded')) ||
@@ -1137,8 +1156,9 @@ onBeforeUnmount(() => {
     </form>
   </Modal>
   <div v-if="notice" class="toast" role="status">
-    {{ notice
-    }}<button class="clear-search" aria-label="Закрыть уведомление" @click="notice = ''">
+    {{ notice }}
+    <button v-if="undoSeries" class="text-button" @click="restoreSeries">Отменить</button>
+    <button class="clear-search" aria-label="Закрыть уведомление" @click="notice = ''">
       <X :size="17" />
     </button>
   </div>

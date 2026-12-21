@@ -1,9 +1,11 @@
 import { DatabaseSync } from 'node:sqlite';
+import { browseTopics } from './topics.js';
 
 export const visibility = 'coalesce(p.manual_private, p.private, -1)';
 
 export function openDatabase(file) {
   const db = new DatabaseSync(file);
+  db.function('browse_topics', { deterministic: true }, browseTopics);
   db.exec(`
     PRAGMA journal_mode=WAL;
     PRAGMA busy_timeout=5000;
@@ -82,6 +84,15 @@ export function openDatabase(file) {
     CREATE TABLE IF NOT EXISTS story_titles (
       key TEXT PRIMARY KEY, signature TEXT, title TEXT, manual TEXT
     );
+    CREATE TABLE IF NOT EXISTS series_checks (
+      first INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+      second INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+      changed INTEGER, PRIMARY KEY(first,second)
+    );
+    CREATE TRIGGER IF NOT EXISTS clear_series_check AFTER UPDATE OF size,modified ON photos
+    WHEN OLD.size != NEW.size OR OLD.modified != NEW.modified BEGIN
+      DELETE FROM series_checks WHERE first=NEW.id OR second=NEW.id;
+    END;
   `);
   const columns = new Set(
     db
@@ -102,6 +113,8 @@ export function openDatabase(file) {
   if (!columns.has('analysis_model')) db.exec('ALTER TABLE photos ADD COLUMN analysis_model TEXT');
   if (!columns.has('series_pick'))
     db.exec('ALTER TABLE photos ADD COLUMN series_pick INTEGER NOT NULL DEFAULT 0');
+  if (!columns.has('series_excluded'))
+    db.exec('ALTER TABLE photos ADD COLUMN series_excluded INTEGER NOT NULL DEFAULT 0');
   if (!columns.has('duration')) db.exec('ALTER TABLE photos ADD COLUMN duration REAL');
   if (!columns.has('codec')) db.exec('ALTER TABLE photos ADD COLUMN codec TEXT');
   if (!columns.has('personal'))

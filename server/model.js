@@ -311,6 +311,45 @@ export function ollama(url) {
     }
     return scene;
   }
+  async function compareSubjects(model, image, signal) {
+    const result = await request('/api/chat', {
+      signal,
+      timeout: 120000,
+      body: {
+        model,
+        stream: false,
+        think: false,
+        keep_alive: '5m',
+        format: {
+          type: 'object',
+          properties: {
+            left: { type: 'string' },
+            right: { type: 'string' },
+            replacement: { type: 'string' },
+            different_people: { type: 'boolean' },
+          },
+          required: ['left', 'right', 'replacement', 'different_people'],
+          additionalProperties: false,
+        },
+        options: { temperature: 0, num_ctx: 4096, num_predict: 192 },
+        messages: [{
+          role: 'user',
+          images: [image],
+          content: "Two photographs separated by a white line. Compare the foreground people and their clothing. Ignore text, background and bystanders. For left and right list each person's clothes and colors in under 20 words. In replacement describe briefly which foreground person changed or write none. Set different_people true if even ONE main person was replaced, added or left. Example: man in suit + woman in dress versus same man + another man = true. Same people with different poses, crop, expressions or uncertain = false.",
+        }],
+      },
+    });
+    const { left, right, replacement, different_people } = JSON.parse(result.message?.content || '{}');
+    if (
+      !result.done ||
+      result.done_reason === 'length' ||
+      typeof different_people !== 'boolean' ||
+      ![left, right, replacement].every((s) => typeof s === 'string' && s.trim())
+    )
+      throw new Error('Не удалось сравнить кадры серии.');
+    return different_people && !/^(none|false|uncertain|unknown|no)\.?$/i.test(replacement.trim());
+  }
+
   function checkTopic(name, images, signal, topic) {
     if (topic === 'editor')
       return classifyScene(
@@ -732,6 +771,7 @@ unclear: there is real ambiguity between underwear and ordinary dress or swimwea
     checkPurpose,
     checkFraming,
     checkTopic,
+    compareSubjects,
     checkLens,
     personalize,
     nameStory,

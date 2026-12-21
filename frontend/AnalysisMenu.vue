@@ -39,7 +39,7 @@ defineExpose({ close: () => queue.value?.close() });
     <template v-if="progress.total">
       <progress :value="progress.done" :max="progress.total" aria-label="Ход анализа" />
       <p class="task-caption">
-        Обработано {{ count(progress.done) }} из {{ count(progress.total) }}
+        {{ progress.comparing ? 'Сравнено пар' : 'Обработано' }} {{ count(progress.done) }} из {{ count(progress.total) }}
       </p>
       <p v-if="progress.eta" class="task-eta">{{ progress.eta }}</p>
     </template>

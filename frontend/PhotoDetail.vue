@@ -331,6 +331,14 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
         >
           Смотреть серию <ChevronRight :size="15" />
         </button>
+        <button
+          v-if="detail && entry.visibility === 0 && (entry.series_id || entry.series_excluded)"
+          class="text-button"
+          :disabled="busy"
+          @click="edit({ series_excluded: !entry.series_excluded })"
+        >
+          {{ entry.series_excluded ? 'Вернуть в автоматические серии' : 'Убрать из серии' }}
+        </button>
         <label class="detail-select" v-if="detail">
           Основная тема
           <select

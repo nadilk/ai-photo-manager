@@ -1,11 +1,18 @@
 import { categories } from '../shared/library.js';
 import { visibility } from './db.js';
+import { urbanScene } from './topics.js';
 
 const visible = 'p.present=1 AND p.available=1';
 const publicPhotos = `${visible} AND ${visibility}=0`;
 const category = 'coalesce(p.manual_category, p.category)';
+const pair = `CASE WHEN instr(p.topics,'"portraits"') AND NOT instr(p.topics,'"together"') THEN
+  EXISTS (SELECT 1 FROM faces a JOIN faces b ON a.photo=b.photo AND a.id<b.id
+    WHERE a.photo=p.id AND min(a.w*a.h,b.w*b.h)>=0.014
+      AND min(a.w*a.h,b.w*b.h)>=0.35*max(a.w*a.h,b.w*b.h)
+      AND abs(a.x-b.x)>=0.12 AND abs(a.y-b.y)<=0.25)
+  END`;
 const topics = `CASE WHEN p.manual_category IS NOT NULL THEN json_array(p.manual_category)
-  ELSE coalesce(p.topics,json_array(p.category)) END`;
+  ELSE coalesce(browse_topics(p.topics,p.label,${pair}),json_array(p.category)) END`;
 const review =
   "(p.for_review=1 OR (p.duplicate_of IS NOT NULL AND p.personal IS NOT 'keep')) AND p.decision IS NULL AND p.favourite=0";
 const reason = `CASE WHEN p.duplicate_of IS NOT NULL THEN 'copies'
@@ -14,7 +21,7 @@ const selected = `
   p.id,p.name,p.kind,p.taken,p.modified,p.width,p.height,p.country,p.city,p.album_score AS score,p.favourite,p.decision,
   p.label,p.series_id,p.series_pick,p.event_id,p.media_state,p.analysis_state,p.duplicate_of,p.for_review AS suggested,p.personal,p.size,p.duration,p.codec,p.video_color,
   json_extract(p.facts,'$.selection.purpose') AS purpose,json_extract(p.facts,'$.issues[0]') AS issue,
-  ${category} AS category,${visibility} AS visibility
+  json_extract(${topics},'$[0]') AS category,${visibility} AS visibility
 `;
 const ranking = 'coalesce(p.album_score, 0) DESC, coalesce(p.focus, 0) DESC, p.id ASC';
 
@@ -67,7 +74,9 @@ export function libraryStatus(db) {
       `SELECT ${reason} reason,count(*) n,sum(p.size) bytes FROM photos p WHERE ${publicPhotos} AND ${review} GROUP BY 1`,
     )
     .all();
-  return { ...photos, ...vision, years, breakdown, sources };
+  const series = db.prepare(`SELECT count(*) seriesTotal,
+    count(*) FILTER (WHERE changed IS NULL) seriesPending FROM series_checks`).get();
+  return { ...photos, ...vision, ...series, years, breakdown, sources };
 }
 
 export function listPhotos(db, query) {
@@ -110,7 +119,15 @@ export function listPhotos(db, query) {
   }
   if (['category', 'series', 'event', 'place'].includes(scope)) {
     if (scope === 'category') {
-      conditions.push(`EXISTS (SELECT 1 FROM json_each(${topics}) WHERE value=$category)`);
+      // Only the group tag can be newly inferred while browsing. Keep the
+      // expensive projection off unrelated rows on every infinite-scroll page.
+      conditions.push(`CASE
+        WHEN p.manual_category IS NOT NULL THEN p.manual_category=$category
+        WHEN p.topics IS NULL THEN p.category=$category
+        WHEN instr(p.topics,json_quote($category)) OR
+          ($category='together' AND instr(p.topics,'"portraits"'))
+        THEN EXISTS (SELECT 1 FROM json_each(${topics}) WHERE value=$category)
+        ELSE 0 END`);
       values.category = String(query.key ?? '');
     } else if (scope === 'place') {
       conditions.push('p.country=$country');
@@ -170,7 +187,7 @@ export function details(db, id) {
   const row = db
     .prepare(
       `
-    SELECT ${selected},p.path,p.facts,p.lat,p.lon,p.media_error,p.analysis_error,p.analysis_model,${topics} AS topics,
+    SELECT ${selected},p.path,p.facts,p.lat,p.lon,p.media_error,p.analysis_error,p.analysis_model,p.series_excluded,${topics} AS topics,
       (SELECT coalesce(custom_title,title) FROM groups WHERE kind='event' AND groups.id=p.event_id) AS event_title
     FROM photos p WHERE ${visible} AND p.id=?
   `,
@@ -191,6 +208,31 @@ const eventEligible = `(p.favourite=1 OR p.decision='keep' OR
   (p.for_review=0 AND p.duplicate_of IS NULL
   AND coalesce(json_extract(p.facts,'$.selection.purpose'),'memory') != 'record'
   AND coalesce(${category},'') != 'documents'))`;
+
+// Give smaller collections first choice. A different file from the same
+// burst or an exact copy is still visually the same cover.
+function categoryCovers(rows) {
+  const used = new Set();
+  const albums = [];
+  const groups = Map.groupBy(rows, (r) => r.key);
+  const identity = (r) => [
+    'id:' + r.id,
+    r.digest && 'digest:' + r.digest,
+    r.series_id && 'series:' + r.series_id,
+    r.signature && 'signature:' + r.signature,
+  ].filter(Boolean);
+  for (const [key, choices] of groups) {
+    const fresh = choices.filter((r) => !identity(r).some((id) => used.has(id)));
+    const options = fresh.length ? fresh : choices;
+    const cover = options.find((r) => {
+      if (/иллюстраци|постер|открытк|рекламн|логотип|мем /iu.test(r.label)) return false;
+      return key !== 'travel' || (urbanScene(r.label) && !/изображением|мозаик/iu.test(r.label));
+    }) ?? options[0];
+    for (const id of identity(cover)) used.add(id);
+    albums.push({ key, count: cover.count, cover: cover.id, title: categories[key] });
+  }
+  return albums.sort((a, b) => b.count - a.count);
+}
 
 export function collections(db, kind, hidden = false) {
   const base = `${publicPhotos} AND p.media_state='ready' AND coalesce(p.decision,'') != 'discard'`;
@@ -216,16 +258,18 @@ export function collections(db, kind, hidden = false) {
       .prepare(
         `
       WITH ranked AS (
-        SELECT t.value AS key,p.id,
+        SELECT t.value AS key,p.id,p.digest,p.series_id,p.signature,p.label,
           count(*) OVER (PARTITION BY t.value) AS count,
-          row_number() OVER (PARTITION BY t.value ORDER BY ${ranking}) AS position
+          row_number() OVER (PARTITION BY t.value ORDER BY
+            p.duplicate_of IS NOT NULL, p.for_review, t.key != 0, p.favourite DESC,
+            ${ranking}) AS position
         FROM photos p JOIN json_each(${topics}) t WHERE ${base} AND t.value IS NOT NULL
       )
-      SELECT key,count,id AS cover FROM ranked WHERE position=1 ORDER BY count DESC
+      SELECT * FROM ranked WHERE position<=48 ORDER BY count,key,position
     `,
       )
       .all();
-    return rows.map((row) => ({ ...row, title: categories[row.key] }));
+    return categoryCovers(rows);
   }
   if (kind === 'place') {
     return db

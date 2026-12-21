@@ -16,6 +16,7 @@ import { ollama, ModelUnavailable } from './model.js';
 import { monitorModel } from './model-monitor.js';
 import { mediaMessage } from './notifications.js';
 import { rebuildGroups } from './groups.js';
+import { seriesQueue } from './series-review.js';
 import {
   applySelection,
   needsAttireCheck,
@@ -62,7 +63,11 @@ function publish(update = {}) {
   parentPort.postMessage(status);
 }
 
-function queueGroups() {
+function queueGroups(immediate = false) {
+  if (immediate && grouping) {
+    clearTimeout(grouping);
+    grouping = null;
+  }
   if (grouping) return;
   grouping = setTimeout(
     () => {
@@ -75,11 +80,13 @@ function queueGroups() {
         console.error('Группировка:', error.message);
       }
     },
-    db.prepare('SELECT count(*) AS n FROM photos').get().n <= 3000
-      ? 3500
-      : preparing
-        ? 25000
-        : 15000,
+    immediate
+      ? 150
+      : db.prepare('SELECT count(*) AS n FROM photos').get().n <= 3000
+        ? 3500
+        : preparing
+          ? 25000
+          : 15000,
   );
 }
 
@@ -95,7 +102,7 @@ const replace = db.prepare(`
     media_error=NULL, analysis_error=NULL, width=NULL, height=NULL, taken=NULL, taken_ms=NULL, lat=NULL, lon=NULL,
     country=NULL, city=NULL, geo_state=0, digest=NULL, signature=NULL, focus=NULL, facts=NULL, label=NULL, category=NULL, analysis_model=NULL,
     private=NULL, score=NULL, suggested=0, duplicate_of=NULL, series_id=NULL, series_pick=0, event_id=NULL,
-    manual_private=NULL, manual_category=NULL, decision=NULL, favourite=0, video_color=NULL, topics=NULL, personal=NULL
+    manual_private=NULL, manual_category=NULL, decision=NULL, favourite=0, series_excluded=0, video_color=NULL, topics=NULL, personal=NULL
   WHERE id=?
 `);
 
@@ -396,6 +403,7 @@ function watchModel() {
 }
 
 const personalQueue = preferenceQueue(db);
+const seriesChecks = seriesQueue(db, previews);
 let nextPersonalCheck = 0;
 let personalBatches = 0;
 let flushPersonal = true;
@@ -414,7 +422,9 @@ function nextWork() {
     const batch = personalQueue.next(!photo || flushPersonal);
     if (batch) return { batch };
   }
-  return photo;
+  if (photo) return photo;
+  const pair = seriesChecks.next();
+  return pair ? { pair } : null;
 }
 async function analyze() {
   if (!status.modelChecked || (status.modelProblem && status.modelProblem !== 'runtime')) return;
@@ -446,9 +456,15 @@ async function analyze() {
       getSetting(db, 'paused', '0') !== '1' &&
       (photo = nextWork())
     ) {
-      publish({ running: true, model: name, issue: null, personalizing: !!photo.batch });
+      publish({ running: true, model: name, issue: null, personalizing: !!photo.batch, comparing: !!photo.pair });
       controller = new AbortController();
       try {
+        if (photo.pair) {
+          const { signal } = controller;
+          await seriesChecks.compare(photo.pair, (image) => service.compareSubjects(name, image, signal), signal);
+          queueGroups();
+          continue;
+        }
         if (photo.batch) {
           const result = await service.personalize(
             name,
@@ -507,6 +523,11 @@ async function analyze() {
       } catch (error) {
         if (controller.signal.aborted) break;
         if (error instanceof ModelUnavailable) throw error;
+        if (photo.pair) {
+          console.warn('Сравнение кадров', photo.pair.second, error.message);
+          seriesChecks.skip(photo.pair);
+          continue;
+        }
         if (photo.batch) {
           nextPersonalCheck = Date.now() + 60000;
           publish({ personalIssue: true });
@@ -535,7 +556,8 @@ async function analyze() {
   } finally {
     analyzing = false;
     controller = null;
-    publish({ running: false, naming: false, personalizing: false });
+    if (status.comparing && grouping) queueGroups(true);
+    publish({ running: false, naming: false, personalizing: false, comparing: false });
     if (service !== modelService) void analyze();
   }
 }
@@ -799,7 +821,7 @@ parentPort.on('message', ({ type, removed = [], photoModel: model, ollamaUrl: ho
     for (const photo of removed) clearPreview(photo);
     requestScan();
   }
-  if (type === 'groups') queueGroups();
+  if (type === 'groups') queueGroups(true);
   if (type === 'personal') {
     nextPersonalCheck = 0;
     flushPersonal = true;
