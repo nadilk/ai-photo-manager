@@ -1,11 +1,18 @@
+import { fileCount } from './library.js';
+
 export function analysisProgress(s) {
   if (s.seriesPending && (s.comparing || (!s.queued && !s.personalPending && !s.toPrepare))) {
     const total = s.seriesTotal;
     const done = total - s.seriesPending;
     const label = s.paused ? 'На паузе' : s.issue ? 'Анализ остановлен' : 'Проверка серий';
     return {
-      label, done, total, left: s.seriesPending,
-      percent: Math.floor(100 * done / total), eta: '', comparing: true,
+      label,
+      done,
+      total,
+      left: s.seriesPending,
+      percent: Math.floor((100 * done) / total),
+      eta: '',
+      comparing: true,
     };
   }
   const done = s.analyzed || 0;
@@ -22,7 +29,8 @@ export function analysisProgress(s) {
   else if (s.running && left) label = 'Идёт анализ';
   else if (s.indexActive || s.toPrepare) label = 'Чтение файлов';
   else if (left) label = 'В очереди';
-  else if (s.errors || s.offline) label = 'Есть пропуски';
+  else if (s.errors || s.offline)
+    label = 'Пропущено · ' + fileCount((s.errors || 0) + (s.offline || 0));
 
   let eta = '';
   if (left && s.running && !s.paused && !s.issue && !s.naming) {

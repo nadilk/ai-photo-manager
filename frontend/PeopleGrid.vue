@@ -2,10 +2,18 @@
 import { computed, ref, watch } from 'vue';
 import { Check, Eye, EyeOff, Merge, Plus, Undo2 } from 'lucide-vue-next';
 import Modal from './Modal.vue';
+import MoreAlbums from './MoreAlbums.vue';
 import { api, count } from './library.js';
 
-const props = defineProps({ albums: Array, hidden: Boolean, initial: Number, loading: Boolean });
-const emit = defineEmits(['open', 'hidden', 'saved', 'clear']);
+const props = defineProps({
+  albums: Array,
+  visible: Array,
+  limit: Number,
+  hidden: Boolean,
+  initial: Number,
+  loading: Boolean,
+});
+const emit = defineEmits(['open', 'hidden', 'saved', 'clear', 'more', 'reset-search']);
 const selecting = ref(!!props.initial);
 const selected = ref(props.initial ? [props.initial] : []);
 const editing = ref(null);
@@ -41,6 +49,7 @@ function toggle(person) {
   if (selected.value.includes(person.key))
     selected.value = selected.value.filter((id) => id !== person.key);
   else if (selected.value.length < 100) selected.value.push(person.key);
+  else error.value = 'За один раз можно объединить до 100 портретов.';
 }
 async function edit(action, people) {
   editing.value = { action, people, shared: [], keep: {} };
@@ -120,8 +129,12 @@ function save() {
   <p v-if="!albums.length && !loading" class="modal-note">
     {{ hidden ? 'Скрытых людей нет.' : 'Здесь появятся люди, найденные на нескольких снимках.' }}
   </p>
+  <p v-else-if="!visible.length && !loading" class="modal-note">
+    По этому имени никого не нашли.
+    <button class="text-button" @click="emit('reset-search')">Сбросить поиск</button>
+  </p>
   <div class="people-grid">
-    <article v-for="p in albums" :key="p.key" class="portrait">
+    <article v-for="p in visible.slice(0, limit)" :key="p.key" class="portrait">
       <button
         :data-album="p.key"
         class="portrait-photo"
@@ -167,6 +180,7 @@ function save() {
       </button>
     </article>
   </div>
+  <MoreAlbums v-if="limit < visible.length" :key="limit" @more="emit('more')" />
   <Modal
     v-if="editing"
     :title="actions[editing.action][0]"

@@ -7,26 +7,36 @@ export function fileCount(n, folder = false) {
     : { one: 'файл', few: 'файла', many: 'файлов' };
   return count(n) + ' ' + forms[plurals.select(n ?? 0)];
 }
-export const formatBytes = (n) =>
-  n >= 1073741824 ? score(n / 1073741824) + ' ГБ' : count(Math.round(n / 1048576)) + ' МБ';
+export function formatBytes(n) {
+  if (!n) return '0 Б';
+  if (n < 1024) return count(n) + ' Б';
+  if (n < 1048576) return count(Math.round(n / 1024)) + ' КБ';
+  if (n < 1073741824) return count(Math.round(n / 1048576)) + ' МБ';
+  return score(n / 1073741824) + ' ГБ';
+}
 export function duration(seconds) {
-  const n = Math.floor(seconds || 0);
-  return Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0');
+  if (!seconds) return 'Видео';
+  const n = Math.max(1, Math.floor(seconds));
+  const hours = Math.floor(n / 3600);
+  const minutes = Math.floor(n / 60) % 60;
+  const pad = (v) => String(v).padStart(2, '0');
+  return (hours ? hours + ':' + pad(minutes) : minutes) + ':' + pad(n % 60);
 }
 export const score = (number) =>
   new Intl.NumberFormat('ru', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(
     number,
   );
-export const dateLabel = (value) =>
-  value?.length === 7
-    ? new Intl.DateTimeFormat('ru', { month: 'long', year: 'numeric' })
-        .format(new Date(value + '-01T12:00:00'))
-        .replace(/^./, (x) => x.toUpperCase())
-    : value
-      ? new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'long', year: 'numeric' }).format(
-          new Date(value.slice(0, 10) + 'T12:00:00'),
-        )
-      : 'Дата неизвестна';
+const monthLabel = new Intl.DateTimeFormat('ru', { month: 'long', year: 'numeric' });
+const dayLabel = new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'long', year: 'numeric' });
+export function dateLabel(value) {
+  if (!value) return 'Дата неизвестна';
+  const monthly = value.length === 7;
+  const date = new Date((monthly ? value + '-01' : value.slice(0, 10)) + 'T12:00:00');
+  if (!Number.isFinite(date.getTime())) return 'Дата неизвестна';
+  return monthly
+    ? monthLabel.format(date).replace(/^./, (x) => x.toUpperCase())
+    : dayLabel.format(date);
+}
 
 export function access(photo) {
   if (photo?.visibility === 1) return '?access=private';

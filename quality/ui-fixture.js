@@ -1,0 +1,220 @@
+// No live API or external network. Even a successful recycle only edits this page's fixture.
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readFileSync, unlinkSync } from 'node:fs';
+
+const svg =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="100%" height="100%" fill="#465769"/></svg>';
+let clip;
+function video() {
+  if (clip) return clip;
+  // Seek tests require the finalized duration and cue table from a seekable file.
+  mkdirSync('.build', { recursive: true });
+  const output = '.build/journeys-' + process.pid + '.webm';
+  execFileSync(process.env.FFMPEG_PATH || 'data/tools/ffmpeg.exe', [
+    '-loglevel',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc2=s=320x180:r=10',
+    '-t',
+    '15',
+    '-c:v',
+    'libvpx',
+    '-f',
+    'webm',
+    '-y',
+    output,
+  ]);
+  clip = readFileSync(output);
+  unlinkSync(output);
+  return clip;
+}
+
+export async function fixture(page) {
+  const writes = [],
+    errors = [],
+    requests = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error' && !msg.text().startsWith('Failed to load resource'))
+      errors.push(msg.text());
+  });
+  const stats = {
+    desktop: true,
+    selectedModel: 'qwen3.5:9b',
+    embedded: true,
+    sources: [],
+    years: ['2024'],
+    notifications: [
+      { id: 'model', title: 'Нет модели', message: 'Выберите модель.', action: 'model' },
+    ],
+  };
+  const albums = Array.from({ length: 210 }, (_, i) => ({
+    key: i + 1,
+    title: 'Парк ' + (i + 1),
+    city: 'Омск',
+    count: 5,
+    covers: [1],
+    cover: 1,
+    face: i + 1,
+    travel: i % 3 !== 1,
+    first: '2024-05-10',
+    latest: '2024-05-11',
+  }));
+  const photos = Array.from({ length: 205 }, (_, i) => ({
+    id: i + 1,
+    name: 'Фото ' + (i + 1) + '.jpg',
+    kind: 'photo',
+    size: 50000,
+    modified: 1,
+    visibility: i === 8 ? 1 : 0,
+    decision: i === 2 ? 'discard' : null,
+    taken: '2024-05-11',
+    suggested: true,
+  }));
+  photos[5].kind = 'video';
+  photos[5].name = 'Клип.webm';
+  const models = {
+    active: 'embedded',
+    revision: 'a'.repeat(32),
+    busy: false,
+    choices: [
+      { id: 'embedded', name: 'Qwen 3.5 9B', embedded: true },
+      { id: 'qwen3-vl:8b-instruct', name: 'Qwen3-VL 8B Instruct' },
+    ],
+  };
+  const state = { stats, errors, requests, writes, models, prompt: '', fail: false };
+  await page.route('**/api/**', async (route) => {
+    const request = route.request(),
+      method = request.method();
+    const { pathname, searchParams: q } = new URL(request.url());
+    const path = pathname.slice(4);
+    const body = request.postDataJSON() ?? {};
+    const send = (json) => route.fulfill({ json });
+    const ok = () => route.fulfill({ status: 204 });
+    if (method !== 'GET') writes.push({ path, method, body });
+    requests.push(path + '?' + q);
+    if (path === '/events') return ok();
+    if (path === '/status') return send(stats);
+    if (path === '/notifications') return ok();
+    if (path === '/errors') return send([{ name: 'failed.mp4', error: 'Файл повреждён' }]);
+    if (path === '/control') {
+      stats.paused = body.action === 'pause';
+      if (body.action === 'retry') {
+        stats.errors = 0;
+        stats.running = true;
+      }
+      return ok();
+    }
+    if (path === '/folders')
+      return send({ path: '', folders: [{ name: 'Альбом', path: 'D:/Альбом' }] });
+    if (path === '/sources') {
+      Object.assign(stats, {
+        total: 205,
+        public: 203,
+        analyzed: 204,
+        errors: 1,
+        review: 200,
+        privateReview: 1,
+        sources: [{ id: 1, path: body.path, count: 205 }],
+      });
+      return ok();
+    }
+    if (path === '/sources/1') {
+      stats.sources = [];
+      return ok();
+    }
+    if (path === '/settings/prompt') {
+      if (method === 'PUT') state.prompt = body.prompt;
+      return send({ prompt: state.prompt });
+    }
+    if (path === '/settings/models') {
+      if (state.fail)
+        return route.fulfill({ status: 409, json: { error: 'Обновите список моделей.' } });
+      if (body.action === 'cancel') state.transfer = null;
+      if (body.action === 'apply') {
+        if (state.download) {
+          state.transfer = {
+            ...models,
+            busy: true,
+            target: body.id,
+            stage: 'Загрузка',
+            percent: 35,
+          };
+          return send(state.transfer);
+        }
+        models.active = body.id;
+        stats.embedded = body.id === 'embedded';
+        stats.selectedModel = stats.embedded ? 'qwen3.5:9b' : body.id;
+      }
+      return send(state.transfer || models);
+    }
+    if (path === '/collections/place') return send([{ ...albums[0], key: 'Россия' }]);
+    if (path === '/collections/person')
+      return send(albums.filter((a) => !!a.hidden === q.has('hidden')));
+    if (path === '/people/merge-preview') return send([{ photo: 1, faces: [1, 2], keep: 1 }]);
+    if (path.startsWith('/people/')) {
+      const person = albums[Number(path.split('/').pop()) - 1];
+      if (body.name) person.title = body.name;
+      if (body.merge) person.lastMerge = 123;
+      if (body.undo) person.lastMerge = null;
+      if ('hidden' in body) person.hidden = body.hidden;
+      return ok();
+    }
+    if (path.startsWith('/collections/')) return send(albums);
+    if (path.startsWith('/stories/')) return send(body);
+    if (path === '/photos') {
+      const scope = q.get('scope');
+      const start = Number(q.get('offset'));
+      const list =
+        !stats.sources.length || q.get('q') === 'нет'
+          ? []
+          : photos.filter(
+              (p) =>
+                !p.recycled &&
+                p.visibility === Number(scope.startsWith('private')) &&
+                scope.endsWith('discarded') === (p.decision === 'discard') &&
+                (!scope.endsWith('review') || (!p.decision && !p.favourite)) &&
+                (scope !== 'favourites' || p.favourite) &&
+                (scope !== 'videos' || p.kind === 'video'),
+            );
+      return send({ count: list.length, items: list.slice(start, start + Number(q.get('limit'))) });
+    }
+    if (path === '/review') {
+      for (const item of body.items) {
+        const photo = photos[item.id - 1];
+        if (body.action === 'recycle') photo.recycled = true;
+        else photo.decision = body.action === 'restore' ? null : body.action;
+      }
+      return send({ changed: body.items.length });
+    }
+    if (/^\/photos\/\d+$/.test(path)) {
+      const photo = photos[Number(path.split('/').pop()) - 1];
+      if (method === 'PATCH') {
+        if (state.delay) await new Promise((resolve) => setTimeout(resolve, 200));
+        Object.assign(photo, body);
+        if ('manual_private' in body) photo.visibility = Number(body.manual_private);
+      }
+      return send(photo);
+    }
+    if (path.endsWith('/video')) {
+      const data = video();
+      const start = Number(request.headers().range?.match(/bytes=(\d+)-/)?.[1] || 0);
+      return route.fulfill({
+        contentType: 'video/webm',
+        status: 206,
+        body: data.subarray(start),
+        headers: {
+          'accept-ranges': 'bytes',
+          'content-range': 'bytes ' + start + '-' + (data.length - 1) + '/' + data.length,
+        },
+      });
+    }
+    if (path.startsWith('/faces/') || /\/(preview|thumb)$/.test(path))
+      return route.fulfill({ contentType: 'image/svg+xml', body: svg });
+    errors.push(method + ' ' + path);
+    return route.fulfill({ status: 404 });
+  });
+  return state;
+}

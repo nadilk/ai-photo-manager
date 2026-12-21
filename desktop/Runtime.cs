@@ -31,8 +31,17 @@ namespace PhotoManager
         readonly object logLock = new object();
         Process server;
         ModelSession session;
-        int setupRequested;
-        public bool TakeSetupRequest() { return Interlocked.Exchange(ref setupRequested, 0) != 0; }
+        readonly System.Collections.Concurrent.ConcurrentQueue<string> commands =
+            new System.Collections.Concurrent.ConcurrentQueue<string>();
+        public bool TakeCommand(out string command) { return commands.TryDequeue(out command); }
+        public void SendSettings(object state)
+        {
+            var json = new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(state);
+            try {
+                if (Active) server.StandardInput.WriteLine("SETTINGS " + Convert.ToBase64String(Encoding.UTF8.GetBytes(json)));
+            } catch (IOException e) { Log(e.Message); }
+            catch (InvalidOperationException e) { Log(e.Message); }
+        }
         public AiChoice Choice { get { return session.Choice; } }
 
         // Give each model server its own job. Switching releases only the previous GPU runner.
@@ -125,7 +134,8 @@ namespace PhotoManager
             var p = new Process { StartInfo = info };
             p.OutputDataReceived += (s,e) => {
                 if (model != null) return;
-                if (e.Data == "APM_OPEN_AI_SETTINGS") Interlocked.Exchange(ref setupRequested, 1);
+                if (e.Data != null && e.Data.StartsWith("APM_SETTINGS ", StringComparison.Ordinal))
+                    commands.Enqueue(e.Data.Substring("APM_SETTINGS ".Length));
                 else Log(e.Data);
             };
             p.ErrorDataReceived += (s,e) => {
@@ -172,7 +182,10 @@ namespace PhotoManager
                 await AiSetup.Verify(candidate.Host, choice.Model, pull, token, report);
                 token.ThrowIfCancellationRequested();
                 choice.Save();
-                if (candidate == session) return;
+                if (candidate == session) {
+                    if (Active) server.StandardInput.WriteLine("AI " + choice.Id + " " + candidate.Host);
+                    return;
+                }
                 var previous = session;
                 session = candidate;
                 try {

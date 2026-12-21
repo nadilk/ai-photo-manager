@@ -135,6 +135,7 @@ watch(
 );
 
 async function edit(values) {
+  if (busy.value) return;
   const photo = entry.value;
   busy.value = true;
   error.value = '';
@@ -384,10 +385,11 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
           <button
             class="subtle-button"
             :disabled="busy"
+            v-if="entry.decision !== 'discard'"
             @click="edit({ favourite: !entry.favourite })"
           >
             <Heart :size="16" :fill="entry.favourite ? 'currentColor' : 'none'" />
-            {{ entry.favourite ? 'В избранном' : 'В избранное' }}
+            {{ entry.favourite ? 'Убрать из избранного' : 'В избранное' }}
           </button>
           <button
             class="subtle-button"
@@ -398,12 +400,16 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
             {{ entry.visibility === 1 ? 'В общую ленту' : 'В приватное' }}
           </button>
           <button
-            v-if="entry.suggested || entry.duplicate_of || entry.decision"
+            v-if="
+              entry.decision !== 'discard' &&
+              (review || entry.suggested || entry.duplicate_of || entry.decision)
+            "
             class="subtle-button"
             :disabled="busy"
             @click="edit({ decision: entry.decision === 'keep' ? null : 'keep' })"
           >
-            <Check :size="16" /> {{ entry.decision === 'keep' ? 'Вернуть в разбор' : 'Оставить' }}
+            <Check :size="16" />
+            {{ entry.decision === 'keep' ? 'Отменить «Оставить»' : 'Оставить' }}
           </button>
           <button
             v-if="entry.visibility !== -1 && (!entry.favourite || entry.decision === 'discard')"

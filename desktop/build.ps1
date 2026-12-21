@@ -20,7 +20,7 @@ npm.cmd run build
 if ($LASTEXITCODE) { throw 'UI build failed' }
 node desktop/icon.mjs
 if ($LASTEXITCODE) { throw 'Icon build failed' }
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /win32icon:.build\app.ico /out:".build\AI Photo Manager.exe" /reference:System.Net.Http.dll /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.FileSystem.dll desktop\Runtime.cs desktop\Tray.cs desktop\AiPlan.cs desktop\AiSetup.cs desktop\AiChoice.cs
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /win32icon:.build\app.ico /out:".build\AI Photo Manager.exe" /reference:System.Net.Http.dll /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.FileSystem.dll desktop\Runtime.cs desktop\Tray.cs desktop\AiPlan.cs desktop\AiSetup.cs desktop\AiChoice.cs desktop\AiController.cs
 if ($LASTEXITCODE) { throw 'Tray build failed' }
 Copy-Item -LiteralPath (Get-Command node.exe).Source -Destination '.build\node.exe' -Force
 Copy-Item -LiteralPath 'package.json','package-lock.json' -Destination $stage.FullName -Force

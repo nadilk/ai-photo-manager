@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analysisProgress } from '../frontend/progress.js';
-import { fileCount } from '../frontend/library.js';
+import { fileCount, formatBytes, duration } from '../frontend/library.js';
 
 const library = {
   total: 100,
@@ -25,7 +25,11 @@ test('analysis counts only processable files and includes video cost', () => {
   });
   assert.equal(analysisProgress({ total: 17826, analyzed: 17825 }).percent, 99);
   assert.equal(analysisProgress({ total: 6, errors: 6 }).percent, 0);
-  assert.equal(analysisProgress({ total: 6, offline: 1, analyzed: 5 }).label, 'Есть пропуски');
+  assert.equal(analysisProgress({ total: 6, offline: 1, analyzed: 5 }).label, 'Пропущено · 1 файл');
+  assert.equal(
+    analysisProgress({ total: 6, errors: 1, offline: 2, analyzed: 3 }).label,
+    'Пропущено · 3 файла',
+  );
 });
 
 test('ETA waits for samples and is hidden on pause, completion or errors', () => {
@@ -41,4 +45,7 @@ test('Russian library counts use the correct forms', () => {
   assert.equal(fileCount(22), '22 файла');
   assert.equal(fileCount(12), '12 файлов');
   assert.equal(fileCount(2, true), '2 папки');
+  assert.equal(formatBytes(51200), '50 КБ');
+  assert.equal(duration(3700), '1:01:40');
+  assert.equal(duration(null), 'Видео');
 });

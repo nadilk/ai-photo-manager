@@ -15,6 +15,7 @@ import { assertSource, contains, folder } from './files.js';
 import { libraryStatus, listPhotos, details, collections } from './catalog.js';
 import { storiesFor } from './stories.js';
 import { ollama, readAiProfile } from './model.js';
+import { desktopSettings } from './desktop-settings.js';
 import { editPerson, previewMerge } from './people.js';
 import { preferences, savePrompt } from './personal.js';
 import { notificationCenter, mediaMessage } from './notifications.js';
@@ -27,6 +28,7 @@ const previews = path.join(data, 'previews');
 let ollamaUrl = process.env.PHOTO_OLLAMA_URL || 'http://127.0.0.1:11434';
 let modelService = ollama(ollamaUrl);
 const desktop = process.env.PHOTO_DESKTOP === '1';
+const modelSettings = desktopSettings((line) => console.log('APM_SETTINGS ' + line));
 let profile = readAiProfile(desktop ? process.env.PHOTO_AI_PROFILE : process.env.PHOTO_MODEL);
 const parsedPort = Number(process.env.PORT ?? 4318);
 const bundledFfmpeg = path.join(resources, 'tools', 'ffmpeg.exe');
@@ -412,6 +414,14 @@ app.get('/api/models', async (_req, res) => {
   }
 });
 
+if (desktop) {
+  app.get('/api/settings/models', (_req, res) => res.json(modelSettings.get()));
+  app.post('/api/settings/models', (req, res) => {
+    if (!req.is('application/json')) throw invalid('Ожидается JSON.');
+    res.json(modelSettings.command(req.body ?? {}));
+  });
+}
+
 app.get('/api/settings/prompt', (_req, res) => res.json(preferences(db)));
 app.put('/api/settings/prompt', (req, res) => {
   const saved = savePrompt(db, req.body?.prompt);
@@ -424,11 +434,6 @@ app.post('/api/control', async (req, res) => {
   const { action } = req.body ?? {};
   if (action === 'check-model') {
     worker.postMessage({ type: 'check-model' });
-    return res.status(202).end();
-  }
-  if (action === 'setup-ai' && desktop) {
-    // Only the native dialog can confirm an install or change profiles.
-    console.log('APM_OPEN_AI_SETTINGS');
     return res.status(202).end();
   }
   if (action === 'pause' || action === 'resume') {
@@ -500,10 +505,18 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, shutdown);
 if (desktop) {
   // Only the tray owns this pipe. No HTTP request can supply a model host.
   createInterface({ input: process.stdin }).on('line', (line) => {
+    if (line.startsWith('SETTINGS ') && !stopping) {
+      modelSettings.update(line.slice('SETTINGS '.length));
+      return;
+    }
     const match = /^AI ([\w.:-]+) (127\.0\.0\.1:\d{1,5})$/.exec(line);
     if (!match || stopping || Number(match[2].split(':')[1]) > 65535) return;
     const next = readAiProfile(match[1]);
     if (next.embedded && match[1] !== 'embedded') return;
+    if (ollamaUrl === 'http://' + match[2] && profile.model === next.model && profile.embedded === next.embedded) {
+      worker.postMessage({ type: 'check-model' });
+      return;
+    }
     ollamaUrl = 'http://' + match[2];
     modelService = ollama(ollamaUrl);
     profile = next;

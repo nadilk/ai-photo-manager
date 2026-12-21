@@ -1,6 +1,6 @@
 {
   "name": "ai-photo-manager",
-  "version": "2.4.37",
+  "version": "2.4.38",
   "private": true,
   "type": "module",
   "engines": {
@@ -12,7 +12,7 @@
     "dev": "vite",
     "test": "node --test test/*.test.js",
     "quality": "node quality/run.js",
-    "test:ui": "npm run build && node quality/review-ui.js",
+    "test:ui": "npm run build && node quality/review-ui.js && node quality/journeys.js",
     "check": "npm run build && npm test"
   },
   "dependencies": {

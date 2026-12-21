@@ -1,6 +1,5 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue';
-
 defineProps({ label: String, buttonClass: String });
 const emit = defineEmits(['open']);
 const queue = ref();
@@ -12,6 +11,7 @@ function dismiss(event) {
 }
 function keyboard(event) {
   if (event.key === 'Escape' && queue.value?.open) {
+    event.preventDefault();
     close();
     queue.value.querySelector('summary').focus();
   }

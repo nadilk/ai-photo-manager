@@ -16,18 +16,25 @@ const privateView = computed(() => props.view.startsWith('private'));
 const discarded = computed(() => props.view.endsWith('discarded'));
 const series = computed(() => props.view === 'series');
 const toolbar = ref();
-const wholeSeries = computed(() => series.value && props.photos.length === props.total &&
-  props.photos.length <= reviewLimit);
+const wholeSeries = computed(
+  () => series.value && props.photos.length === props.total && props.photos.length <= reviewLimit,
+);
 function selectBatch() {
-  const visible = wholeSeries.value ? null : onScreen(
-    document.querySelectorAll('[data-review-id]'),
-    toolbar.value.closest('.gallery-toolbar').getBoundingClientRect().bottom,
-    window.innerHeight,
+  const visible = wholeSeries.value
+    ? null
+    : onScreen(
+        document.querySelectorAll('[data-review-id]'),
+        toolbar.value.closest('.gallery-toolbar').getBoundingClientRect().bottom,
+        window.innerHeight,
+      );
+  const candidates = props.photos.filter(
+    (p) => eligible(p, series.value) && (!visible || visible.has(p.id)),
   );
-  const candidates = props.photos.filter((p) =>
-    eligible(p, series.value) && (!visible || visible.has(p.id)));
   if (!candidates.length) {
-    emit('notice', series.value ? 'Нет других кадров для выбора' : 'Прокрутите до целого ряда снимков');
+    emit(
+      'notice',
+      series.value ? 'Нет других кадров для выбора' : 'Прокрутите до целого ряда снимков',
+    );
     return;
   }
   const ids = extendSelection([], candidates);
@@ -62,12 +69,18 @@ async function send(action) {
       keep: 'Оставлено',
       restore: 'Возвращено',
     }[action];
+    const failed = new Set(result.failed);
+    const removed =
+      series.value && action === 'keep'
+        ? []
+        : list.filter((item) => !failed.has(item.name)).map(({ id }) => id);
     emit(
       'complete',
       message +
         ' · ' +
         result.changed +
         (result.failed?.length ? ' · Не удалось переместить ' + result.failed.length : ''),
+      removed,
     );
   } catch (e) {
     error.value = e.message;
@@ -81,15 +94,25 @@ async function send(action) {
     <button
       v-if="!chosen.length"
       class="subtle-button"
-      :title="wholeSeries ? 'Пропустить лучшие кадры, избранное и оставленные' :
-        'Только полностью видимые карточки. Для диапазона зажмите Shift и отметьте первый и последний кадр.'"
+      :title="
+        wholeSeries
+          ? 'Пропустить лучшие кадры, избранное и оставленные'
+          : 'Только полностью видимые карточки. Для диапазона зажмите Shift и отметьте первый и последний кадр.'
+      "
       @click="selectBatch"
     >
       <CheckSquare :size="15" />{{ wholeSeries ? 'Выбрать остальные' : 'Выбрать на экране' }}
     </button>
     <template v-else>
-      <button class="subtle-button cancel-selection" :disabled="busy" aria-label="Снять выбор"
-        title="Снять выбор (Esc)" @click="emit('selection', [])"><X :size="16" /></button>
+      <button
+        class="subtle-button cancel-selection"
+        :disabled="busy"
+        aria-label="Снять выбор"
+        title="Снять выбор (Esc)"
+        @click="emit('selection', [])"
+      >
+        <X :size="16" />
+      </button>
       <strong role="status">Выбрано {{ chosen.length }} · {{ bytes(chosen) }}</strong>
       <span class="range-tip">Shift + клик для диапазона</span>
       <button class="subtle-button" :disabled="busy" @click="send(discarded ? 'restore' : 'keep')">
@@ -112,6 +135,7 @@ async function send(action) {
   <Modal
     v-if="pending"
     title="Переместить оригиналы в корзину Windows?"
+    :busy="busy"
     @close="!busy && (pending = null)"
   >
     <div class="modal-body">

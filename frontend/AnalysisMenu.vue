@@ -9,37 +9,56 @@ const props = defineProps({ stats: { type: Object, required: true } });
 const emit = defineEmits(['control', 'review', 'errors', 'model']);
 const queue = ref();
 const progress = computed(() => analysisProgress(props.stats));
+const skipped = computed(() => (props.stats.errors || 0) + (props.stats.offline || 0));
+const showBar = computed(
+  () =>
+    progress.value.total &&
+    (progress.value.left ||
+      (!skipped.value &&
+        !props.stats.personalPending &&
+        !props.stats.issue &&
+        !props.stats.naming)),
+);
+const label = computed(() => progress.value.label);
 const percentage = computed(() =>
   progress.value.done && !progress.value.percent ? '<1%' : progress.value.percent + '%',
 );
-const canPause = computed(() => progress.value.left || props.stats.paused || props.stats.naming);
+const canPause = computed(
+  () =>
+    progress.value.left || props.stats.personalPending || props.stats.paused || props.stats.naming,
+);
 
 defineExpose({ close: () => queue.value?.close() });
 </script>
 
 <template>
-  <HeaderMenu ref="queue" button-class="status-button" :label="progress.label + ' · ' + percentage">
+  <HeaderMenu
+    ref="queue"
+    button-class="status-button"
+    :label="label + (showBar ? ' · ' + percentage : '')"
+  >
     <template #button>
       <span class="status-copy">
-        <span class="status-title">{{ progress.label }}</span>
-        <b v-if="progress.total">{{ percentage }}</b>
-        <progress
-          v-if="progress.total"
-          :value="progress.done"
-          :max="progress.total"
-          aria-hidden="true"
-        />
+        <span class="status-title">{{ label }}</span>
+        <b v-if="showBar">{{ percentage }}</b>
+        <progress v-if="showBar" :value="progress.done" :max="progress.total" aria-hidden="true" />
       </span>
       <ChevronDown :size="14" />
     </template>
     <div class="task-heading">
-      <strong>{{ progress.label }}</strong>
-      <b v-if="progress.total">{{ percentage }}</b>
+      <strong>{{ label }}</strong>
+      <b v-if="showBar">{{ percentage }}</b>
     </div>
     <template v-if="progress.total">
-      <progress :value="progress.done" :max="progress.total" aria-label="Ход анализа" />
+      <progress
+        v-if="showBar"
+        :value="progress.done"
+        :max="progress.total"
+        aria-label="Ход анализа"
+      />
       <p class="task-caption">
-        {{ progress.comparing ? 'Сравнено пар' : 'Обработано' }} {{ count(progress.done) }} из {{ count(progress.total) }}
+        {{ progress.comparing ? 'Сравнено пар' : 'Обработано' }} {{ count(progress.done) }} из
+        {{ count(progress.comparing ? progress.total : stats.total) }}
       </p>
       <p v-if="progress.eta" class="task-eta">{{ progress.eta }}</p>
     </template>

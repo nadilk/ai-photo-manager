@@ -11,7 +11,7 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("AI Photo Manager")]
 [assembly: System.Reflection.AssemblyProduct("AI Photo Manager")]
-[assembly: System.Reflection.AssemblyVersion("2.4.37.0")]
+[assembly: System.Reflection.AssemblyVersion("2.4.38.0")]
 
 namespace PhotoManager
 {
@@ -34,7 +34,9 @@ namespace PhotoManager
         readonly Runtime runtime;
         DateTime nextPoll = DateTime.MinValue;
         DateTime nextModelCheck = DateTime.MinValue;
-        bool ready, opening, busy, paused, closing;
+        bool ready, busy, paused, closing;
+        string pendingPage;
+        readonly AiController ai;
 
         sealed class State
         {
@@ -62,7 +64,13 @@ namespace PhotoManager
         {
             if (Array.IndexOf(args, "--setup-ai") >= 0) {
                 Application.EnableVisualStyles();
-                using (var runtime = new Runtime()) AiSetup.ShowSetup(runtime, true);
+                using (var runtime = new Runtime()) {
+                    // Preserve an already configured profile on upgrades.
+                    var current = runtime.Choice;
+                    if (Registry.GetValue(@"HKEY_CURRENT_USER\Software\AI Photo Manager", "AiProfile", null) == null ||
+                        !AiPlan.EngineExists(current.Engine) || !AiPlan.Installed(current.Models, current.Model))
+                        AiSetup.ShowSetup(runtime, true);
+                }
                 return 0;
             }
             bool background = Array.IndexOf(args, "--background") >= 0;
@@ -102,7 +110,8 @@ namespace PhotoManager
             runtime = services;
             show = openEvent;
             stop = exitEvent;
-            opening = launch;
+            ai = new AiController(runtime);
+            pendingPage = launch ? "" : null;
             menu.ShowImageMargin = false;
             menu.ShowCheckMargin = true;
             var open = menu.Items.Add("Открыть " + Name, null, (s,e) => Open(""));
@@ -111,10 +120,7 @@ namespace PhotoManager
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(progress);
             menu.Items.Add(pause);
-            menu.Items.Add("Настроить ИИ", null, (s,e) => {
-                AiSetup.ShowSetup(runtime, false);
-                nextPoll = DateTime.MinValue;
-            });
+            menu.Items.Add("Настройки ИИ", null, (s,e) => Open("#view=settings"));
             pause.Click += async (s,e) => await ToggleAnalysis();
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(startup);
@@ -139,7 +145,8 @@ namespace PhotoManager
             icon.BalloonTipClicked += (s,e) => Open("");
             timer.Tick += async (s,e) => {
                 if (stop.WaitOne(0)) { ExitThread(); return; }
-                if (runtime.TakeSetupRequest()) { AiSetup.ShowSetup(runtime, false); return; }
+                string command;
+                if (runtime.TakeCommand(out command)) ai.Handle(command);
                 if (show.WaitOne(0)) Open("");
                 if (busy || DateTime.UtcNow < nextPoll) return;
                 if (!runtime.Active) {
@@ -162,7 +169,7 @@ namespace PhotoManager
 
         void Open(string hash)
         {
-            if (!ready || !runtime.Active) { opening = true; nextPoll = DateTime.MinValue; return; }
+            if (!ready || !runtime.Active) { pendingPage = hash; nextPoll = DateTime.MinValue; return; }
             try { Process.Start(new ProcessStartInfo(Address + hash) { UseShellExecute = true }); }
             catch (Exception e) { Report(e.Message); }
         }
@@ -179,14 +186,13 @@ namespace PhotoManager
                 pause.Enabled = true;
                 pause.Text = paused ? "Продолжить анализ" : "Приостановить анализ";
                 string label = paused ? "Пауза" : state.issue != null ? "Ожидание модели" : "Обработано";
-                progress.Text = String.Format("{0} · {1:N0} / {2:N0}", label, state.analyzed,
-                    Math.Max(state.analyzed, state.total - state.errors - state.offline));
+                progress.Text = String.Format("{0} · {1:N0} / {2:N0}", label, state.analyzed, state.total);
                 icon.Text = Name + "\n" + progress.Text;
                 if (state.issue != null && DateTime.UtcNow > nextModelCheck) {
                     runtime.EnsureModel();
                     nextModelCheck = DateTime.UtcNow.AddMinutes(1);
                 }
-                if (opening) { opening = false; Open(""); }
+                if (pendingPage != null) { var hash = pendingPage; pendingPage = null; Open(hash); }
                 foreach (var item in state.notifications ?? new Notice[0]) {
                     if (!item.urgent || item.read || item.delivered) continue;
                     icon.ShowBalloonTip(6000, item.title, item.message, ToolTipIcon.Warning);
@@ -229,6 +235,7 @@ namespace PhotoManager
         {
             if (disposing) {
                 timer.Dispose();
+                ai.Dispose();
                 icon.Dispose();
                 menu.Dispose();
                 api.Dispose();

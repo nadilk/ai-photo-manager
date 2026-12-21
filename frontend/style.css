@@ -406,6 +406,9 @@ kbd {
   position: relative;
 }
 .task-popover {
+  max-height: calc(100dvh - 84px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   position: absolute;
   top: calc(100% + 12px);
   right: 0;
@@ -481,6 +484,8 @@ progress::-moz-progress-bar {
   margin: 0 auto;
 }
 .page-heading {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
@@ -1136,6 +1141,7 @@ progress::-moz-progress-bar {
   color: #f1b4a5;
 }
 .toast {
+  pointer-events: none;
   z-index: 40;
   position: fixed;
   bottom: 17px;
@@ -1150,6 +1156,9 @@ progress::-moz-progress-bar {
   gap: 9px;
   box-shadow: 0 5px 26px #0006;
   font-size: 12px;
+}
+.toast button {
+  pointer-events: auto;
 }
 .mobile-menu,
 .mobile-overlay {
@@ -1171,6 +1180,20 @@ progress::-moz-progress-bar {
   :root {
     --sidebar-width: 206px;
   }
+  .sidebar {
+    padding-inline: 10px;
+  }
+  .source-button {
+    padding: 9px;
+    gap: 7px;
+    grid-template-columns: 25px minmax(0, 1fr);
+  }
+  .source-button > svg {
+    display: none;
+  }
+  .source-button small {
+    white-space: normal;
+  }
   .topbar {
     padding-inline: 21px;
   }
@@ -1184,15 +1207,49 @@ progress::-moz-progress-bar {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
+@media (max-height: 780px) {
+  .sidebar {
+    padding-block: 14px;
+  }
+  .sidebar nav {
+    margin-top: 16px;
+  }
+  .nav-group + .nav-group {
+    margin-top: 12px;
+  }
+  .nav-group h2 {
+    margin: 0 0 5px 0;
+  }
+  .nav-item {
+    min-height: 35px;
+    padding-block: 6px;
+  }
+  .sidebar-footer {
+    padding-top: 10px;
+  }
+  .nav-item.ai-settings small {
+    display: none;
+  }
+}
+@media (max-height: 530px) {
+  .sidebar {
+    overflow: auto;
+  }
+  .sidebar nav {
+    overflow: visible;
+  }
+}
 @media (max-width: 760px) {
   .workspace {
     margin-left: 0;
   }
   .sidebar {
+    visibility: hidden;
     transform: translateX(-100%);
     transition: transform 0.2s ease;
   }
   .sidebar.sidebar-open {
+    visibility: visible;
     transform: translateX(0);
   }
   .mobile-overlay {
@@ -1309,6 +1366,12 @@ progress::-moz-progress-bar {
   }
   .header-location {
     display: none;
+  }
+  .search-box:not(:focus-within) .clear-search {
+    display: none;
+  }
+  .search-box:not(:focus-within):has(.clear-search) {
+    border-color: var(--accent);
   }
   .search-box:not(:focus-within) {
     max-width: 35px;

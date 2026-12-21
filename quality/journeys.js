@@ -1,0 +1,267 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+import { preview } from 'vite';
+import { fixture } from './ui-fixture.js';
+
+async function audit(page, url, width, state) {
+  const loc = (selector) => page.locator(selector);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const click = (name) => button(name).click();
+  const search = loc('.search-box input');
+  const dialog = loc('dialog[open]');
+  const card = loc('.photo-card').first();
+  const menu = async () => {
+    if (width <= 760) await click('Открыть меню');
+  };
+  const nav = async (label) => {
+    await menu();
+    await loc('.nav-item').filter({ hasText: label }).click();
+    await page.getByRole('heading', { name: label, exact: true, level: 1 }).waitFor();
+  };
+  const check = async (phase) => {
+    assert.deepEqual(state.errors, []);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    assert.equal(overflow, 0, phase + ' overflow');
+    if (process.env.UI_CAPTURE)
+      await page.screenshot({ path: '.build/ui-' + width + '-' + phase + '.png' });
+  };
+  await page.goto(url);
+  await click('Выбрать папку');
+  await page.getByLabel('Путь к папке').fill('D:/Альбом');
+  await click('Подключить папку');
+  await card.waitFor();
+  await check('library');
+  assert.doesNotMatch(await loc('.status-button').innerText(), /100%/);
+  await loc('.status-button').click();
+  await loc('.task-warning').first().click();
+  await dialog.getByText('failed.mp4').waitFor();
+  await click('Повторить обработку');
+  await dialog.waitFor({ state: 'hidden' });
+  await loc('.status-button progress').waitFor();
+  await loc('.status-button').click();
+  await click('Пауза');
+  await click('Продолжить');
+  await button('Пауза').waitFor();
+  await page.keyboard.press('Escape');
+  await click('Компактная сетка');
+  await loc('.photo-grid.compact').waitFor();
+  await click('Крупная сетка');
+  await page.getByLabel('Сортировка').selectOption('score');
+  await card.waitFor();
+  assert.ok(state.requests.some((r) => r.includes('sort=score')));
+  await click('Лучшие');
+  await page.getByLabel('Год съёмки').selectOption('2024');
+  await search.fill('нет');
+  await click('Сбросить фильтры');
+  await card.click();
+  await click('На весь экран');
+  await loc('.lightbox-stage.expanded').waitFor();
+  await page.keyboard.press('f');
+  await loc('.lightbox-stage.expanded').waitFor({ state: 'hidden' });
+  state.delay = true;
+  await click('В избранное');
+  await page.keyboard.press('ArrowRight');
+  await page.getByRole('dialog', { name: 'Фото 2.jpg' }).waitFor();
+  await loc('.photo-heart').first().waitFor({ state: 'attached' });
+  assert.equal(await dialog.getAttribute('aria-label'), 'Фото 2.jpg');
+  state.delay = false;
+  await click('Закрыть');
+  await nav('Избранное');
+  await card.click();
+  await click('Убрать из избранного');
+  await page.getByText(/Откройте снимок и нажмите/).waitFor();
+  await nav('Видео');
+  await card.click();
+  await click('Воспроизвести видео');
+  await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0);
+  await page.keyboard.press('Space');
+  await page.waitForFunction(() => document.querySelector('video').paused);
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(() => document.querySelector('video').currentTime >= 5);
+  await page.keyboard.press('m');
+  assert.ok(await loc('video').evaluate((v) => v.muted));
+  await loc('.speed').click();
+  assert.notEqual(await loc('video').evaluate((v) => v.playbackRate), 1);
+  await check('player');
+  await click('Закрыть');
+  await nav('Приватное');
+  assert.equal(await loc('.tile').count(), 0);
+  await click('Показать приватное');
+  await card.waitFor();
+  assert.match(await card.locator('img').getAttribute('src'), /access=private/);
+  await click('Скрыть снимки');
+  assert.equal(await loc('.tile').count(), 0);
+  await click('Показать приватное');
+  await card.waitFor();
+  await nav('На разбор');
+  await page.goBack();
+  await button('Показать приватное').waitFor();
+  assert.equal(await loc('.tile').count(), 0);
+  await nav('На разбор');
+  await card.click();
+  await page.keyboard.press('k');
+  await page.getByRole('dialog', { name: 'Фото 2.jpg' }).waitFor();
+  await page.keyboard.press('d');
+  await page.getByRole('dialog', { name: 'Фото 4.jpg' }).waitFor();
+  await click('Закрыть');
+  await click('Отложенные');
+  await loc('.tile-check').first().click();
+  await click('Вернуть');
+  await loc('.tile-check').last().click();
+  await click('В корзину…');
+  await click('Переместить в корзину');
+  await page.getByText('Здесь пока пусто').waitFor();
+  assert.equal(state.writes.at(-1).body.confirm, 'windows-recycle');
+  await nav('Темы');
+  await search.fill('Парк 209');
+  await loc('.album-card').click();
+  await loc('.back-button').click();
+  await loc('.album-card').first().waitFor();
+  assert.equal(await search.inputValue(), 'Парк 209');
+  await nav('Места');
+  await search.fill('россия Омск');
+  await loc('.album-card').click();
+  assert.match(page.url(), /city=/);
+  await loc('.back-button').click();
+  await loc('.album-card').waitFor();
+  await click('Вся страна');
+  assert.doesNotMatch(page.url(), /city=/);
+  for (const [name, selector] of [
+    ['События', '.story'],
+    ['Серии', '.album-card'],
+    ['Люди', '.portrait-photo'],
+  ]) {
+    await nav(name);
+    const list = loc(selector);
+    await list.first().waitFor();
+    if (name === 'События') await loc('.story-tabs button').nth(1).click();
+    assert.equal(await list.count(), 60);
+    await list.nth(59).scrollIntoViewIfNeeded();
+    const target = list.nth(92);
+    await target.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    const position = await target.evaluate((el) => el.getBoundingClientRect().top);
+    await target.click();
+    await card.waitFor();
+    if (name === 'События') {
+      await click('Переименовать');
+      await dialog.getByLabel('Название', { exact: true }).fill('Вечерняя прогулка');
+      await click('Сохранить');
+      await page.getByRole('heading', { name: 'Вечерняя прогулка' }).waitFor();
+    }
+    await loc('.back-button').click();
+    await target.waitFor();
+    await page.waitForFunction((sel) => document.activeElement.matches(sel), selector);
+    assert.ok(
+      Math.abs(position - (await target.evaluate((el) => el.getBoundingClientRect().top))) < 4,
+    );
+    await check(name);
+  }
+  await search.fill('Парк 208');
+  await loc('.portrait-name').click();
+  await dialog.getByLabel('Имя человека').fill('Мария');
+  await dialog.locator('.primary-button').click();
+  await page.getByText(/По этому имени/).waitFor();
+  await search.fill('мария');
+  await loc('.portrait .hide').first().click();
+  await page.getByText(/По этому имени/).waitFor();
+  await click('Скрытые');
+  await click('Вернуть в список');
+  await page.getByText('Скрытых людей нет.').waitFor();
+  await click('Все люди');
+  await click('Объединить портреты');
+  await loc('.portrait-photo').nth(0).click();
+  await loc('.portrait-photo').nth(1).click();
+  await click('Объединить');
+  await click('Выбрать лицо 2');
+  await dialog.locator('.primary-button').click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.deepEqual(state.writes.at(-1).body.keep, { 1: 2 });
+  await click('Разделить');
+  await click('Отменить объединение');
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(state.writes.at(-1).body.undo, 123);
+  await loc('.bell').click();
+  await loc('.incidents button').click();
+  await click('Проверить модель');
+  await loc('.choices input:enabled').first().waitFor();
+  assert.equal(await dialog.count(), 0);
+  assert.match(page.url(), /view=settings/);
+  await check('settings');
+  await loc('.choices label').last().click();
+  await click('Использовать модель');
+  await loc('.choices label').last().locator('.current').waitFor();
+  state.models.choices[0].setup = true;
+  state.models.choices[0].summary = 'Загрузка ≈ 10 ГБ';
+  state.models.choices[0].download = 100;
+  state.download = true;
+  await click('Обновить список');
+  await loc('.choices label').first().click();
+  await click('Скачать и подключить');
+  await loc('progress[value="35"]').waitFor();
+  await click('Отменить');
+  await loc('.choices input:enabled').first().waitFor();
+  assert.equal(state.writes.at(-1).body.action, 'cancel');
+  state.fail = true;
+  await click('Обновить список');
+  await page.getByText('Обновите список моделей.').waitFor();
+  state.fail = false;
+  await click('Обновить список');
+  await loc('.choices label').first().waitFor();
+  const rule = loc('#personal-prompt');
+  await rule.fill('Тест');
+  await nav('Все снимки');
+  await search.fill('семья');
+  await card.waitFor();
+  await nav('Настройки ИИ');
+  assert.equal(await rule.inputValue(), 'Тест');
+  await click('Сохранить правило');
+  await page.getByText('Личный промпт сохранён').waitFor();
+  assert.equal(state.prompt, 'Тест');
+  await page.goBack();
+  await card.waitFor();
+  assert.equal(await search.inputValue(), 'семья');
+  await menu();
+  await loc('.source-button').click();
+  await loc('.source-list button').click();
+  await check('disconnect');
+  await click('Отмена');
+  assert.ok(!state.writes.some((w) => w.method === 'DELETE'));
+  await loc('.source-list button').click();
+  await click('Отключить папку');
+  await button('Выбрать папку').waitFor();
+  assert.deepEqual(state.errors, []);
+  assert.equal(state.writes.filter((w) => w.method === 'DELETE').length, 1);
+}
+
+const server = await preview({ configFile: false, preview: { host: '127.0.0.1', port: 0 } });
+let browser;
+try {
+  browser = await chromium.launch({ channel: process.env.UI_BROWSER || 'msedge' });
+  for (const [width, height] of [
+    [1440, 900],
+    [1024, 640],
+    [390, 844],
+  ]) {
+    const page = await browser.newPage({ viewport: { width, height } });
+    page.setDefaultTimeout(5500);
+    const state = await fixture(page);
+    try {
+      await audit(page, server.resolvedUrls.local[0], width, state);
+      console.log('Journeys OK', width, height);
+    } catch (e) {
+      console.error(
+        width,
+        page.url(),
+        state.errors,
+        (await page.locator('body').innerText()).slice(-350),
+      );
+      await page.screenshot({ path: '.build/ui-failure.png' });
+      throw e;
+    } finally {
+      await page.close();
+    }
+  }
+} finally {
+  await browser?.close();
+  await server.close();
+}

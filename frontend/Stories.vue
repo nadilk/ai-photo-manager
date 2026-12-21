@@ -1,10 +1,11 @@
 <script setup>
 import { computed } from 'vue';
 import { ChevronRight, MapPin } from 'lucide-vue-next';
-import { count, image } from './library.js';
+import { fileCount, image } from './library.js';
+import MoreAlbums from './MoreAlbums.vue';
 
-const props = defineProps({ albums: Array });
-const emit = defineEmits(['open']);
+const props = defineProps({ albums: Array, limit: Number });
+const emit = defineEmits(['open', 'more']);
 const filter = defineModel('filter', { default: 'all' });
 const dateFormat = new Intl.DateTimeFormat('ru', {
   day: 'numeric',
@@ -44,7 +45,7 @@ const ordered = computed(() =>
   </div>
   <div v-if="ordered.length" class="stories">
     <button
-      v-for="(story, index) in ordered"
+      v-for="(story, index) in ordered.slice(0, limit)"
       :key="story.key"
       :data-album="story.key"
       class="story"
@@ -67,13 +68,14 @@ const ordered = computed(() =>
           <template v-if="story.location"
             ><MapPin :size="14" /> {{ story.location }} <i>·</i></template
           >
-          {{ count(story.count) }} фото
+          {{ fileCount(story.count) }}
         </span>
       </span>
       <ChevronRight class="story-arrow" :size="20" />
     </button>
   </div>
   <p v-else class="modal-note">В этой подборке пока нет событий.</p>
+  <MoreAlbums v-if="limit < ordered.length" :key="limit" @more="emit('more')" />
 </template>
 
 <style scoped>

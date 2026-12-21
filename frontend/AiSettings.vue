@@ -1,28 +1,36 @@
 <script setup>
-import { onMounted, ref } from 'vue';
-import Modal from './Modal.vue';
+import { ref, onMounted, computed } from 'vue';
 import { api } from './library.js';
+import ModelSettings from './ModelSettings.vue';
 
-defineProps({ desktop: Boolean, model: String, embedded: Boolean, paused: Boolean });
-const emit = defineEmits(['close', 'saved', 'model']);
-const value = ref('');
+defineProps({ stats: Object, model: String });
+const draft = defineModel('draft');
+const emit = defineEmits(['saved', 'updated']);
 const original = ref(null);
 const saving = ref(false);
 const error = ref('');
-onMounted(async () => {
+const dirty = computed(
+  () => original.value !== null && (draft.value ?? '').trim() !== original.value,
+);
+
+async function load() {
+  error.value = '';
   try {
     const { prompt } = await api('/settings/prompt');
-    value.value = original.value = prompt;
+    if (draft.value == null) draft.value = prompt;
+    original.value = prompt;
   } catch (e) {
     error.value = e.message;
   }
-});
+}
+onMounted(load);
 async function save() {
-  if (saving.value || original.value === null || value.value.trim() === original.value) return;
+  if (saving.value || !dirty.value) return;
   error.value = '';
   saving.value = true;
   try {
-    const result = await api('/settings/prompt', { method: 'PUT', body: { prompt: value.value } });
+    const result = await api('/settings/prompt', { method: 'PUT', body: { prompt: draft.value } });
+    draft.value = original.value = result.prompt;
     emit('saved', result);
   } catch (e) {
     error.value = e.message;
@@ -31,110 +39,133 @@ async function save() {
   }
 }
 </script>
+
 <template>
-  <Modal title="Настройки ИИ" @close="emit('close')">
-    <form @submit.prevent="save">
-      <div class="modal-body">
-        <div class="model-row">
-          <span
-            ><strong>{{ model }}</strong
-            ><small>{{ embedded ? 'Встроенная модель' : 'Ollama' }}</small></span
-          >
-          <button v-if="desktop" type="button" class="subtle-button" @click="emit('model')">
-            Сменить модель
-          </button>
-        </div>
-        <label for="personal-prompt">Личный промпт</label>
-        <p class="modal-note" id="prompt-help">
-          Какие кадры предлагать на удаление, а какие оставлять? Модель сверит пожелания с
-          описаниями фото и видео.
-        </p>
-        <textarea
-          id="personal-prompt"
-          class="full-input"
-          v-model="value"
-          maxlength="1500"
-          rows="6"
-          :disabled="saving || original === null"
-          aria-describedby="prompt-help"
-          placeholder="Например, предлагай на удаление фото ценников. Оставляй снимки с концертов, даже если они тёмные."
-        />
-        <div class="counter">
-          <button
-            type="button"
-            class="text-button"
-            :disabled="saving || !value"
-            @click="value = ''"
-          >
-            Очистить
-          </button>
-          <span>{{ value.length }} / 1 500</span>
-        </div>
-        <p class="modal-note">
-          Действует на всю библиотеку.
-          {{ paused ? 'Проверка начнётся после снятия паузы.' : '' }} Приватность и ваши решения
-          сохранятся. Файлы удаляете только вы.
-        </p>
-        <p v-if="error" role="alert" class="error-box">{{ error }}</p>
-      </div>
-      <footer class="modal-footer">
-        <button class="subtle-button" type="button" @click="emit('close')">Отмена</button>
-        <button
-          class="primary-button"
-          :disabled="saving || original === null || original === value.trim()"
-        >
-          Сохранить
+  <div class="settings-page">
+    <ModelSettings
+      v-if="stats.desktop != null"
+      :desktop="stats.desktop"
+      :model="model"
+      :active="stats.embedded ? 'embedded' : stats.selectedModel"
+      :issue="stats.modelProblem ? stats.issue : ''"
+      @updated="emit('updated')"
+    />
+    <form class="settings-section" @submit.prevent="save">
+      <header>
+        <h2><label for="personal-prompt">Личный промпт</label></h2>
+      </header>
+      <p id="prompt-help">
+        Какие кадры предлагать на удаление, а какие оставлять? Правило применяется ко всей
+        библиотеке. Ваши решения и приватность сохранятся.
+      </p>
+      <textarea
+        id="personal-prompt"
+        class="full-input"
+        v-model="draft"
+        maxlength="1500"
+        rows="5"
+        :disabled="saving || original === null"
+        aria-describedby="prompt-help"
+        placeholder="Например, предлагай на удаление фото показаний счётчиков. Оставляй снимки с концертов, даже если они тёмные."
+      />
+      <div class="counter">
+        <button type="button" class="text-button" :disabled="saving || !draft" @click="draft = ''">
+          Очистить
         </button>
-      </footer>
+        <span>{{ draft?.length || 0 }} / 1 500</span>
+      </div>
+      <p v-if="stats.paused">Проверка начнётся после снятия паузы.</p>
+      <p v-if="error" class="error-box" role="alert">
+        {{ error }}
+        <button v-if="original === null" type="button" class="text-button" @click="load">
+          Повторить
+        </button>
+      </p>
+      <div class="settings-actions">
+        <span v-if="dirty" class="unsaved" role="status">Есть несохранённые изменения</span>
+        <button
+          type="button"
+          v-if="dirty"
+          class="subtle-button"
+          :disabled="saving"
+          @click="draft = original"
+        >
+          Отменить
+        </button>
+        <button class="primary-button" :disabled="saving || !dirty">
+          {{ saving ? 'Сохраняем…' : 'Сохранить правило' }}
+        </button>
+      </div>
     </form>
-  </Modal>
+  </div>
 </template>
-<style scoped>
-.model-row,
-.counter {
+
+<style>
+.settings-page {
+  max-width: 780px;
+  margin-bottom: 32px;
+}
+.settings-section + .settings-section {
+  border-top: 1px solid var(--line);
+  padding-top: 25px;
+  margin-top: 28px;
+}
+.settings-section header,
+.settings-actions,
+.settings-section .counter {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 9px;
+  flex-wrap: wrap;
 }
-.model-row {
-  padding-bottom: 16px;
-  margin-bottom: 16px;
-  border-bottom: 1px solid var(--line);
-  font-size: 14px;
+.settings-section h2 {
+  font-size: 19px;
+  margin: 0;
+  letter-spacing: -0.35px;
 }
-.model-row small {
-  display: block;
-  font-size: 12px;
-  margin-top: 4px;
+.settings-section p {
   color: var(--muted);
-}
-label {
-  display: block;
   font-size: 14px;
-  margin-bottom: 6px;
-  font-weight: 600;
+  line-height: 1.55;
+  margin: 9px 0 15px;
 }
-textarea.full-input {
+.settings-section p.error-box {
+  color: #ffb2ad;
+}
+.settings-actions {
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+.settings-actions span {
+  margin-right: auto;
+  font-size: 13px;
+  color: var(--green);
+}
+.settings-actions span.unsaved {
+  color: var(--accent);
+}
+.settings-section textarea.full-input {
   display: block;
-  margin-top: 10px;
+  width: 100%;
+  min-height: 115px;
   resize: vertical;
-  min-height: 110px;
-  max-height: 40vh;
+  max-height: 50vh;
   font: inherit;
   font-size: 14px;
   line-height: 1.55;
   color: inherit;
   padding: 12px;
 }
-textarea:focus {
+.settings-section textarea:focus {
   outline: 1px solid var(--accent);
 }
-.counter {
-  margin: 4px 0 10px;
-  font-size: 12px;
+.settings-section .counter {
   color: var(--muted);
+  font-size: 12px;
+  margin: 5px 0;
 }
-.counter .text-button {
+.settings-section .counter .text-button {
   padding: 4px 0;
   font-size: 12px;
 }

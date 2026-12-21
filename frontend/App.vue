@@ -32,6 +32,8 @@ import {
 } from 'lucide-vue-next';
 import { categories, reviewReason, reviewLimit } from '../shared/library.js';
 import AnalysisMenu from './AnalysisMenu.vue';
+import { albumPage, filterAlbums } from './albums.js';
+import MoreAlbums from './MoreAlbums.vue';
 import AiSettings from './AiSettings.vue';
 import NotificationMenu from './NotificationMenu.vue';
 import PeopleGrid from './PeopleGrid.vue';
@@ -136,9 +138,34 @@ const notice = ref('');
 const undoSeries = ref(null);
 const loading = ref(true);
 const folderDialog = ref(null);
-const aiSettings = ref(false);
+const promptDraft = ref(null);
+const albumQuery = ref('');
+const albumLimit = ref(albumPage);
+const foundAlbums = computed(() =>
+  filterAlbums(albums.value, albumQuery.value, view.value, dateLabel),
+);
+const searchValue = computed({
+  get: () => (collection.value ? albumQuery.value : query.value),
+  set: (value) => {
+    if (!collection.value) query.value = value;
+    else {
+      albumQuery.value = value;
+      albumLimit.value = albumPage;
+      window.scrollTo(0, 0);
+    }
+  },
+});
+const searchHint = computed(
+  () =>
+    ({
+      categories: 'Найти тему',
+      people: 'Поиск по имени',
+      events: 'Событие, место или год',
+      places: 'Страна или город',
+      'series-list': 'Город или дата',
+    })[view.value] || 'Поиск по фото…',
+);
 function promptSaved({ prompt, pending }) {
-  aiSettings.value = false;
   notify(
     !prompt
       ? 'Личный промпт отключён'
@@ -186,6 +213,7 @@ const title = computed(
     route.value.title ||
     nav.flatMap((group) => group.items).find(({ id }) => id === view.value)?.label ||
     {
+      settings: 'Настройки ИИ',
       person: 'Фото с этим человеком',
       pending: 'На проверке',
       discarded: 'Отложенные',
@@ -215,7 +243,7 @@ const blocks = computed(() => {
   const days = Map.groupBy(photos.value, (photo) => photo.taken?.slice(0, length) ?? '');
   return [...days].map(([day, items]) => ({ day, items }));
 });
-const placeGroups = computed(() => [...Map.groupBy(albums.value, (album) => album.key)]);
+const placeGroups = computed(() => [...Map.groupBy(foundAlbums.value, (album) => album.key)]);
 const collectionIcon = computed(
   () => nav[1].items.find((item) => item.id === view.value)?.icon || Images,
 );
@@ -247,13 +275,22 @@ function go(next, key, name, city) {
     return;
   }
   const parent = collection.value === next ? view.value : null;
-  if (parent) {
+  if (view.value !== 'settings' && !privateView.value && view.value !== 'pending') {
     const anchor = document.activeElement.closest('[data-album]');
     const point = {
       y: window.scrollY,
+      loaded: photos.value.length,
+      query: query.value,
+      sort: sortOrder.value,
+      best: best.value,
+      reason: reason.value,
+      year: year.value,
       anchor: anchor?.dataset.album,
       top: anchor?.getBoundingClientRect().top,
       filter: storyFilter.value,
+      albumQuery: albumQuery.value,
+      limit: albumLimit.value,
+      hidden: hiddenPeople.value,
     };
     history.replaceState({ ...history.state, point }, '');
   }
@@ -274,17 +311,25 @@ function navigation() {
     hiddenPeople.value = false;
     mergeFrom.value = null;
   }
-  restorePoint = collectionTypes[next.view] ? history.state?.point : null;
+  restorePoint = history.state?.point;
+  notice.value = '';
+  folderDialog.value = errors.value = null;
+  rename.value = sidebarOpen.value = false;
+  queue.value?.close();
+  albumQuery.value = restorePoint?.albumQuery || '';
+  albumLimit.value = restorePoint?.limit || albumPage;
+  if (next.view === 'people') hiddenPeople.value = Boolean(restorePoint?.hidden);
   storyFilter.value = restorePoint?.filter || 'all';
   if (route.value.view !== next.view && !(privateView.value && privateViews.includes(next.view)))
     exposed.value = '';
   detail.value = null;
   photos.value = [];
   albums.value = [];
-  query.value = '';
-  year.value = '';
-  best.value = false;
-  reason.value = '';
+  query.value = restorePoint?.query || '';
+  sortOrder.value = restorePoint?.sort || 'new';
+  year.value = restorePoint?.year || '';
+  best.value = !!restorePoint?.best;
+  reason.value = restorePoint?.reason || '';
   selection.value = [];
   loading.value = true;
   total.value = 0;
@@ -292,7 +337,7 @@ function navigation() {
   window.scrollTo(0, 0);
 }
 
-async function restoreCollection() {
+async function restorePosition() {
   const point = restorePoint;
   if (!point) return;
   await nextTick();
@@ -319,8 +364,13 @@ function setSelection(ids) {
   selection.value = ids;
 }
 function toggleSelected(id, event) {
-  const next = toggleReview(photos.value, selection.value, id,
-    event.shiftKey ? selectionAnchor : null, view.value === 'series');
+  const next = toggleReview(
+    photos.value,
+    selection.value,
+    id,
+    event.shiftKey ? selectionAnchor : null,
+    view.value === 'series',
+  );
   if (!next) return notify('За один раз можно выбрать до ' + reviewLimit + ' файлов');
   selection.value = next;
   selectionAnchor = next.includes(id) ? id : null;
@@ -337,14 +387,14 @@ const photoQuery = computed(() =>
 );
 async function refresh({ background = false } = {}) {
   const serial = ++refreshSerial;
-  const limit = Math.min(720, Math.max(pageSize, photos.value.length));
+  const limit = Math.min(720, Math.max(pageSize, photos.value.length, restorePoint?.loaded || 0));
   const params = photoQuery.value + '&limit=' + limit;
   try {
     const [, result] = await Promise.all([
       api('/status').then((status) => {
         if (serial === refreshSerial) stats.value = status;
       }),
-      requiredReveal.value
+      requiredReveal.value || view.value === 'settings'
         ? null
         : collection.value
           ? api('/collections/' + collection.value + (hiddenPeople.value ? '?hidden=1' : ''))
@@ -353,19 +403,29 @@ async function refresh({ background = false } = {}) {
     if (serial !== refreshSerial) return;
     if (Array.isArray(result)) {
       albums.value = reuseRows(albums.value, result, (row) => JSON.stringify([row.key, row.city]));
-      void restoreCollection();
+      void restorePosition();
     } else if (result) {
       let items = result.items;
-      if (photos.value.length > limit && result.count > limit) {
+      const wanted = Math.min(result.count, restorePoint?.loaded || 0);
+      while (items.length && items.length < wanted) {
+        const page = await api('/photos?' + photoQuery.value + '&limit=720&offset=' + items.length);
+        if (serial !== refreshSerial) return;
+        if (!page.items.length) break;
+        items = items.concat(page.items);
+      }
+      if (photos.value.length > limit && result.count > limit && !restorePoint) {
         const refreshed = new Set(result.items.map(({ id }) => id));
         items = items.concat(photos.value.slice(limit).filter(({ id }) => !refreshed.has(id)));
       }
       photos.value = reuseRows(photos.value, items, (row) => row.id);
       if (selection.value.length)
-        selection.value = selection.value.filter((id) => items.some((p) => p.id === id));
+        selection.value = selection.value.filter((id) =>
+          items.some((p) => p.id === id && !p.favourite),
+        );
       if (detail.value && !photos.value.some((row) => row.id === detail.value.id))
         detail.value = null;
       total.value = result.count;
+      void restorePosition();
     } else {
       if (photos.value.length) photos.value = [];
       total.value = 0;
@@ -395,7 +455,6 @@ function scheduleRefresh() {
   }, 2000);
 }
 
-watch([route, exposed, hiddenPeople], () => void refresh());
 watch(
   [photoQuery, exposed],
   () => {
@@ -409,18 +468,17 @@ watch(
   },
   { flush: 'sync' },
 );
-watch([sortOrder, year, reason, best], () => {
-  photos.value = [];
-  window.scrollTo(0, 0);
-  void refresh();
-});
-watch(query, () => {
+// Collapse navigation and filter resets into one request. Debounce typing only.
+watch([route, exposed, hiddenPeople, sortOrder, year, reason, best, query], (next, old) => {
   clearTimeout(queryTimer);
-  queryTimer = setTimeout(() => {
-    photos.value = [];
-    window.scrollTo(0, 0);
-    void refresh();
-  }, 220);
+  const navigating = next[0] !== old[0];
+  if (!navigating) restorePoint = null;
+  photos.value = [];
+  loading.value = true;
+  window.scrollTo(0, 0);
+  if (next.slice(0, -1).every((value, i) => value === old[i]))
+    queryTimer = setTimeout(refresh, 220);
+  else void refresh();
 });
 watch(grid, (size) => localStorage.setItem('fototeka-grid', size));
 
@@ -486,14 +544,22 @@ async function control(action) {
   }
 }
 
-async function openModels() {
-  queue.value?.close();
-  sidebarOpen.value = false;
-  try {
-    await api('/control', { method: 'POST', body: { action: 'setup-ai' } });
-  } catch (failure) {
-    notify(failure.message);
-  }
+function openModels() {
+  go('settings');
+}
+function clearFilters() {
+  searchValue.value = '';
+  reason.value = '';
+  year.value = '';
+  best.value = false;
+}
+function conceal() {
+  detail.value = null;
+  setSelection([]);
+  photos.value = [];
+  exposed.value = '';
+  query.value = '';
+  window.scrollTo(0, 0);
 }
 
 async function openErrors() {
@@ -520,23 +586,34 @@ async function restoreSeries() {
   }
 }
 
+function completeReview(message, removed) {
+  setSelection([]);
+  const ids = new Set(removed);
+  if (ids.size) photos.value = photos.value.filter((photo) => !ids.has(photo.id));
+  notify(message);
+  void refresh();
+}
+
 function updatePhoto(photo, previousVisibility) {
+  const current = detail.value?.id === photo.id;
+  const index = photos.value.findIndex((item) => item.id === photo.id);
   if (view.value === 'series' && photo.series_excluded) {
-    detail.value = null;
+    if (current) detail.value = null;
+    if (index >= 0) photos.value.splice(index, 1);
     notify('Снимок убран из серии и остался в библиотеке', photo.id);
     void refresh();
     return;
   }
   if (
     photo.visibility !== previousVisibility ||
-    (photo.decision === 'discard' && !view.value.endsWith('discarded')) ||
+    (photo.decision === 'discard') !== view.value.endsWith('discarded') ||
+    (view.value === 'favourites' && !photo.favourite) ||
     (reviewing.value && (photo.decision !== null || photo.favourite))
   ) {
-    const index = photos.value.findIndex((item) => item.id === photo.id);
-    if (reviewing.value && photo.visibility === previousVisibility && index >= 0) {
-      photos.value.splice(index, 1);
+    if (index >= 0) photos.value.splice(index, 1);
+    if (current && reviewing.value && photo.visibility === previousVisibility && index >= 0) {
       detail.value = photos.value[index] ?? photos.value[index - 1] ?? null;
-    } else detail.value = null;
+    } else if (current) detail.value = null;
     notify(
       photo.visibility !== previousVisibility
         ? photo.visibility === 1
@@ -547,8 +624,7 @@ function updatePhoto(photo, previousVisibility) {
           : 'Решение сохранено',
     );
   } else {
-    detail.value = photo;
-    const index = photos.value.findIndex(({ id }) => id === photo.id);
+    if (current) detail.value = photo;
     if (index >= 0) photos.value[index] = photo;
   }
   void refresh();
@@ -577,6 +653,8 @@ function startMerge() {
   go('people');
 }
 function showHidden(value) {
+  albumQuery.value = '';
+  albumLimit.value = albumPage;
   hiddenPeople.value = value;
   albums.value = [];
   loading.value = true;
@@ -598,18 +676,34 @@ async function nameEvent() {
 }
 
 function keyboard(event) {
-  if (event.key === 'Escape' && selection.value.length && !detail.value &&
-      !document.querySelector('dialog[open]') && !event.target.closest('input, textarea, select')) {
+  if (event.defaultPrevented) return;
+  if (event.key === 'Escape' && sidebarOpen.value) {
+    sidebarOpen.value = false;
+    return;
+  }
+  if (
+    event.key === 'Escape' &&
+    selection.value.length &&
+    !detail.value &&
+    !document.querySelector('dialog[open]') &&
+    !event.target.closest('input, textarea, select')
+  ) {
     setSelection([]);
     return;
   }
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+  if (document.querySelector('dialog[open]')) return;
+  if (search.value && (event.metaKey || event.ctrlKey) && event.code === 'KeyK') {
     event.preventDefault();
     search.value?.focus();
   }
 }
 
+const compactScreen = matchMedia('(max-width:760px)');
+function closeSidebar() {
+  sidebarOpen.value = false;
+}
 onMounted(() => {
+  compactScreen.addEventListener('change', closeSidebar);
   history.scrollRestoration = 'manual';
   window.addEventListener('hashchange', navigation);
   window.addEventListener('keydown', keyboard);
@@ -619,6 +713,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   pageRequest?.abort();
+  compactScreen.removeEventListener('change', closeSidebar);
   window.removeEventListener('hashchange', navigation);
   window.removeEventListener('keydown', keyboard);
   stream?.close();
@@ -660,7 +755,13 @@ onBeforeUnmount(() => {
         </div>
       </nav>
       <div class="sidebar-footer">
-        <button class="source-button" @click="folderDialog = 'manage'">
+        <button
+          class="source-button"
+          @click="
+            sidebarOpen = false;
+            folderDialog = 'manage';
+          "
+        >
           <span class="source-icon"><HardDrive :size="17" /></span>
           <span
             ><strong>Папки библиотеки</strong><small>{{ sourceLabel }}</small></span
@@ -669,10 +770,9 @@ onBeforeUnmount(() => {
         </button>
         <button
           class="nav-item ai-settings"
-          @click="
-            sidebarOpen = false;
-            aiSettings = true;
-          "
+          :class="{ 'nav-active': view === 'settings' }"
+          :aria-current="view === 'settings' ? 'page' : undefined"
+          @click="openModels"
         >
           <Settings :size="18" :stroke-width="1.75" />
           <span
@@ -684,31 +784,37 @@ onBeforeUnmount(() => {
       </div>
     </aside>
 
-    <div class="workspace">
+    <div class="workspace" :inert="sidebarOpen">
       <header class="topbar">
         <button
           class="icon-button mobile-menu"
           aria-label="Открыть меню"
           @click="sidebarOpen = true"
+          :aria-expanded="sidebarOpen"
         >
           <Menu :size="22" />
         </button>
-        <div class="search-box" v-if="!collection">
+        <div class="search-box" v-if="view !== 'settings' && !requiredReveal">
           <Search :size="17" />
           <input
             ref="search"
-            v-model="query"
+            v-model="searchValue"
             type="search"
-            placeholder="Поиск по фото…"
-            aria-label="Поиск по фото"
+            :placeholder="searchHint"
+            :aria-label="collection ? searchHint : 'Поиск по фото'"
           />
-          <button v-if="query" class="clear-search" aria-label="Очистить поиск" @click="query = ''">
+          <button
+            v-if="searchValue"
+            class="clear-search"
+            aria-label="Очистить поиск"
+            @click="searchValue = ''"
+          >
             <X :size="15" />
           </button>
           <kbd v-else>Ctrl K</kbd>
         </div>
         <div v-else class="header-location">
-          <span>Коллекции</span><ChevronRight :size="13" /><strong>{{ title }}</strong>
+          <span>{{ view === 'settings' ? 'Настройки' : 'Библиотека' }}</span>
         </div>
         <div class="top-actions">
           <NotificationMenu
@@ -727,7 +833,21 @@ onBeforeUnmount(() => {
             @errors="openErrors"
             @model="openModels"
           />
-          <button class="primary-button top-add" @click="folderDialog = 'add'">
+          <button
+            v-if="exposed && !requiredReveal"
+            class="subtle-button top-add"
+            aria-label="Скрыть снимки"
+            title="Скрыть снимки"
+            @click="conceal"
+          >
+            <Shield :size="17" /><span>Скрыть</span>
+          </button>
+          <button
+            v-else
+            class="primary-button top-add"
+            aria-label="Добавить папку"
+            @click="folderDialog = 'add'"
+          >
             <Plus :size="19" /><span>Добавить папку</span>
           </button>
         </div>
@@ -741,14 +861,10 @@ onBeforeUnmount(() => {
           <div>
             <h1>{{ title }}</h1>
             <p v-if="titleNote">{{ titleNote }}</p>
-            <p v-else-if="view === 'all'">
-              {{ fileCount(stats.total) }}
-              <template v-if="stats.pending">
-                <span>·</span>
-                <button class="text-button" @click="go('pending')">
-                  На проверке ({{ count(stats.pending) }})
-                </button>
-              </template>
+            <p v-else-if="view === 'all' && stats.pending">
+              <button class="text-button" @click="go('pending')">
+                На проверке ({{ count(stats.pending) }})
+              </button>
             </p>
           </div>
           <button v-if="view === 'person'" class="subtle-button" @click="editPerson">
@@ -787,8 +903,18 @@ onBeforeUnmount(() => {
           <small v-if="best">По одному кадру из серии, без временных снимков и дублей</small>
         </div>
         <div v-if="view === 'review' || view === 'discarded'" class="review-tabs">
-          <button :class="{ active: view === 'review' }" @click="go('review')">Предложения</button>
-          <button :class="{ active: view === 'discarded' }" @click="go('discarded')">
+          <button
+            :aria-pressed="view === 'review'"
+            :class="{ active: view === 'review' }"
+            @click="go('review')"
+          >
+            Предложения
+          </button>
+          <button
+            :aria-pressed="view === 'discarded'"
+            :class="{ active: view === 'discarded' }"
+            @click="go('discarded')"
+          >
             Отложенные
           </button>
           <button v-if="stats.privateReview" @click="go('private-review')">
@@ -809,10 +935,22 @@ onBeforeUnmount(() => {
             Отложенные
           </button>
         </div>
-        <ReviewReasons v-if="view === 'review'" :reason="reason" :stats="stats"
-          @reason="reason = $event" />
+        <ReviewReasons
+          v-if="view === 'review'"
+          :reason="reason"
+          :stats="stats"
+          @reason="reason = $event"
+        />
 
-        <div v-if="requiredReveal" class="empty-panel">
+        <AiSettings
+          v-if="view === 'settings'"
+          v-model:draft="promptDraft"
+          :stats="stats"
+          :model="modelName"
+          @updated="refresh()"
+          @saved="promptSaved"
+        />
+        <div v-else-if="requiredReveal" class="empty-panel">
           <span class="empty-icon"><Shield :size="30" :stroke-width="1.55" /></span>
           <h2>
             {{ privateView ? 'Приватные снимки скрыты' : 'Возможны приватные снимки' }}
@@ -830,14 +968,21 @@ onBeforeUnmount(() => {
         </div>
 
         <Stories
-          v-else-if="view === 'events' && albums.length"
+          v-else-if="view === 'events' && foundAlbums.length"
           v-model:filter="storyFilter"
-          :albums="albums"
+          :albums="foundAlbums"
+          :limit="albumLimit"
+          @more="albumLimit += albumPage"
+          @update:filter="albumLimit = albumPage"
           @open="go"
         />
         <PeopleGrid
           v-else-if="view === 'people'"
           :albums="albums"
+          :visible="foundAlbums"
+          :limit="albumLimit"
+          @more="albumLimit += albumPage"
+          @reset-search="searchValue = ''"
           :hidden="hiddenPeople"
           :initial="mergeFrom"
           :loading="loading"
@@ -851,7 +996,7 @@ onBeforeUnmount(() => {
             }
           "
         />
-        <template v-else-if="collection && albums.length">
+        <template v-else-if="collection && foundAlbums.length">
           <section
             v-if="view === 'places'"
             v-for="[country, cities] in placeGroups"
@@ -893,7 +1038,7 @@ onBeforeUnmount(() => {
           </section>
           <div v-else class="album-grid">
             <button
-              v-for="album in albums"
+              v-for="album in foundAlbums.slice(0, albumLimit)"
               :key="album.key"
               :data-album="album.key"
               class="album-card"
@@ -917,15 +1062,29 @@ onBeforeUnmount(() => {
               >
             </button>
           </div>
+          <MoreAlbums
+            v-if="view !== 'places' && albumLimit < foundAlbums.length"
+            :key="albumLimit"
+            @more="albumLimit += albumPage"
+          />
         </template>
 
         <template v-else-if="!collection && photos.length">
           <div class="gallery-toolbar" :class="{ 'review-toolbar': batchView }">
-            <span v-if="!selection.length">{{ query ? 'Найдено · ' : '' }}{{ fileCount(total) }}</span>
-            <ReviewBar v-if="batchView" :key="photoQuery" :view="view" :total="total"
-              :selection="selection" :photos="photos"
-              @selection="setSelection" @notice="notify"
-              @complete="setSelection([]); notify($event); refresh()" />
+            <span v-if="!selection.length"
+              >{{ query ? 'Найдено · ' : '' }}{{ fileCount(total) }}</span
+            >
+            <ReviewBar
+              v-if="batchView"
+              :key="photoQuery"
+              :view="view"
+              :total="total"
+              :selection="selection"
+              :photos="photos"
+              @selection="setSelection"
+              @notice="notify"
+              @complete="completeReview"
+            />
             <div v-if="!selection.length" class="view-controls">
               <select
                 v-if="view !== 'series'"
@@ -943,6 +1102,7 @@ onBeforeUnmount(() => {
                 <button
                   :class="{ chosen: grid === 'normal' }"
                   aria-label="Крупная сетка"
+                  :aria-pressed="grid === 'normal'"
                   @click="grid = 'normal'"
                 >
                   <Grid2X2 :size="16" />
@@ -950,6 +1110,7 @@ onBeforeUnmount(() => {
                 <button
                   :class="{ chosen: grid === 'compact' }"
                   aria-label="Компактная сетка"
+                  :aria-pressed="grid === 'compact'"
                   @click="grid = 'compact'"
                 >
                   <LayoutGrid :size="17" />
@@ -972,7 +1133,11 @@ onBeforeUnmount(() => {
                 <button
                   class="photo-card"
                   :aria-label="photo.label || photo.name"
-                  @click="batchView && $event.shiftKey ? toggleSelected(photo.id, $event) : detail = photo"
+                  @click="
+                    batchView && $event.shiftKey
+                      ? toggleSelected(photo.id, $event)
+                      : (detail = photo)
+                  "
                 >
                   <img :src="image(photo)" alt="" loading="lazy" />
                   <span v-if="view === 'series' && photo.series_pick" class="best-label"
@@ -1040,7 +1205,7 @@ onBeforeUnmount(() => {
           /></span>
           <h2>
             {{
-              query
+              searchValue || year || best || reason
                 ? 'Ничего не нашлось'
                 : !stats.sources.length
                   ? 'Добавьте папку с фотографиями'
@@ -1051,7 +1216,19 @@ onBeforeUnmount(() => {
                       : 'Здесь пока пусто'
             }}
           </h2>
-          <p v-if="query">Попробуйте другое слово, название города или имя файла.</p>
+          <button
+            v-if="searchValue || year || best || reason"
+            class="subtle-button"
+            @click="clearFilters"
+          >
+            Сбросить фильтры
+          </button>
+          <p v-else-if="view === 'favourites' && stats.sources.length">
+            Откройте снимок и нажмите «В избранное».
+          </p>
+          <p v-else-if="view === 'review' && stats.sources.length">
+            Сейчас нет снимков, требующих решения.
+          </p>
           <p v-else-if="!stats.sources.length">
             Выберите папку на компьютере. AI Photo Manager соберёт библиотеку и запустит анализ.
           </p>
@@ -1092,7 +1269,10 @@ onBeforeUnmount(() => {
     :sample="stats.sample"
     :initial="folderDialog === 'add'"
     @close="folderDialog = null"
-    @change="refresh"
+    @change="
+      photos = [];
+      refresh();
+    "
   />
   <PhotoDetail
     v-if="activeDetails"
@@ -1108,25 +1288,20 @@ onBeforeUnmount(() => {
     @updated="updatePhoto"
     @browse="go"
   />
-  <AiSettings
-    v-if="aiSettings"
-    :desktop="stats.desktop"
-    :embedded="stats.embedded"
-    :model="modelName"
-    :paused="stats.paused"
-    @close="aiSettings = false"
-    @model="openModels"
-    @saved="promptSaved"
-  />
   <Modal v-if="errors" title="Файлы с ошибками" @close="errors = null">
     <div class="modal-body">
+      <p v-if="!errors.length" class="modal-note">Сейчас ошибок нет.</p>
+      <p v-else-if="errors.length < stats.errors" class="modal-note">
+        Показаны последние {{ errors.length }} из {{ count(stats.errors) }}. Повторная обработка
+        затронет все файлы с ошибками.
+      </p>
       <ul class="errors-list">
         <li v-for="(item, i) in errors" :key="i">
           <strong>{{ item.name }}</strong><small>{{ item.error }}</small>
         </li>
       </ul>
     </div>
-    <footer class="modal-footer">
+    <footer v-if="errors.length" class="modal-footer">
       <button class="primary-button" @click="control('retry')">
         <RefreshCw :size="16" /> Повторить обработку
       </button>

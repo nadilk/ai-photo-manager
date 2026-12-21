@@ -14,6 +14,9 @@ try {
     page.setDefaultTimeout(5000);
     const errors = [], writes = [];
     page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (message) => {
+      if (message.type() === 'error') errors.push(message.text());
+    });
     const total = 3964;
     await page.route('**/api/**', (route) => {
       const request = route.request();
