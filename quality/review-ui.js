@@ -122,6 +122,9 @@ try {
     await page.getByRole('button', { name:'В корзину…' }).click();
     await dialog.getByRole('button', { name:/Переместить в корзину/ }).click();
     await dialog.getByRole('progressbar').waitFor();
+    await page.mouse.click(3, 3);
+    await page.keyboard.press('Escape');
+    assert.ok(await dialog.isVisible(), 'An in-progress operation must stay visible');
     const progress = dialog.locator('.recycle-progress');
     await progress.getByText((completed * recycleBatchSize) + ' из ' + discarded.toLocaleString('ru'), {exact:true}).waitFor();
     assert.ok(await progress.evaluate((row) => {

@@ -3,6 +3,29 @@ import { chromium } from 'playwright-core';
 import { preview } from 'vite';
 import { fixture } from './ui-fixture.js';
 
+async function checkBackdrop(page, dialog) {
+  const heading = dialog.locator('h2');
+  await heading.waitFor();
+  const { x, y, width, height } = await heading.boundingBox();
+  const line = y + height / 2;
+  const drag = async (from, to) => {
+    await page.mouse.move(from, line);
+    await page.mouse.down();
+    await page.mouse.move(to, line, { steps: 8 });
+    await page.mouse.up();
+    assert.ok(await dialog.isVisible(), 'Dragging across the dialog edge must not dismiss it');
+  };
+  const right = page.viewportSize().width - 3;
+  await drag(x + width - 5, 3);
+  assert.ok((await page.evaluate(() => window.getSelection().toString())).trim().length);
+  await drag(3, x + 4);
+  await drag(x + 2, right);
+  await drag(3, right);
+  if (page.viewportSize().width <= 760) await page.touchscreen.tap(3, Math.round(line));
+  else await page.mouse.click(3, line);
+  await dialog.waitFor({ state: 'hidden' });
+}
+
 async function audit(page, url, width, state) {
   const loc = (selector) => page.locator(selector);
   const button = (name) => page.getByRole('button', { name, exact: true });
@@ -34,6 +57,8 @@ async function audit(page, url, width, state) {
     return route.fallback();
   });
   await page.goto(url.replace(/\/$/, ''));
+  await click('Выбрать папку');
+  await checkBackdrop(page, dialog);
   await click('Выбрать папку');
   await page.getByLabel('Путь к папке').fill('D:/Альбом');
   await click('Подключить папку');
@@ -71,6 +96,8 @@ async function audit(page, url, width, state) {
   await page.getByLabel('Год съёмки').selectOption('2024');
   await search.fill('нет');
   await click('Сбросить фильтры');
+  await card.click();
+  await checkBackdrop(page, dialog);
   await card.click();
   await click('На весь экран');
   await loc('.lightbox-stage.expanded').waitFor();
@@ -280,7 +307,7 @@ try {
     [1024, 640],
     [390, 844],
   ]) {
-    const page = await browser.newPage({ viewport: { width, height } });
+    const page = await browser.newPage({ viewport: { width, height }, hasTouch: width <= 760 });
     page.setDefaultTimeout(5500);
     const state = await fixture(page);
     try {
