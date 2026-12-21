@@ -149,7 +149,10 @@ app.post('/api/notifications', (req, res) => {
   res.status(204).end();
 });
 
-app.get('/api/events', (_req, res) => {
+app.get('/api/events', (req, res) => {
+  // Stop pre-upgrade tabs from immediately reclaiming every connection
+  // when the desktop service restarts. 204 ends EventSource retries.
+  if (req.query.shared !== '1') return res.status(204).end();
   res.type('text/event-stream');
   res.set('Connection', 'keep-alive');
   res.flushHeaders();

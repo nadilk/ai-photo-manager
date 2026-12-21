@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { retryThumbnail } from './thumbnails.js';
+import { watchLibrary } from './library-updates.js';
 import {
   Aperture,
   Archive,
@@ -225,7 +226,7 @@ const detail = ref(null);
 const sidebarOpen = ref(false);
 const rename = ref(false);
 const titleInput = ref('');
-let stream,
+let stopUpdates,
   refreshTimer,
   queryTimer,
   toastTimer,
@@ -895,8 +896,7 @@ onMounted(() => {
   history.scrollRestoration = 'manual';
   window.addEventListener('hashchange', navigation);
   window.addEventListener('keydown', keyboard);
-  stream = new EventSource('/api/events');
-  stream.onmessage = scheduleRefresh;
+  stopUpdates = watchLibrary(scheduleRefresh);
   void refresh();
 });
 onBeforeUnmount(() => {
@@ -904,7 +904,7 @@ onBeforeUnmount(() => {
   compactScreen.removeEventListener('change', closeSidebar);
   window.removeEventListener('hashchange', navigation);
   window.removeEventListener('keydown', keyboard);
-  stream?.close();
+  stopUpdates?.();
   clearTimeout(refreshTimer);
   clearTimeout(queryTimer);
   clearTimeout(toastTimer);
