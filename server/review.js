@@ -3,7 +3,7 @@ import { archiveDecision } from './review-learning.js';
 import { removePreviews } from './playback.js';
 import trash from 'trash';
 import { stat } from 'node:fs/promises';
-import { assertSource } from './files.js';
+import { assertSource, confirmedMissing } from './files.js';
 import { sha256 } from './media.js';
 import { bumpPeople } from './people.js';
 import { transaction, visibility } from './db.js';
@@ -37,6 +37,36 @@ export async function cleanRecycled(db, previews) {
       // Windows may still have an open player handle. Retry on the next pass.
     }
   }
+}
+
+function clearHistory(db, ids) {
+  db.prepare(
+    `DELETE FROM review_history WHERE EXISTS (
+       SELECT 1 FROM json_each(changes) WHERE json_extract(value,'$.id') IN (SELECT value FROM json_each(?))
+    )`,
+  ).run(JSON.stringify(ids));
+}
+
+// Explorer changes are not training decisions. Never touch originals here.
+// Run in the HTTP process so recycling and active playback jobs are visible.
+export async function cleanMissing(db, previews, candidates) {
+  const gone = await confirmedMissing(candidates);
+  if (!gone.length) return 0;
+  const current = db.prepare(
+    'SELECT 1 FROM photos WHERE id=? AND path=? AND size=? AND modified=? AND present=0',
+  );
+  const removed = transaction(db, () => {
+    const ids = [];
+    for (const row of gone) {
+      if (inFlight.has(row.id) || !current.get(row.id, row.path, row.size, row.modified)) continue;
+      forgetPhoto(db, row);
+      ids.push(row.id);
+    }
+    if (ids.length) clearHistory(db, ids);
+    return ids.length;
+  });
+  if (removed) await cleanRecycled(db, previews);
+  return removed;
 }
 
 export function migrateRecycled(db) {
@@ -178,11 +208,7 @@ export async function reviewBatch(db, body, access, remove = trash, previews) {
   }
   if (changed) {
     const gone = rows.filter((row) => !failedIds.includes(row.id)).map((row) => row.id);
-    db.prepare(
-      `DELETE FROM review_history WHERE access=? AND EXISTS (
-       SELECT 1 FROM json_each(changes) WHERE json_extract(value,'$.id') IN (SELECT value FROM json_each(?))
-    )`,
-    ).run(access, JSON.stringify(gone));
+    clearHistory(db, gone);
   }
   if (previews && changed) await cleanRecycled(db, previews);
   return { changed, failed, failedIds };

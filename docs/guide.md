@@ -40,6 +40,8 @@ Under **AI settings → Analysis model**, choose any [supported model](../README
 
 ## Removing files
 
+If you delete a file in Explorer, the app hides it on the next scan. After 10 seconds it checks the folder again. If the folder is accessible and the file is still missing, the app removes the catalog entry and previews. This does not train the review system. Restoring the file later imports it as a new item.
+
 **Ctrl+A** selects all matches for the current filters, including unloaded pages. Use Shift to select a range and Esc to cancel selection. **Ctrl+Z** can undo catalog review decisions. The public and private queues have separate histories. Moving files to the Windows Recycle Bin is a separate operation outside this undo history. Check synchronized folders before confirming.
 
 ## Updates

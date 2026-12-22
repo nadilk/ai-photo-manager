@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { mkdtemp, mkdir, copyFile, stat, rm, rename } from 'node:fs/promises';
@@ -22,7 +23,7 @@ async function until(read, accept, timeout = 20000) {
 
 test(
   'HTTP catalog watches new files and keeps restricted previews out of the public scope',
-  { timeout: 65000 },
+  { timeout: 90000 },
   async (t) => {
     const temp = await mkdtemp(path.join(tmpdir(), 'fototeka-'));
     const library = path.join(temp, 'library');
@@ -285,5 +286,26 @@ test(
     assert.equal((await json('/photos/' + duplicate.items[0].id)).analysis_model, alternative);
     assert.equal((await stat(first)).mtimeMs, original.mtimeMs);
     assert.equal((await stat(first)).size, original.size);
+
+    // A delete outside the app must be picked up by the watcher, without a
+    // manual refresh or a new training example for the retained duplicate.
+    const data = path.join(temp, 'data');
+    const db = new DatabaseSync(path.join(data, 'fototeka.sqlite'), { readOnly: true, timeout: 5000 });
+    try {
+      const lookup = db.prepare('SELECT id, size, modified, present FROM photos WHERE id=?');
+      const copy = lookup.get(duplicate.items[0].id);
+      const key = path.join(data, 'previews', `${copy.id}-${copy.size}-${copy.modified}`);
+      for (const suffix of ['.jpg', '.webp']) await stat(key + suffix);
+      await rm(path.join(library, 'Копия.jpg'));
+      await until(() => json('/status'), (s) => s.total === 1);
+      await until(() => lookup.get(copy.id), (row) => !row, 30000);
+      await until(() => db.prepare('SELECT count(*) n FROM preview_cleanup').get().n, n => n === 0);
+      for (const suffix of ['.jpg', '.webp']) await assert.rejects(stat(key + suffix), { code: 'ENOENT' });
+      assert.equal(db.prepare('SELECT count(*) n FROM recycled_examples').get().n, 0);
+      assert.equal(lookup.get(restricted.id).present, 1);
+      assert.equal((await stat(first)).mtimeMs, original.mtimeMs);
+    } finally {
+      db.close();
+    }
   },
 );

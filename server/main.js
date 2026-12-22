@@ -9,7 +9,7 @@ import { existsSync } from 'node:fs';
 import sharp from './sharp.js';
 import { learningStatus, reviewExample, setLearning } from './review-learning.js';
 import { editCollection } from './albums.js';
-import { reviewBatch, privateRevision, cleanRecycled, migrateRecycled } from './review.js';
+import { reviewBatch, privateRevision, cleanRecycled, cleanMissing, migrateRecycled } from './review.js';
 import { previewCopies } from './review-copies.js';
 import { playbackCopy } from './playback.js';
 import { Worker } from 'node:worker_threads';
@@ -119,6 +119,19 @@ function startWorker() {
     },
   });
   worker.on('message', (update) => {
+    if (update.type === 'missing') {
+      // Give temporary moves and sync clients time to restore a file.
+      const { candidates } = update;
+      setTimeout(async () => {
+        if (stopping) return;
+        try {
+          if (await cleanMissing(db, previews, candidates)) announce();
+        } catch {
+          console.warn('Missing file cleanup deferred until the next scan.');
+        }
+      }, 10000).unref();
+      return;
+    }
     status = update;
     announce();
   });

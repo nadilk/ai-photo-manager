@@ -150,7 +150,7 @@ async function scan() {
         }
       }
       try {
-        const { files, complete } = await inventory(source.path, data);
+        const { files, complete, listed } = await inventory(source.path, data);
         if (!scanSource.get(source.id)) continue;
         const old = new Map(selectPhotos.all(source.id).map((photo) => [photo.path, photo]));
         const outdated = [];
@@ -181,11 +181,9 @@ async function scan() {
               );
             }
           }
-          if (complete) {
-            const missing = db.prepare(
-              'UPDATE photos SET present = 0 WHERE id = ? AND present = 1',
-            );
-            for (const { id } of old.values()) missing.run(id);
+          const missing = db.prepare('UPDATE photos SET present=0 WHERE id=? AND present=1');
+          for (const photo of old.values()) {
+            if (complete || listed.has(path.dirname(photo.path))) missing.run(photo.id);
           }
           db.prepare('UPDATE sources SET scanned_at=?, warning=? WHERE id=?').run(
             Date.now(),
@@ -193,6 +191,9 @@ async function scan() {
             source.id,
           );
         });
+        // Include previously hidden rows so cleanup survives restarts and upgrades.
+        const candidates = [...old.values()].filter(p => listed.has(path.dirname(p.path)));
+        if (candidates.length) parentPort.postMessage({ type: 'missing', candidates });
         for (const photo of outdated) clearPreview(photo);
       } catch {
         db.prepare('UPDATE sources SET warning=? WHERE id=?').run(

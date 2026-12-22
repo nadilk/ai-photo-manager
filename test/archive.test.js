@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, rm, stat, rename, readFile, truncate, utimes } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile, rm, stat, rename, readFile, truncate, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
@@ -8,7 +8,7 @@ import { openDatabase, previewKey } from '../server/db.js';
 import { partition, choosePicks } from '../server/groups.js';
 import { sampleTimes, sha256, captureTime, prepareMedia } from '../server/media.js';
 import { applySelection } from '../server/selection.js';
-import { reviewBatch } from '../server/review.js';
+import { cleanMissing, reviewBatch } from '../server/review.js';
 import { listPhotos, collections } from '../server/catalog.js';
 
 test('a longer burst tolerates reframing but separates scene changes and distant locations', () => {
@@ -121,6 +121,48 @@ test('recycling requires an explicit second decision and rejects content replace
   } finally {
     db.close();
     await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test('external cleanup rechecks the directory, the file and the catalog before purging a missing video', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'album-missing-'));
+  const db = openDatabase(':memory:');
+  try {
+    const folder = path.join(root, 'camera');
+    const file = path.join(folder, 'clip.mp4');
+    db.prepare('INSERT INTO sources(path) VALUES(?)').run(root);
+    db.prepare(`INSERT INTO photos(source_id,path,name,size,modified,kind,present,private,decision)
+      VALUES(1,?,'clip.mp4',4,42,'video',0,1,'keep')`).run(file);
+    db.exec(`INSERT INTO albums(title) VALUES('Clips');
+      INSERT INTO album_items VALUES(1,1);
+      INSERT INTO collection_options(kind,key,cover) VALUES('album','1',1);
+      INSERT INTO review_history(access,action,changes) VALUES(1,'keep','[{"id":1}]');
+      INSERT INTO vision(photo,embedding) VALUES(1,x'00');`);
+    const row = db.prepare('SELECT * FROM photos').get();
+    const preview = path.join(root, previewKey(row) + '-browser.mp4');
+    await writeFile(preview, 'cached');
+    const check = () => cleanMissing(db, root, [row]);
+    assert.equal(await check(), 0, 'parent unavailable');
+    await mkdir(folder);
+    await writeFile(file, 'back');
+    assert.equal(await check(), 0, 'restored before the next scan');
+    assert.equal(await readFile(file, 'utf8'), 'back');
+    await rm(file);
+    db.exec('UPDATE photos SET present=1');
+    assert.equal(await check(), 0, 'stale scan');
+    db.exec('UPDATE photos SET present=0');
+    assert.equal(await cleanMissing(db, root, [{ ...row, modified: 41 }]), 0, 'different version');
+    assert.equal(await readFile(preview, 'utf8'), 'cached');
+    assert.equal(db.prepare('SELECT decision FROM photos').get().decision, 'keep');
+    assert.equal(await check(), 1);
+    await assert.rejects(stat(preview), { code: 'ENOENT' });
+    for (const table of ['photos', 'album_items', 'vision', 'review_history', 'preview_cleanup', 'recycled_examples'])
+      assert.equal(db.prepare('SELECT count(*) n FROM ' + table).get().n, 0);
+    assert.equal(db.prepare('SELECT cover FROM collection_options').get().cover, null);
+    assert.equal(await check(), 0, 'already cleaned');
+  } finally {
+    db.close();
+    await rm(root, { recursive: true, force: true });
   }
 });
 
