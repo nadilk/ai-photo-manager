@@ -1,4 +1,4 @@
-import sharp from 'sharp';
+import sharp from './sharp.js';
 import { adjustPortrait } from './portrait-quality.js';
 import { frontal } from './eye-shape.js';
 

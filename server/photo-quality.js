@@ -1,4 +1,4 @@
-import sharp from 'sharp';
+import sharp from './sharp.js';
 import { mentionsPeople } from './topics.js';
 
 // Only reconsider a model-only blur cap. Measured focus, blinking, exposure

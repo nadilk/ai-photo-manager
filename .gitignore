@@ -19,6 +19,8 @@ release/
 !docs/screenshots/detail-en.jpg
 !docs/screenshots/library-ru.jpg
 !docs/screenshots/detail-ru.jpg
+!docs/screenshots/album-en.jpg
+!docs/screenshots/album-ru.jpg
 *.jpeg
 *.heic
 *.webp

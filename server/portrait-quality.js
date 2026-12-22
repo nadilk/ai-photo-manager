@@ -1,4 +1,4 @@
-import sharp from 'sharp';
+import sharp from './sharp.js';
 import path from 'node:path';
 import { previewKey, visibility } from './db.js';
 import { mentionsPeople } from './topics.js';

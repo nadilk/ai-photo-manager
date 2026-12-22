@@ -1,4 +1,4 @@
-import sharp from 'sharp';
+import sharp from './sharp.js';
 
 // Project the nose onto the line between the eyes. A large offset means
 // one eye may be hidden by a profile, even when the head is tilted.

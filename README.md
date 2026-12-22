@@ -10,7 +10,7 @@ Choose the folders you want to browse. Photos and videos are analyzed on your co
 
 *The photos in this example are AI-generated.*
 
-## Three things to try
+## Things to try
 
 **Review.** Start with the shots the app suggests taking another look at. Open a photo to see why it was flagged. Press **K** to keep it, **D** to mark it for removal or **→** to skip it. Moving files to the Windows Recycle Bin takes a separate confirmation. Deleting a synced file can affect other devices.
 
@@ -27,6 +27,10 @@ Go to **Private → Show private items** to check. Use **Move to library** or **
 Use **Select** in either view to change privacy or mark several files for removal at once.
 
 **My albums.** Select photos and click **Add to album**. One photo can be in both “Summer at the beach” and “Best of the year” without taking up extra disk space. Albums and topics use the highest-rated shots as covers. To pick your own, open the collection, click **Select**, choose one shot and click **Set as cover**.
+
+![Choosing a cover for the “Summer in the mountains” album](docs/screenshots/album-en.jpg)
+
+*The photos in this example are AI-generated.*
 
 ## Get started
 

@@ -1,5 +1,5 @@
 import * as ort from 'onnxruntime-node';
-import sharp from 'sharp';
+import sharp from './sharp.js';
 import path from 'node:path';
 import { eyeOpening } from './series-eyes.js';
 

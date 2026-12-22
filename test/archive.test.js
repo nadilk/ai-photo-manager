@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, rm, stat, rename, readFile, utimes } from 'node:fs/promises';
+import { mkdtemp, writeFile, rm, stat, rename, readFile, truncate, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { openDatabase } from '../server/db.js';
+import sharp from 'sharp';
+import { openDatabase, previewKey } from '../server/db.js';
 import { partition, choosePicks } from '../server/groups.js';
-import { sampleTimes, sha256, captureTime } from '../server/media.js';
+import { sampleTimes, sha256, captureTime, prepareMedia } from '../server/media.js';
 import { applySelection } from '../server/selection.js';
 import { reviewBatch } from '../server/review.js';
 import { listPhotos, collections } from '../server/catalog.js';
@@ -120,5 +121,44 @@ test('recycling requires an explicit second decision and rejects content replace
   } finally {
     db.close();
     await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test('a freshly indexed private photo can be moved immediately and only a successful move purges its previews', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'album-fresh-'));
+  const db = openDatabase(':memory:');
+  try {
+    const file = path.join(root, 'fresh.jpg');
+    const jpeg = await sharp({ create: { width: 320, height: 240, channels: 3, background: '#5187aa' } })
+      .jpeg().toBuffer();
+    await writeFile(file, jpeg);
+    const modified = Math.trunc((await stat(file)).mtimeMs);
+    const item = { id: 1, size: jpeg.length, modified, decision: null };
+    const photo = { ...item, root, path: file, name: 'fresh.jpg', kind: 'photo' };
+    const { digest } = await prepareMedia(photo, { previews: root });
+    const previews = ['.webp', '.jpg'].map(suffix => path.join(root, previewKey(photo) + suffix));
+    db.prepare('INSERT INTO sources(path) VALUES(?)').run(root);
+    db.prepare(`INSERT INTO photos(source_id,path,name,size,modified,kind,media_state,private,digest)
+      VALUES(1,?,?,?,?, 'photo','ready',1,?)`).run(file, photo.name, item.size, modified, digest);
+    await reviewBatch(db, { items: [item], action: 'discard' }, 1);
+    item.decision = 'discard';
+    const request = { items: [item], action: 'recycle', confirm: 'windows-recycle' };
+    const blocked = async () => { throw new Error('busy'); };
+    assert.deepEqual((await reviewBatch(db, request, 1, blocked, root)).failedIds, [1]);
+    for (const preview of previews) assert.ok((await stat(preview)).size > 0);
+    assert.equal(db.prepare('SELECT decision FROM photos WHERE id=1').get().decision, 'discard');
+    const staged = file + '.staged';
+    const move = ([src]) => rename(src, staged);
+    assert.equal((await reviewBatch(db, request, 1, move, root)).changed, 1);
+    assert.deepEqual(await readFile(staged), jpeg);
+    // Windows permits renaming a memory-mapped JPEG, but shrinking it fails
+    // while the decoder still holds a mapping. Probe only the staged test copy.
+    await truncate(staged, 0);
+    for (const preview of previews) await assert.rejects(stat(preview), { code: 'ENOENT' });
+    for (const table of ['photos', 'preview_cleanup', 'recycled_examples', 'review_history'])
+      assert.equal(db.prepare('SELECT count(*) n FROM ' + table).get().n, 0);
+  } finally {
+    db.close();
+    await rm(root, { recursive: true, force: true });
   }
 });

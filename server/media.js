@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import exifr from 'exifr';
-import sharp from 'sharp';
+import sharp from './sharp.js';
 import { previewKey } from './db.js';
 import { assertSource } from './files.js';
 import { videoColor, videoFilter } from './video-color.js';

@@ -1,4 +1,4 @@
-import sharp from 'sharp';
+import sharp from './sharp.js';
 
 // A night scene can be intentional. Require a separate sharpness problem,
 // no clear subject tag and a uniformly dark sequence, not just a dark poster.

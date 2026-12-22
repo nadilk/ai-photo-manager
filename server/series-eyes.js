@@ -1,5 +1,5 @@
 import path from 'node:path';
-import sharp from 'sharp';
+import sharp from './sharp.js';
 import { previewKey, visibility } from './db.js';
 
 // Face Mesh v2. Projected lid spacing relative to eye width compensates

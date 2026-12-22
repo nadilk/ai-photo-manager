@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkdir, stat, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import sharp from 'sharp';
+import sharp from './sharp.js';
 import { learningStatus, reviewExample, setLearning } from './review-learning.js';
 import { editCollection } from './albums.js';
 import { reviewBatch, privateRevision, cleanRecycled, migrateRecycled } from './review.js';
