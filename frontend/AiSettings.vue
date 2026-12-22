@@ -158,6 +158,12 @@ async function changeLanguage(event) {
         aria-describedby="prompt-help"
         :placeholder="t('Например, предлагай на удаление фото показаний счётчиков. Оставляй снимки с концертов, даже если они тёмные.')"
       />
+      <div class="counter">
+        <button type="button" class="text-button" :disabled="saving || !draft" @click="draft = ''">
+          {{ t('Очистить') }}
+        </button>
+        <span>{{ draft?.length || 0 }} / 1 500</span>
+      </div>
       <label class="rule-mode">
         <input type="checkbox" v-model="visual" :disabled="saving || original === null" />
         {{ t('Проверять сами фото и кадры видео') }}
@@ -167,12 +173,6 @@ async function changeLanguage(event) {
       <p v-if="stats.personalPending" role="status">
         {{ t('Ожидают проверки по правилу ·') }} {{ stats.personalPending.toLocaleString(locale) }}
       </p>
-      <div class="counter">
-        <button type="button" class="text-button" :disabled="saving || !draft" @click="draft = ''">
-          {{ t('Очистить') }}
-        </button>
-        <span>{{ draft?.length || 0 }} / 1 500</span>
-      </div>
       <button v-if="!dirty && original && (stopped || stats.personalPending)" type="button"
         class="subtle-button" :disabled="saving" @click="save(stopped ? 'resume' : 'stop')">
         {{ stopped ? t('Проверить оставшиеся файлы') : t('Остановить повторную проверку') }}

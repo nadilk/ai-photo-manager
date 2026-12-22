@@ -352,6 +352,13 @@ async function audit(page, url, width, state) {
   await loc('.choices label').first().waitFor();
   const rule = loc('#personal-prompt');
   await rule.fill('Тест');
+  const counter = loc('.settings-section .counter');
+  assert.equal(await counter.locator('span').innerText(), '4 / 1 500');
+  const field = await rule.boundingBox();
+  const row = await counter.boundingBox();
+  const mode = await loc('.rule-mode').boundingBox();
+  assert.ok(field.y + field.height <= row.y && row.y + row.height <= mode.y,
+    'Clear and the character count belong between the rule text and the visual check');
   await nav('Все снимки');
   await search.fill('семья');
   await card.waitFor();
