@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Private security report / Закрытый отчёт об уязвимости
+    url: https://github.com/nadilk/ai-photo-manager/security/advisories/new
+    about: Report vulnerabilities privately. Не публикуйте сведения об уязвимостях в открытом доступе.

@@ -4,9 +4,13 @@
 
 Find the best shots from a trip, look up an old photo by what’s in it, and review duplicates before you delete anything. AI Photo Manager watches folders you choose on Windows. Photos, face groups, GPS data and AI analysis stay on your computer.
 
+![Photo library with filters, favorites and ratings on the thumbnails](docs/screenshots/library-en.jpg)
+
+*Both screenshots use AI-generated demo photos.*
+
 ## Try it with one folder
 
-1. Download `AI-Photo-Manager-Setup.exe` from a published [release](https://github.com/nadilk/ai-photo-manager/releases). If there is no installer yet, follow the [source instructions](docs/development.md). This build is unsigned. Windows application control may block it.
+1. Download **[AI Photo Manager for Windows x64](https://github.com/nadilk/ai-photo-manager/releases/latest/download/AI-Photo-Manager-Setup.exe)**. The installer is unsigned and Windows may block it. See the [release notes and SHA-256 checksum](https://github.com/nadilk/ai-photo-manager/releases/latest) or [build from source](docs/development.md).
 2. Install for the current Windows user. Leave **FFmpeg** selected for video support. This optional download is about 120 MB.
 3. Choose **Built-in Qwen 3.5 9B** or pick a compatible model already in Ollama. **Later** skips the model download. You can finish setup in **AI settings**.
 4. Open the tray icon and choose **Add folder**. Start with a small folder so you can check the speed and results. The library opens in your browser at [127.0.0.1:4318](http://127.0.0.1:4318/). Closing the tab leaves analysis running.
@@ -27,6 +31,8 @@ The desktop app starts its own local Ollama process with cloud features disabled
 
 ## How review works
 
+![A photo with a caption, topic and scores for sharpness, lighting, composition and timing](docs/screenshots/detail-en.jpg)
+
 * **Browse** photos by people, places, events or topics. Search by file name, description or place. **Highlights** picks a representative from each burst.
 * **Review** explains why a shot was flagged. Press **K** to keep it, **D** to mark it for removal or **→** to skip. For exact copies, choose which file path to keep. The app rechecks copies before recycling them.
 * **Teach it your preferences** with individual keep and removal decisions. Recommendations need consistent choices across at least five capture dates. You can disable learning. A personal rule such as “Keep concert photos even when they’re dark” applies to descriptions and can miss details.
@@ -40,4 +46,4 @@ Private items are hidden from the main gallery. This is a viewing filter. Anyone
 
 The default catalog is in `%LOCALAPPDATA%\Programs\AI Photo Manager\data`. Quit from the tray before backing up this directory. Originals and AI model files need their own backups. Uninstalling leaves the catalog in place.
 
-[User guide](docs/guide.md) · [Development and testing](docs/development.md) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY.md)
+[User guide](docs/guide.md) · [Development and testing](docs/development.md) · [Report a bug](https://github.com/nadilk/ai-photo-manager/issues/new/choose) · [Security](SECURITY.md) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY.md)

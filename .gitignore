@@ -15,6 +15,10 @@ release/
 *.mp4
 *.mov
 *.jpg
+!docs/screenshots/library-en.jpg
+!docs/screenshots/detail-en.jpg
+!docs/screenshots/library-ru.jpg
+!docs/screenshots/detail-ru.jpg
 *.jpeg
 *.heic
 *.webp

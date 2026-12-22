@@ -1,0 +1,42 @@
+name: Bug report / Сообщить об ошибке
+description: Report a problem with AI Photo Manager in English or Russian. Можно писать по-русски.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This report is public.** Use synthetic files. Leave out personal photos, screenshots of your library, names, GPS data, file paths, databases, credentials and raw logs. [Report security issues privately](https://github.com/nadilk/ai-photo-manager/security/advisories/new).
+
+        **Этот отчёт увидят все.** Используйте искусственные примеры. Не публикуйте личные снимки, скриншоты своей библиотеки, имена, координаты, пути к файлам, базы, ключи и полные логи. [Об уязвимости сообщите приватно](https://github.com/nadilk/ai-photo-manager/security/advisories/new).
+  - type: input
+    id: environment
+    attributes:
+      label: App and Windows versions / Версии программы и Windows
+      placeholder: 2.5.0, Windows 11 x64
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model and language / Модель и язык
+      placeholder: Qwen 3.5 9B, English
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / Как повторить
+      description: Start with a test folder. Начните с тестовой папки.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual behavior / Что ожидали и что произошло
+      description: Redact any error text before sharing. Удалите личные данные из текста ошибки.
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy / Конфиденциальность
+      options:
+        - label: I removed personal data and secrets. Я убрал личные данные и секреты.
+          required: true
