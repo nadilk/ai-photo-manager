@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { readFileSync, readdirSync } from 'node:fs';
+import { applySelection } from '../server/selection.js';
 import { ollama } from '../server/model.js';
 import { topicsFor, browseTopics, mentionsOnePerson } from '../server/topics.js';
 import { matchPreferences } from '../server/personal.js';
@@ -27,15 +28,17 @@ test('all translated UI literals have a matching English string', () => {
 test('English topics distinguish live shows, group portraits, real animals and scenery', () => {
   for (const [category, label, extras, expected] of [
     ['celebrations', 'A band performs on a brightly lit stage.', [], 'concerts'],
+    ['celebrations', 'Концертная площадка с яркими прожекторами и толпой зрителей', [], 'concerts'],
     ['portraits', 'Two smiling women posing for a selfie.', [], 'together'],
     ['animals', 'A dog running on the beach', ['outdoors'], 'outdoors'],
     ['food', 'A birthday cake with lit candles', ['celebrations'], 'celebrations'],
     ['everyday', 'Fish swimming in a pond', [], 'animals'],
-
   ]) assert.ok(topicsFor(category, label, extras).includes(expected), label);
   assert.deepEqual(JSON.parse(browseTopics('["portraits"]', 'Две подруги делают селфи')), ['together']);
   assert.ok(!topicsFor('animals', 'A stuffed toy dog').includes('animals'));
-  assert.ok(!topicsFor('everyday', 'A concert poster').includes('concerts'));
+  for (const label of ['A concert poster', 'A ticket for a concert', 'Empty stage before a concert',
+    'Афиша концерта на площадке с толпой зрителей', 'Пустая концертная площадка'])
+    assert.ok(!topicsFor('everyday', label).includes('concerts'));
   assert.equal(mentionsOnePerson('Woman smiling on a trail'), true);
   assert.deepEqual(JSON.parse(browseTopics('["travel","outdoors"]', 'Mountain lake')), ['outdoors']);
 });
@@ -90,5 +93,27 @@ test('model requests use the selected language directly, including retries and s
     assert.match(analysis[1].content, lang === 'ru' ? /Russian caption/ : /English caption/);
     assert.match(story[0].content, lang === 'ru' ? /русское название/ : /English album title/);
     if (lang === 'en') assert.doesNotMatch(JSON.stringify([photo, analysis, story]), /Russian|[а-яё]/iu);
+  }
+});
+
+test('caption language does not override privacy or protect a severe defect', () => {
+  for (const kind of ['photo', 'video']) {
+    for (const label of ['A person in a room', 'Человек в комнате']) {
+      for (const [attire, setting, expected] of [
+        ['ordinary', 'other', 0], ['underwear', 'other', 1],
+        ['ambiguous', 'other', 1], ['swimwear', 'waterfront', 0],
+      ]) {
+        const photo = {
+          label, kind, category: 'everyday', score: 2, suggested: 1,
+          facts: JSON.stringify({
+            privacy: 'public', issues: ['blur'], pose: 'not_posed',
+            scores: { sharpness: 1, composition: 3, lighting: 4, moment: 2 },
+          }),
+        };
+        const row = applySelection(photo, { attire, setting, purpose: 'memory' }, 'local');
+        assert.equal(row.private, expected);
+        assert.equal(row.suggested, 1);
+      }
+    }
   }
 });

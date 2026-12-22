@@ -210,7 +210,7 @@ export function applySelection(photo, observation, model, verification = null) {
 // corroborated by the original rating, before the portrait score caps.
 // Duplicate checks and explicit user decisions remain independent.
 const isolatedDetail =
-  /^(?:крупный план[: ]+)?(?:спина|плечо|локоть|рук[аи]|ног[аи]|колени|ступни|затылок|часть тела|фрагмент одежды|нижняя часть тела|верхняя часть тела)(?:\s|$)/iu;
+  /^(?:(?:a )?close[- ]up of )?(?:a |the )?(?:back of (?:a |the )?head|shoulder|elbow|hand|arm|legs?|knees|feet|body part|piece of clothing|lower body|upper body)\b|^(?:крупный план[: ]+)?(?:спина|плечо|локоть|рук[аи]|ног[аи]|колени|ступни|затылок|часть тела|фрагмент одежды|нижняя часть тела|верхняя часть тела)(?:\s|$)/iu;
 
 export function privateAssessment(facts, photo) {
   const { selection, issues = [], portrait } = facts;

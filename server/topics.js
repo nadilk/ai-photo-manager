@@ -139,12 +139,12 @@ function together(label) {
 const performance = /концерт|лазерн\S+ шоу|на сцене|сцена с |\b(?:concert|on stage|stage lights|laser show)\b/iu;
 // An empty stage, concert ticket or photo zone is not a live performance.
 function livePerformance(label) {
-  if (/\b(?:tickets?|poster|broadcast|on TV|on screen|empty stage)\b/iu.test(label)) return false;
+  if (/билет|афиш|плакат|реклам|трансляци|по телевизору|на экране|пустая сцена/iu.test(label) ||
+      /\b(?:tickets?|poster|broadcast|on TV|on screen|empty stage)\b/iu.test(label)) return false;
   if (/\b(?:concert|live music)\b/iu.test(label) ||
       (/\bstage\b/iu.test(label) && /\b(?:band|singer|perform\w*|musicians?)\b/iu.test(label))) return true;
-  if (/билет|афиш|плакат|реклам|трансляци|по телевизору|на экране|пустая сцена/iu.test(label))
-    return false;
   return (
+    (/концертн[а-яё]+ площадк[а-яё]*/iu.test(label) && /толп[а-яё]* зрител/iu.test(label)) ||
     (/сценой|перед сцен[а-яё]*/iu.test(label) &&
       /толп|зрител|публик/iu.test(label) &&
       /выступлен|концертн|ночн[а-яё]+ мероприяти/iu.test(label)) ||
