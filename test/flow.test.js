@@ -122,6 +122,7 @@ test(
         body: JSON.stringify(body),
       });
 
+    assert.equal((await update('/settings/language', { language: 'ru' }, 'PUT')).status, 204);
     assert.equal((await update('/control', { action: 'pause' })).status, 202);
     // A whole library exceeds the ordinary JSON budget. Nonexistent files
     // must reach version validation and fail without changing the catalogue.

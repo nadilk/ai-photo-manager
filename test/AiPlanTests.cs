@@ -15,7 +15,10 @@ class TestPlan
         var clean = new AiPlan(target, null, null);
         Check(clean.NeedEngine && clean.Pull && clean.Download > 8000000000L);
         Check(!Directory.Exists(target));
+        Ui.Language = "ru";
         Check(AiChoice.Available(target)[0].ToString().Contains("Рекомендуется"));
+        Ui.Language = "en";
+        Check(AiChoice.Available(target)[0].ToString().Contains("Recommended"));
 
         Directory.CreateDirectory(Path.Combine(engine, "lib", "ollama"));
         File.WriteAllText(Path.Combine(engine, "ollama.exe"), "test");

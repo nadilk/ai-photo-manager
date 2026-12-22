@@ -23,6 +23,9 @@ jobs:
           package-manager-cache: false
       - name: Prepare isolated test directory and video tools
         run: |
+          # The runner's default 8.3 TEMP alias differs from the canonical source path.
+          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
           "PHOTO_DATA_DIR=$env:RUNNER_TEMP\apm-tests" >> $env:GITHUB_ENV
           "PHOTO_QUALITY_DIR=$env:RUNNER_TEMP\apm-quality" >> $env:GITHUB_ENV
           .\setup-video.ps1

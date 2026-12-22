@@ -106,7 +106,9 @@ for (const [color, transfer] of [
           '-f',
           'lavfi',
           '-i',
-          'testsrc2=size=128x96:rate=12:duration=2',
+          // Newer FFmpeg versions take transfer metadata from the source frames.
+          'testsrc2=size=128x96:rate=12:duration=2,format=yuv420p10le,' +
+            'setparams=color_primaries=bt2020:color_trc=' + transfer + ':colorspace=bt2020nc',
           '-pix_fmt',
           'yuv420p10le',
           '-c:v',

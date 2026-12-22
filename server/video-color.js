@@ -13,7 +13,8 @@ export function videoColor(metadata) {
 export function videoFilter(side, color, playback = false) {
   const scale = `scale='min(${side},iw)':'min(${side},ih)':force_original_aspect_ratio=decrease`;
   const resize = scale + ':force_divisible_by=2' + (playback ? ',fps=30' : '');
-  if (color !== 'pq' && color !== 'hlg') return playback ? resize + ',format=yuv420p' : scale;
+  if (color !== 'pq' && color !== 'hlg') return playback ? resize + ',format=yuv420p'
+    : scale + ':out_range=full,format=yuvj420p';
   const transfer = color === 'pq' ? 'smpte2084' : 'arib-std-b67';
   // Resize before floating point conversion. Some phones mark the YUV matrix as reserved.
   return [
