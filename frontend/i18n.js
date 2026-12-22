@@ -3,7 +3,8 @@ import * as shared from '../shared/library.js';
 
 // The server renders the catalogue language before Vue starts. Node tests and
 // static previews use the original Russian UI unless explicitly configured.
-export const locale = globalThis.document?.documentElement.lang === 'en' ? 'en' : 'ru';
+const devLanguage = import.meta.env?.DEV && globalThis.localStorage?.getItem('apm-dev-language');
+export const locale = (devLanguage || globalThis.document?.documentElement.lang) === 'en' ? 'en' : 'ru';
 export const t = (text) =>
   locale === 'en' && Object.hasOwn(english, text) ? english[text] : text;
 

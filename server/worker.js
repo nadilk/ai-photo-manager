@@ -2,7 +2,7 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { assertSource, inventory, mediaKind, watchFolder } from './files.js';
-import { getSetting, openDatabase, previewKey, transaction } from './db.js';
+import { getSetting, setSetting, openDatabase, previewKey, transaction } from './db.js';
 import { loadGeography } from './geography.js';
 import {
   geoFields,
@@ -47,7 +47,20 @@ let photoModel = workerData.photoModel;
 upgradeObservations(db);
 const language = () => getSetting(db, 'language', 'ru');
 let modelService = ollama(ollamaUrl, language);
-const geographicLookup = loadGeography(geography, language).catch(() => null);
+// Country and city names are grouping keys. Keep one notation throughout
+// a library even when the user later switches the caption language.
+let placeLanguage = getSetting(db, 'placeLanguage', null);
+if (!placeLanguage && db.prepare('SELECT 1 FROM photos WHERE country IS NOT NULL LIMIT 1').get()) {
+  placeLanguage = 'ru';
+  setSetting(db, 'placeLanguage', placeLanguage);
+}
+const geographicLookup = loadGeography(geography, () => {
+  if (!placeLanguage) {
+    placeLanguage = language();
+    setSetting(db, 'placeLanguage', placeLanguage);
+  }
+  return placeLanguage;
+}).catch(() => null);
 const watchers = new Map();
 let currentScan;
 let scanAgain;

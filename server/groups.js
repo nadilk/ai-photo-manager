@@ -1,6 +1,6 @@
 import { reviewSeries } from './series-review.js';
 import { distance } from './geography.js';
-import { transaction, visibility } from './db.js';
+import { getSetting, transaction, visibility } from './db.js';
 import { topicsFor, completeAnimalSequence } from './topics.js';
 import { learnReview } from './review-learning.js';
 import { checkSeriesFocus } from './portrait-quality.js';
@@ -186,7 +186,7 @@ export function partition(photos) {
   return { series: bursts.filter((burst) => burst.length >= 2), event: events };
 }
 
-function eventTitle(rows) {
+function eventTitle(rows, language) {
   const votes = new Map();
   for (const row of rows) {
     if (row.visible !== 0 || !row.facts) continue;
@@ -205,17 +205,18 @@ function eventTitle(rows) {
     [
       city,
       date &&
-        new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(
+        new Intl.DateTimeFormat(language, { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(
           new Date(date + 'T00:00:00Z'),
         ),
     ]
       .filter(Boolean)
       .join(' · ') ||
-    'Событие'
+    (language === 'en' ? 'Event' : 'Событие')
   );
 }
 
 export function rebuildGroups(db) {
+  const language = getSetting(db, 'language', 'ru');
   const photos = db
     .prepare(
       `
@@ -294,7 +295,8 @@ export function rebuildGroups(db) {
         const existing = [...votes].sort((a, b) => b[1] - a[1]).find(([id]) => !used.has(id))?.[0];
         const id = existing ?? nextId++;
         used.add(id);
-        save.run(kind, id, kind === 'event' ? eventTitle(rows) : 'Похожие кадры');
+        save.run(kind, id, kind === 'event' ? eventTitle(rows, language) :
+          language === 'en' ? 'Similar shots' : 'Похожие кадры');
         for (const row of rows) assigned.set(row.id, id);
       }
       const update = db.prepare(`UPDATE photos SET ${field} = ? WHERE id = ?`);

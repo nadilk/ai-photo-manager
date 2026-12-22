@@ -65,6 +65,7 @@ async function changeLanguage(event) {
   field.disabled = true;
   try {
     await api('/settings/language', { method: 'PUT', body: { language: field.value } });
+    if (import.meta.env.DEV) localStorage.setItem('apm-dev-language', field.value);
     location.reload();
   } catch (e) {
     field.value = locale;
@@ -242,9 +243,9 @@ async function changeLanguage(event) {
 }
 .settings-section select {
   font: inherit;
-  background: var(--panel, #181b21);
+  background: var(--surface);
   color: inherit;
-  border: 1px solid var(--line, #555);
+  border: 1px solid var(--line);
   border-radius: 8px;
   padding: 7px 12px;
 }

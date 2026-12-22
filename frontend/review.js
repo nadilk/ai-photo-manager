@@ -1,4 +1,4 @@
-import { t } from './i18n.js';
+import { locale, t } from './i18n.js';
 import { api, fileCount } from './library.js';
 
 export function reviewRequest(privateView, action, rows, filter) {
@@ -17,7 +17,8 @@ export function undoTitle(step) {
     restore: t('Вернуть'),
     copies: t('Разбор копий'),
   }[step.action];
-  return t('Отменить «') + label + '» · ' + fileCount(step.count) + ' (Ctrl+Z)';
+  const action = locale === 'en' ? 'Undo “' + label + '”' : 'Отменить «' + label + '»';
+  return action + ' · ' + fileCount(step.count) + ' (Ctrl+Z)';
 }
 
 // Keep one public bookmark on this device, never filenames or free text.

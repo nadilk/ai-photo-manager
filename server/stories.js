@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { getSetting } from './db.js';
 import { collections } from './catalog.js';
 
 const hour = 3600000;
@@ -23,7 +24,7 @@ function continues(group, next) {
   return gap <= 3 * hour && span <= 12 * hour && Boolean(last.social) === Boolean(next.social);
 }
 
-function summarize(episodes) {
+function summarize(episodes, language) {
   const count = episodes.reduce((sum, episode) => sum + episode.count, 0);
   const ranked = episodes.toSorted(
     (a, b) => b.favourite - a.favourite || b.score - a.score || b.count - a.count,
@@ -37,9 +38,10 @@ function summarize(episodes) {
   const travel = episodes.some(isOuting);
   let title = lead.custom || lead.title;
   if (!lead.custom && episodes.length > 1 && travel && places.length) {
-    title = places.slice(0, 2).join(' и ');
+    title = places.slice(0, 2).join(language === 'en' ? ' and ' : ' и ');
   } else if (!lead.custom && !lead.named) {
-    title = lead.social >= 2 ? 'Вместе' : lead.city || 'Моменты дня';
+    title = lead.social >= 2 ? (language === 'en' ? 'Together' : 'Вместе')
+      : lead.city || (language === 'en' ? 'Moments of the day' : 'Моменты дня');
   }
   // Prefer different episodes, then different series within each episode.
   const covers = [
@@ -64,7 +66,7 @@ function summarize(episodes) {
   };
 }
 
-export function buildStories(albums) {
+export function buildStories(albums, language = 'ru') {
   const groups = [];
   for (const episode of albums.toSorted((a, b) => a.first.localeCompare(b.first))) {
     if (
@@ -78,7 +80,7 @@ export function buildStories(albums) {
     else groups.push([episode]);
   }
   return groups
-    .map(summarize)
+    .map(group => summarize(group, language))
     .filter((story) => story.count >= 3 || story.episodes[0].custom || story.episodes[0].favourite)
     .reverse();
 }
@@ -100,7 +102,7 @@ function storySignature(story) {
 
 export function storiesFor(db) {
   const saved = db.prepare('SELECT * FROM story_titles WHERE key=?');
-  return buildStories(collections(db, 'event')).map((story) => {
+  return buildStories(collections(db, 'event'), getSetting(db, 'language', 'ru')).map((story) => {
     const signature = storySignature(story);
     const row = saved.get(story.key);
     const title =

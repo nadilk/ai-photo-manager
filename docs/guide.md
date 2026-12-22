@@ -1,0 +1,33 @@
+# Using AI Photo Manager
+
+[Getting started](../README.md) · [Русский](guide.ru.md)
+
+## Folders and files
+
+Choose **Library folders** to add a directory, run a scan or disconnect a folder. Disconnecting removes that folder’s catalog entries, ratings and manual decisions. The originals stay on disk. Save a copy of the catalog before disconnecting a folder you plan to use again. Files stored only in the cloud must be downloaded to the device for analysis.
+
+The tray icon opens the library. Right-click it to pause analysis, disable startup at Windows sign-in or quit the local server. Pausing AI analysis still lets the app index files. You can close the browser without interrupting a scan. Check the bell for missing models, files that could not be decoded and folder errors.
+
+## Finding photos
+
+* Topics overlap. A pond with fish can appear in Nature and Animals. Manually choosing a topic replaces the automatic set.
+* People groups repeated faces from the main gallery. Name or hide a face, merge groups, undo the last merge or detach a wrong match from a photo. Check suggestions before merging.
+* Places uses GPS metadata to estimate the nearest city. The catalog keeps its original place naming convention to avoid splitting a city when you switch languages.
+* Events use capture time, location and related scenes. You can edit suggested titles. Bursts use timing and visual similarity. A long burst may have several picks.
+* Use **F** for full screen. During video playback, use Space to pause, arrow keys to seek five seconds, Shift and arrows to change files, and M to mute. HDR previews are tone-mapped to SDR. Compatible playback copies are created on demand.
+
+## Understanding a recommendation
+
+The four scores describe sharpness, lighting, composition and timing. The album score can be lower for documents, screenshots, temporary shots or clear defects. A low priority does not by itself mean you should delete a photo. Check the image and the explanation in the detail view.
+
+Your personal rule is checked against descriptions. The model must quote evidence from each matching caption. Clear the rule to return to ordinary recommendations. Manual choices take priority.
+
+With learning enabled, an individual removal mark counts as half a vote. Recycling it in the app makes that a full vote. Keeping an item counts in the opposite direction. One capture day contributes at most one vote. A change requires at least five supporting votes and 80% agreement. Undo removes the contribution. Bulk decisions, private media and exact copies are excluded. The model weights stay unchanged.
+
+## Removing files
+
+**Ctrl+A** selects all matches for the current filters, including unloaded pages. Use Shift to select a range and Esc to cancel selection. **Ctrl+Z** can undo catalog review decisions. The public and private queues have separate histories. Moving files to the Windows Recycle Bin is a separate operation outside this undo history. Check synchronized folders before confirming.
+
+## Updates
+
+Quit from the tray before copying the catalog. The installer remembers the current user's data directory. To connect an existing catalog use `/LibraryDir="C:\Path\To\data"`. A silent upgrade with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-` skips optional downloads and restores the tray only if previously running. Uninstalling keeps the data. Back up originals separately.

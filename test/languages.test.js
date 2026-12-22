@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -71,13 +72,23 @@ test('model requests use the selected language directly, including retries and s
   let lang = 'ru';
   const service = ollama('http://127.0.0.1:' + server.address().port, () => lang);
   for (lang of ['ru', 'en', 'ru']) {
+    await service.analyze('local', ['synthetic'], 'photo', undefined, true);
     const result = await service.analyze('local', ['synthetic'], 'video', undefined, true);
     assert.equal(JSON.parse(result.facts).language ?? 'ru', lang);
     await service.nameStory('local', []);
-    const [analysis, story] = messages.splice(0);
+    const [photo, analysis, story] = messages.splice(0);
+    // Static 2.4.47 request snapshots, using a dummy string instead of image data.
+    if (lang === 'ru') {
+      const digest = data => createHash('sha256').update(JSON.stringify(data)).digest('hex');
+      assert.deepEqual([photo, analysis, story].map(digest), [
+        'd7d50675a9f492f08e4e5ea4f5f560ee16acdfc0f5d1374e70f4c54b9d8db782',
+        '79aec551bd5796a0af69655d55b4f6a30f39727de9bb9bcc5bdb9345ca74c104',
+        'cc85d18e39c18a57494bd7d71537d8ed5aa7e9495be3c631acc12c8d8285896b',
+      ]);
+    }
     assert.match(analysis[0].content, lang === 'ru' ? /Russian sentence/ : /English sentence/);
     assert.match(analysis[1].content, lang === 'ru' ? /Russian caption/ : /English caption/);
     assert.match(story[0].content, lang === 'ru' ? /русское название/ : /English album title/);
-    if (lang === 'en') assert.doesNotMatch(JSON.stringify(analysis), /Russian|[а-яё]/iu);
+    if (lang === 'en') assert.doesNotMatch(JSON.stringify([photo, analysis, story]), /Russian|[а-яё]/iu);
   }
 });
