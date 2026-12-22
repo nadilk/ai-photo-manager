@@ -1,30 +1,25 @@
-# Проверка интерфейса AI Photo Manager
+# UI release checklist
 
-Запускайте `npm run test:ui` после сборки интерфейса и перед выпуском. Нужны Edge, Node 24 и FFmpeg с поддержкой VP8 из `data/tools/ffmpeg.exe` или переменной `FFMPEG_PATH`. Для сохранения снимков тестовых экранов в `.build` задайте в PowerShell `$env:UI_CAPTURE='1'`. Скрипты используют изолированный сервер Vite, перехватывают API и создают короткий ролик без звука. Удалять оригиналы или переключать модель пользователя для проверки не требуется.
+[Русский](ui-audit.ru.md) · [Testing guide](README.md)
 
-## Что проверять при каждом изменении
+Run `npm run test:ui` with Node 24, Edge and FFmpeg with VP8 support in `data/tools/ffmpeg.exe` or `FFMPEG_PATH`. In PowerShell, set `$env:UI_CAPTURE='1'` for screenshots in `.build`. The tests use local fixtures and a silent synthetic video.
 
-| Сценарий | Критерий готовности |
-| --- | --- |
-| Диалоги | Выделить текст и отпустить мышь за краем диалога, затем провести мышью с фона внутрь. Окно остаётся открытым. Обычный клик или касание фона закрывает окно. Во время переноса в корзину окно прогресса остаётся открытым по клику и Escape. |
-| Первый запуск и папки | Понятно, как добавить папку, проверить изменения и отключить её. До подтверждения видны путь, количество файлов, последствия для каталога и оригиналов. Отмена не посылает DELETE. |
-| Разбор | Пользователь может предсказать, что попадёт в выбор. Граница загруженной страницы не задаёт область действия. Прокрутка не меняет выбор. После фильтрации выбор очищается. В просмотрщике виден размер всего списка на удаление в текущей области приватности. Счётчик открывает этот список без фильтров. В корзину можно отправить только отмеченные файлы после просмотра списка и подтверждения. |
-| Карточка и видео | Открыть, перелистнуть, войти в полный экран, выйти, включить воспроизведение, поставить на паузу, перемотать, изменить звук и скорость. Запоздалое сохранение не возвращает к прошлому кадру. |
-| Приватность | До раскрытия нет миниатюр. Скрытие доступно после прокрутки. При выходе в обычный раздел и возврате назад приватные файлы остаются скрыты. |
-| Коллекции | Искать по имени, городу, теме и дате. Проверить пустой результат и сброс. Открыть альбом за первой порцией, вернуться к прежней карточке, проверить фильтр и фокус. Проверить и внутреннюю кнопку, и историю браузера. |
-| Портреты | Подписать, скрыть, вернуть, выбрать два портрета, изменить выбор лица на общем фото, объединить и отменить объединение. |
-| Обработка | Отличать паузу, выполнение и пропущенные файлы. Через статус открывается причина пропуска и повтор обработки. Через уведомление о модели открываются настройки. |
-| Настройки | Проверка текущей модели и выбор другой доступны на одной странице. Скачивание требует явного действия. Проверить отмену, устаревший список, недоступную модель и восстановление. Черновик правила переживает переход между разделами, применение требует сохранения. |
+- **Dialogs** — dragging across the dialog boundary keeps it open. Clicking or tapping the backdrop closes it. Escape and outside clicks leave an active Recycle Bin operation running.
+- **Folders** — add, scan and disconnect. Show the path, item count and consequences before confirmation. Cancel sends no DELETE.
+- **Selection** — verify scrolling, range selection, all filtered pages, cancel and filter changes. Protect favorites. Check both privacy scopes. The removal counter opens the unfiltered queue in its scope. Only confirmed marked items go to the Recycle Bin.
+- **Media** — navigate, toggle full screen, play, pause, seek and change volume and speed. A delayed save must not restore an old frame.
+- **Privacy** — hide thumbnails before reveal. Conceal after scrolling, navigation and Back. Verify hidden items disappear from album covers and counts.
+- **Collections** — search by name, city, topic and date. Check empty results, reset, focus and scroll restoration past the first page. Test both Back controls. Create and delete albums, change a cover and restore automatic selection.
+- **People** — name, hide, restore, select and merge portraits. Change the retained face on a shared photo and undo a merge.
+- **Processing** — distinguish paused, running and skipped files. Open errors, reveal a file, retry processing and navigate to model settings from an alert.
+- **Settings** — check model selection, consent to download or remove, cancellation, stale plans and unavailable models. Preserve a rule draft during navigation. Test canceling, stopping and resuming a recheck.
 
-## Протокол выпуска
+## Release checks
 
-- В `review-ui.js` проверить 1440×900, 1280×720 и 390×844. В `journeys.js` проверить 1440×900, 1024×640 и 390×844. Контролировать ошибки JavaScript и Vue, горизонтальную прокрутку, непреднамеренные запросы, смещение сетки и перекрытие кнопок. Для визуальной проверки открыть снимки экранов.
-- Отдельно проверить установленную версию. Убедиться, что список моделей приходит из трея, а проверка действующей модели проходит без мастера и сброса профиля. Проверить длинные списки на реальных объёмах. В обычном каталоге ограничиться просмотром.
-- Сверить целостность данных, количество файлов, пользовательские решения и результаты `npm run quality` и `node quality/navigation.js`. Успешные тесты на имитации API не подтверждают реальное скачивание модели или удаление через OneDrive.
-- Каждый обнаруженный дефект воспроизводить на минимальном примере. В тесте проверять бизнес-результат, сетевое действие и то, что остаётся на экране после него. Не привязывать ожидания к конкретному имени файла из библиотеки.
+Run `review-ui.js` at 1440×900, 1280×720 and 390×844 and `journeys.js` at 1440×900, 1024×640 and 390×844. Inspect screenshots for overflow, overlap and layout shifts. Check Vue and JavaScript errors and unexpected requests.
 
-## Длинный разбор
+Verify tray model discovery and model checks in the installed build. Use read-only checks with an existing library. Compare integrity, item counts, decisions and reference results. Mock APIs cannot verify real model downloads or synchronized folder behavior. Reproduce each bug in a small test and assert the request, result and final display.
 
-Сценарий `quality/long-review.js` загружает собранный интерфейс в Edge и обращается к функциям каталога через тестовый API с SQLite в памяти. В библиотеке 4 000 записей. Проверяются пропуск, перезагрузка, возобновление, 100 быстрых решений с переходом через границу порции, отмена с клавиатуры и мышью, выбор другой сохраняемой копии, исключение группы и переход к самым крупным роликам. Запрос списка после каждого решения считается регрессией. Отдельно проверить фоновые обновления в установленной версии. В этом сценарии поток событий отключён.
+`quality/long-review.js` uses Edge with 4,000 in-memory SQLite rows, testing skip, reload, resume, 100 quick decisions across page boundaries, undo, copy choices and large videos. A list reload per decision is a regression. Check live updates separately because this scenario disables the stream.
 
-В `test/review-workflow.test.js` проверяются изоляция приватных решений, устаревший план, атомарность отмены, фильтры, одинаковые имена, подмена сохраняемой копии. Тесты создают временные файлы и подставляют функцию перемещения. Они не используют системную корзину.
+`test/review-workflow.test.js` checks private isolation, stale plans, atomic undo, filters, duplicate names and replaced keepers with temporary files and a simulated move.

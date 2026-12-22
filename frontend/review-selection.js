@@ -9,15 +9,15 @@ export function extendSelection(current, additions) {
   return [...ids];
 }
 
-export function toggleReview(photos, current, id, anchor, series) {
+export function toggleReview(photos, current, id, anchor, series, gallery = false) {
   const end = photos.findIndex((p) => p.id === id);
-  if (end < 0 || photos[end].favourite) return current;
+  if (end < 0 || (!gallery && photos[end].favourite)) return current;
   if (current.includes(id)) return current.filter((value) => value !== id);
   if (anchor != null && current.includes(anchor)) {
     const start = photos.findIndex((p) => p.id === anchor);
     if (start >= 0) {
       const range = photos.slice(Math.min(start, end), Math.max(start, end) + 1);
-      return extendSelection(current, range.filter((p) => eligible(p, series)));
+      return extendSelection(current, range.filter((p) => gallery || eligible(p, series)));
     }
   }
   return extendSelection(current, [photos[end]]);

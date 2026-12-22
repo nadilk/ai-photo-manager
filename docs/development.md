@@ -8,9 +8,9 @@ Use Windows x64, Node.js 24 or later and npm. Use a dedicated folder for test da
 
 ```powershell
 npm ci
-.\setup-video.ps1
-.\setup-vision.ps1
-.\setup-geography.ps1
+.\scripts\setup-video.ps1
+.\scripts\setup-vision.ps1
+.\scripts\setup-geography.ps1
 ollama pull qwen3.5:9b
 npm run build
 npm start
@@ -41,11 +41,7 @@ The script uses the .NET Framework x64 compiler, Inno Setup and Node.js. It buil
 
 ## Release checklist
 
-1. Update the version in package.json, package-lock.json, desktop/setup.iss and desktop/Tray.cs. Review [notices and upstream sources](../THIRD_PARTY.md).
+1. Run `npm version patch --no-git-tag-version` for a patch release. The UI, tray and installer use the version from `package.json`. Commit the updated lockfile too. Review [notices and upstream sources](../THIRD_PARTY.md).
 2. The [Windows workflow](../.github/workflows/windows.yml) checks pushes and pull requests, including clean installation, restart, model detection without Ollama, upgrade and uninstall on a disposable runner. The hosted test defers the multi-gigabyte model download. It never uses a personal catalog.
 3. Before distributing a binary, test the interactive wizard, model download and real playback on clean hardware. Check application-control compatibility. The build currently has no code signing certificate.
 4. After merging a reviewed version, pushing a matching `vX.Y.Z` tag builds the installer and SHA-256 file and creates a **draft** GitHub release. Inspect the exact files and notes before publishing. A branch push cannot publish a release or change repository visibility.
-
-## Для разработки на русском
-
-Для запуска из исходников выполните команды в первом блоке. Нужны Windows x64, Node.js 24+ и локальная Ollama. Модель задаётся через `PHOTO_MODEL`. Для разработки запускайте `npm start`, поскольку `start.cmd` при наличии установленной версии откроет её. Сборка установщика выполняется командой `.\desktop\build.ps1`. Файл появится в `release`. Перед проверкой задайте отдельные каталоги из блока Checks. [Подробные сценарии](../quality/README.md) работают на синтетических файлах. Приватные эталоны в Git не добавляйте.

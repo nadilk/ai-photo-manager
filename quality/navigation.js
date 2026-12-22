@@ -51,8 +51,8 @@ try {
 } finally {
   db.close();
 }
-console.log('Навигация · пройдено', checks - failed.length, 'из', checks);
+console.log('Navigation · passed', checks - failed.length, 'of', checks);
 if (failed.length) {
-  console.log('Проверьте доступность и состав подборок', failed.join(', '));
+  console.log('Check availability and collection membership', failed.join(', '));
   process.exitCode ||= 1;
 }

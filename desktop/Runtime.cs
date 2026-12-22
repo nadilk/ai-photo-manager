@@ -51,18 +51,25 @@ namespace PhotoManager
         // Give each model server its own job. Switching releases only the previous GPU runner.
         sealed class ModelSession : IDisposable
         {
-            public readonly string Host;
+            public readonly string Host, Models;
             public readonly AiChoice Choice;
             public readonly IntPtr Job = NewJob();
             public Process Child;
-            public ModelSession(AiChoice choice) {
+            public ModelSession(AiChoice choice, string models = null) {
+                Models = models ?? choice.Models;
                 Choice = choice;
                 var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
                 listener.Start();
                 try { Host = "127.0.0.1:" + ((System.Net.IPEndPoint)listener.LocalEndpoint).Port; }
                 finally { listener.Stop(); }
             }
-            public void Dispose() { CloseHandle(Job); if (Child != null) Child.Dispose(); }
+            public void Dispose() {
+                CloseHandle(Job);
+                if (Child != null) {
+                    Child.WaitForExit(5000);
+                    Child.Dispose();
+                }
+            }
         }
 
         public bool Active { get { return server != null && !server.HasExited; } }
@@ -122,7 +129,8 @@ namespace PhotoManager
             if (model != null) {
                 info.WorkingDirectory = Path.GetDirectoryName(file);
                 env["OLLAMA_HOST"] = model.Host;
-                env["OLLAMA_MODELS"] = model.Choice.Models;
+                env["OLLAMA_MODELS"] = model.Models;
+                env["OLLAMA_NOPRUNE"] = "1";
                 env.Remove("OLLAMA_ORIGINS");
                 env["OLLAMA_NO_CLOUD"] = "1";
                 env["OLLAMA_NUM_PARALLEL"] = "1";
@@ -175,6 +183,46 @@ namespace PhotoManager
         {
             try { StartModel(session); }
             catch (System.ComponentModel.Win32Exception ex) { Log(ex.Message); }
+        }
+
+        public async Task ManageEmbedded(AiChoice choice, AiPlan plan, bool download,
+            CancellationToken token, Action<string,int> report)
+        {
+            if (!choice.Embedded) throw new InvalidOperationException("Expected a built-in model.");
+            string stage = null;
+            try {
+                if (download) {
+                    if (!plan.CanDownload) throw new IOException(Ui.Text("Недостаточно места на диске.", "Not enough disk space."));
+                    stage = Path.Combine(AiFolder, ".download-" + Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(stage);
+                    using (var temporary = new ModelSession(choice, stage)) {
+                        StartModel(temporary);
+                        if (temporary.Child == null) throw new IOException(Ui.Text("Движок Ollama не найден.", "Ollama engine not found."));
+                        await AiSetup.Verify(temporary.Host, choice.Model, true, token, report);
+                    }
+                    if (!AiPlan.Installed(stage, choice.Model))
+                        throw new IOException(Ui.Text("Загрузка модели не завершена.", "Incomplete model download."));
+                }
+                token.ThrowIfCancellationRequested();
+                // Do not interrupt the active runner until the replacement is ready.
+                bool restart = Choice.Id == choice.Id;
+                if (restart) {
+                    var old = session;
+                    session = new ModelSession(choice);
+                    old.Dispose();
+                }
+                try {
+                    if (download) plan.ReplaceFrom(stage);
+                    else plan.Remove();
+                } finally {
+                    if (restart) {
+                        EnsureModel();
+                        if (Active) server.StandardInput.WriteLine("AI " + choice.Id + " " + session.Host);
+                    }
+                }
+            } finally {
+                if (stage != null && Directory.Exists(stage)) Directory.Delete(stage, true);
+            }
         }
 
         public async Task Activate(AiChoice choice, bool pull, CancellationToken token, Action<string,int> report)

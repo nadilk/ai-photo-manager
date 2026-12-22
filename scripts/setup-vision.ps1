@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$toolsDir = Join-Path $PSScriptRoot 'data\tools'
+$toolsDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'data\tools'
 New-Item -ItemType Directory -Path $toolsDir -Force | Out-Null
 function Install-LocalVisionModel([string]$Name,[string]$Url,[string]$Digest) {
   $dest = Join-Path $toolsDir "$Name.onnx"

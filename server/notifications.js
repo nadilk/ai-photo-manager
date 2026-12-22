@@ -65,7 +65,7 @@ export function notificationCenter(db) {
     if (stats.personalIssue)
       add(
         'personal-prompt',
-        'Личный промпт не применён',
+        'Не удалось применить правило',
         'Повторим попытку через минуту. Основной анализ продолжается.',
         null,
       );

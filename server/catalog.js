@@ -1,6 +1,5 @@
 import { categories } from '../shared/library.js';
 import { pendingSeriesCheck, visibility } from './db.js';
-import { urbanScene } from './topics.js';
 import { lastReview } from './review-history.js';
 
 const visible = 'p.present=1 AND p.available=1';
@@ -21,7 +20,7 @@ const reason = `CASE WHEN p.duplicate_of IS NOT NULL THEN 'copies'
   WHEN p.personal='review' OR json_extract(p.facts,'$.selection.purpose') IN ('inspection','diagnostic','fragment','accidental') THEN 'utility' ELSE 'quality' END`;
 const selected = `
   p.id,p.name,p.kind,p.taken,p.modified,p.width,p.height,p.country,p.city,p.album_score AS score,p.favourite,p.decision,
-  p.label,p.series_id,p.series_pick,p.event_id,p.media_state,p.analysis_state,p.duplicate_of,p.for_review AS suggested,p.learned_review,p.personal,p.size,p.duration,p.codec,p.video_color,
+  p.label,p.series_id,p.series_pick,p.event_id,p.media_state,p.analysis_state,p.duplicate_of,p.for_review AS suggested,p.learned_review,p.personal,CASE WHEN p.personal IN ('keep','review') THEN p.personal_reason END AS personalReason,p.size,p.duration,p.codec,p.video_color,
   json_extract(p.facts,'$.selection.purpose') AS purpose,json_extract(p.facts,'$.issues[0]') AS issue,
   json_extract(${topics},'$[0]') AS category,${visibility} AS visibility
 `;
@@ -94,6 +93,10 @@ export function listPhotos(db, query, { selection = false } = {}) {
   const scope = typeof query.scope === 'string' ? query.scope : 'all';
   values.visibility = Object.hasOwn(scopes, scope) ? scopes[scope] : 0;
   conditions.push(`${visibility}=$visibility`);
+  if (scope === 'album') {
+    conditions.push("p.media_state='ready' AND p.id IN (SELECT photo FROM album_items WHERE album=$album)");
+    values.album = Number(query.key) || 0;
+  }
   if (scope === 'pending') conditions.push("p.media_state='ready'");
   if (scope === 'favourites') conditions.push('p.favourite=1');
   if (scope === 'review' || scope === 'private-review') conditions.push(review);
@@ -199,14 +202,22 @@ export function listPhotos(db, query, { selection = false } = {}) {
   // Use the exact gallery predicates. Selecting thousands of items needs
   // neither their model output nor a page of rendered cards for each batch.
   if (selection) {
-    if (!reviewing && scope !== 'series') return { items: [] };
+    const gallery = ['all','private','album','category','favourites','videos'].includes(scope);
+    if (!gallery && !reviewing && scope !== 'series') return { items: [] };
     const series = scope === 'series' ? "AND coalesce(p.series_pick,0)=0 AND p.decision IS NOT 'keep'" : '';
-    const items = db.prepare(`SELECT p.id,p.size,p.modified,p.decision,p.name,p.video_color,
+    const items = db.prepare(`SELECT p.id,p.size,p.modified,p.decision,p.name,p.video_color,p.favourite,
       ${visibility} AS visibility FROM photos p WHERE ${filter}
-      AND p.media_state='ready' AND p.favourite=0 ${series} ORDER BY p.id`).all(values);
+      AND p.media_state='ready' ${gallery ? '' : 'AND p.favourite=0'} ${series} ORDER BY p.id`).all(values);
     return { items };
   }
   summary ??= db.prepare(`SELECT count(*) count FROM photos p WHERE ${filter}`).get(values);
+  if (scope === 'album') {
+    summary.albumTitle = db.prepare('SELECT title FROM albums WHERE id=?').get(values.album)?.title ?? null;
+  }
+  if (scope === 'category') {
+    summary.albumTitle = db.prepare("SELECT title FROM collection_options WHERE kind='category' AND key=?")
+      .get(String(query.key))?.title ?? null;
+  }
   const order =
     scope === 'series'
       ? '(p.series_pick=0),p.series_pick,' + ranking
@@ -273,15 +284,11 @@ function categoryCovers(rows) {
       r.signature && 'signature:' + r.signature,
     ].filter(Boolean);
   for (const [key, choices] of groups) {
-    const fresh = choices.filter((r) => !identity(r).some((id) => used.has(id)));
-    const options = fresh.length ? fresh : choices;
-    const cover =
-      options.find((r) => {
-        if (/иллюстраци|постер|открытк|рекламн|логотип|мем /iu.test(r.label)) return false;
-        return key !== 'travel' || (urbanScene(r.label) && !/изображением|мозаик/iu.test(r.label));
-      }) ?? options[0];
+    // Differentiate equally rated covers without sacrificing the best score.
+    const cover = choices.find((r) => r.pinned) ?? choices.find((r) => r.score === choices[0].score &&
+      !identity(r).some((id) => used.has(id))) ?? choices[0];
     for (const id of identity(cover)) used.add(id);
-    albums.push({ key, count: cover.count, cover: cover.id, title: categories[key] });
+    albums.push({ key, count: cover.count, cover: cover.id, title: cover.custom || categories[key], custom: !!cover.custom });
   }
   return albums.sort((a, b) => b.count - a.count);
 }
@@ -305,17 +312,31 @@ export function collections(db, kind, hidden = false) {
       )
       .all();
   }
+  if (kind === 'album') {
+    return db.prepare(`WITH ranked AS (
+      SELECT i.album,p.id,count(*) OVER (PARTITION BY i.album) AS count,
+        row_number() OVER (PARTITION BY i.album ORDER BY
+          (o.cover IS p.id) DESC,${ranking}) AS position
+      FROM album_items i JOIN photos p ON p.id=i.photo
+      LEFT JOIN collection_options o ON o.kind='album' AND o.key=CAST(i.album AS TEXT)
+      WHERE ${base})
+      SELECT a.id AS key,a.title,r.id AS cover,coalesce(r.count,0) AS count
+      FROM albums a LEFT JOIN ranked r ON r.album=a.id AND r.position=1
+      ORDER BY a.id DESC`).all();
+  }
   if (kind === 'category') {
     const rows = db
       .prepare(
         `
       WITH ranked AS (
-        SELECT t.value AS key,p.id,p.digest,p.series_id,p.signature,p.label,
+        SELECT t.value AS key,p.id,o.title AS custom,(o.cover IS p.id) AS pinned,p.digest,p.series_id,p.signature,p.album_score AS score,
           count(*) OVER (PARTITION BY t.value) AS count,
           row_number() OVER (PARTITION BY t.value ORDER BY
-            p.duplicate_of IS NOT NULL, p.for_review, t.key != 0, p.favourite DESC,
-            ${ranking}) AS position
-        FROM photos p JOIN json_each(${topics}) t WHERE ${base} AND t.value IS NOT NULL
+            (o.cover IS p.id) DESC, p.album_score DESC, p.duplicate_of IS NOT NULL, p.for_review, t.key != 0,
+            p.favourite DESC, p.focus DESC, p.id) AS position
+        FROM photos p JOIN json_each(${topics}) t
+        LEFT JOIN collection_options o ON o.kind='category' AND o.key=t.value
+        WHERE ${base} AND t.value IS NOT NULL
       )
       SELECT * FROM ranked WHERE position<=48 ORDER BY count,key,position
     `,

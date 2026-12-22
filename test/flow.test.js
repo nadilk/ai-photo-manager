@@ -17,7 +17,7 @@ async function until(read, accept, timeout = 20000) {
     if (accept(value)) return value;
     await setTimeout(150);
   } while (Date.now() < deadline);
-  assert.fail('Не дождались результата: ' + JSON.stringify(value));
+  assert.fail('Timed out waiting for result: ' + JSON.stringify(value));
 }
 
 test(
@@ -109,7 +109,7 @@ test(
     });
     const port = await Promise.race([
       once(app.stdout, 'data').then(([event]) => String(event).match(/127\.0\.0\.1:(\d+)/)?.[1]),
-      once(app, 'exit').then(() => assert.fail(stderr || 'Локальный сервер остановился.')),
+      once(app, 'exit').then(() => assert.fail(stderr || 'Local server stopped.')),
     ]);
     assert.ok(port);
     const address = 'http://127.0.0.1:' + port + '/api';
@@ -177,6 +177,10 @@ test(
     vision = true;
     assert.ok(!(await probe(null)).notifications.some((n) => n.urgent));
     assert.equal((await switchTo('embedded', name)).embedded, true);
+    for (const tag of ['qwen3-vl:4b-instruct', 'qwen3-vl:8b-instruct']) {
+      assert.equal((await switchTo('embedded:' + tag, tag)).embedded, true);
+    }
+    assert.equal((await switchTo('embedded', name)).embedded, true);
     assert.equal((await update('/sources', { path: library })).status, 201);
     const waiting = await until(
       () => json('/status'),
@@ -198,7 +202,14 @@ test(
       () => json('/status'),
       (s) => s.errors === 1,
     );
-    assert.match((await json('/errors'))[0].error, /Повторите обработку/);
+    const [failure] = await json('/errors');
+    assert.match(failure.error, /Повторите обработку/);
+    assert.ok(Number.isInteger(failure.id));
+    assert.equal(failure.path, undefined);
+    assert.ok(failure.version);
+    assert.equal((await update('/errors/reveal', { id: failure.id, version: 'old' })).status, 409);
+    assert.equal((await update('/errors/reveal', { path: first })).status, 400);
+    assert.equal((await update('/errors/reveal', { id: failure.id + 999 })).status, 409);
     runnerFailures = 2;
     assert.equal((await update('/control', { action: 'retry' })).status, 202);
     const outage = await until(

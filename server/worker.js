@@ -1,5 +1,6 @@
 import { parentPort, workerData } from 'node:worker_threads';
-import { readFile, unlink } from 'node:fs/promises';
+import { removePreviews } from './playback.js';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { assertSource, inventory, mediaKind, watchFolder } from './files.js';
 import { getSetting, setSetting, openDatabase, previewKey, transaction } from './db.js';
@@ -92,7 +93,7 @@ function queueGroups(immediate = false) {
         titlesPending = true;
         publish();
       } catch (error) {
-        console.error('Группировка:', error.message);
+        console.error('Grouping:', error.message);
       }
     },
     immediate
@@ -117,15 +118,12 @@ const replace = db.prepare(`
     media_error=NULL, analysis_error=NULL, width=NULL, height=NULL, taken=NULL, taken_ms=NULL, lat=NULL, lon=NULL,
     country=NULL, city=NULL, geo_state=0, digest=NULL, signature=NULL, focus=NULL, facts=NULL, label=NULL, category=NULL, analysis_model=NULL,
     private=NULL, score=NULL, suggested=0, duplicate_of=NULL, series_id=NULL, series_pick=0, event_id=NULL,
-    manual_private=NULL, manual_category=NULL, decision=NULL, favourite=0, series_excluded=0, video_color=NULL, topics=NULL, personal=NULL
+    manual_private=NULL, manual_category=NULL, decision=NULL, favourite=0, series_excluded=0, video_color=NULL, topics=NULL, personal=NULL, personal_reason=NULL
   WHERE id=?
 `);
 
 function clearPreview(photo) {
-  const key = path.join(previews, previewKey(photo));
-  for (const extension of ['.jpg', '.webp', '-2.jpg', '-browser.mp4', '-sdr-browser.mp4']) {
-    void unlink(key + extension).catch(() => {});
-  }
+  void removePreviews(photo, previews).catch(() => {});
 }
 
 async function scan() {
@@ -301,11 +299,14 @@ async function repairVideoPreviews() {
       cursor = photo.id;
       try {
         const color = await refreshVideoPreview(photo, { previews, ffmpeg });
-        if (mark.run(color, photo.id, photo.modified, photo.size).changes && color !== 'sdr')
+        const changed = mark.run(color, photo.id, photo.modified, photo.size).changes;
+        if (!changed && !db.prepare('SELECT 1 FROM photos WHERE id=? AND modified=? AND size=?')
+          .get(photo.id, photo.modified, photo.size)) clearPreview(photo);
+        if (changed && color !== 'sdr')
           publish();
       } catch (error) {
         failed++;
-        console.warn('Превью видео', photo.id, mediaMessage(error, 'video'));
+        console.warn('Video preview', photo.id, mediaMessage(error, 'video'));
       }
     }
     if (failed !== (status.previewErrors ?? 0)) publish({ previewErrors: failed });
@@ -392,7 +393,7 @@ function nextPhoto() {
 const saveAnalysis = db.prepare(`
   UPDATE photos SET analysis_state='ready', analysis_error=NULL,
     label=$label, category=$category, private=$private, score=$score, suggested=$suggested, facts=$facts,
-    analysis_model=$analysis_model,topics=$topics,personal=NULL
+    analysis_model=$analysis_model,topics=$topics,personal=NULL,personal_reason=NULL
   WHERE id=$id AND modified=$modified AND size=$size AND present=1 AND available=1
 `);
 const analysisError = db.prepare(`
@@ -422,12 +423,16 @@ const seriesChecks = seriesQueue(db, previews);
 let nextPersonalCheck = 0;
 let personalBatches = 0;
 let flushPersonal = true;
+async function visualImages(row, signal) {
+  if (row.kind === 'video') return (await sampleVideo(row, ffmpeg, signal)).images;
+  return modelImages(row, previews);
+}
 async function preferenceImages(row) {
   try {
     return await modelImages(row, previews);
   } catch (error) {
     // A missing preview must not prevent the rest of a batch from completing.
-    console.warn('Превью для личного правила', row.id, error.code);
+    console.warn('Personal rule preview', row.id, error.code);
     return null;
   }
 }
@@ -485,17 +490,17 @@ async function analyze() {
           continue;
         }
         if (photo.batch) {
+          personalBatches++;
           const result = await service.personalize(
             name,
             photo.batch,
             controller.signal,
-            preferenceImages,
+            photo.batch.visual ? row => visualImages(row, controller.signal) : preferenceImages,
           );
           controller.signal.throwIfAborted();
           if (personalQueue.commit(photo.batch, result)) queueGroups();
-          personalBatches++;
           flushPersonal = false;
-          publish({ personalIssue: false, modelProblem: null });
+          publish({ personalIssue: personalQueue.retrying, modelProblem: null });
           continue;
         }
         const start = Date.now();
@@ -534,27 +539,29 @@ async function analyze() {
               3,
             );
           } catch (error) {
-            if (!controller.signal.aborted) console.error('Название события:', error.message);
+            if (!controller.signal.aborted) console.error('Event title:', error.message);
           } finally {
             publish({ naming: false });
           }
         }
       } catch (error) {
         if (controller.signal.aborted) break;
-        if (error instanceof ModelUnavailable) throw error;
-        if (photo.pair) {
-          console.warn('Сравнение кадров', photo.pair.second, error.message);
-          seriesChecks.skip(photo.pair);
+        if (photo.batch) {
+          if (photo.batch.visual) personalQueue.defer(photo.batch);
+          else nextPersonalCheck = Date.now() + 60000;
+          publish({ personalIssue: true });
+          if (error instanceof ModelUnavailable) throw error;
           continue;
         }
-        if (photo.batch) {
-          nextPersonalCheck = Date.now() + 60000;
-          publish({ personalIssue: true });
+        if (error instanceof ModelUnavailable) throw error;
+        if (photo.pair) {
+          console.warn('Frame comparison', photo.pair.second, error.message);
+          seriesChecks.skip(photo.pair);
           continue;
         }
         if (photo.analysis_state === 'retry' && JSON.parse(photo.facts)?.pendingVideo) {
           retainVideo.run(photo.id, photo.modified, photo.size, photo.facts);
-          console.warn('Повторный анализ видео', photo.id, error.message);
+          console.warn('Video reanalysis', photo.id, error.message);
           continue;
         }
         analysisError.run(error.message.slice(0, 200), photo.id, photo.modified, photo.size);
@@ -595,7 +602,7 @@ async function checkVideoGroup(loadImages, signal, target) {
     return await videoGroup(await loadImages(), await getFaceDetector(), signal, target);
   } catch (error) {
     signal.throwIfAborted();
-    console.warn('Проверка лиц на видео:', error.message);
+    console.warn('Video face check:', error.message);
     return 'unavailable';
   }
 }
@@ -661,7 +668,7 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
             return 'normal';
         } catch (error) {
           signal.throwIfAborted();
-          console.warn('Проверка портрета', photo.id, error.code);
+          console.warn('Portrait check', photo.id, error.code);
           return 'unavailable';
         }
       }
@@ -671,7 +678,7 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
           await loadImages();
         } catch (error) {
           signal.throwIfAborted();
-          console.warn('Проверка экрана', photo.id, error.code);
+          console.warn('Screen check', photo.id, error.code);
           return 'unavailable';
         }
       } else if (
@@ -705,7 +712,7 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
       } catch (error) {
         signal.throwIfAborted();
         if (error instanceof ModelUnavailable) throw error;
-        console.warn('Проверка освещения и движения', photo.id, error.message);
+        console.warn('Lighting and motion check', photo.id, error.message);
       }
       try {
         return await reviewEyes(
@@ -729,7 +736,7 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
       } catch (error) {
         signal.throwIfAborted();
         if (error instanceof ModelUnavailable) throw error;
-        console.warn('Проверка глаз', photo.id, error.message);
+        console.warn('Eye check', photo.id, error.message);
         return lit;
       }
     }
@@ -753,7 +760,7 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
     } catch (error) {
       signal.throwIfAborted();
       if (error instanceof ModelUnavailable) throw error;
-      console.warn('Проверка видео', photo.id, error.message);
+      console.warn('Video check', photo.id, error.message);
       return result;
     }
   }
@@ -845,6 +852,7 @@ parentPort.on('message', ({ type, removed = [], photoModel: model, ollamaUrl: ho
   }
   if (type === 'groups') queueGroups(true);
   if (type === 'personal') {
+    if (status.personalizing) controller?.abort();
     nextPersonalCheck = 0;
     flushPersonal = true;
     publish({ personalIssue: false });

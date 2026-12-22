@@ -1,7 +1,7 @@
 ﻿param([switch]$NoBrowser)
 
 $ErrorActionPreference = 'Stop'
-Set-Location $PSScriptRoot
+Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 
 $installed = Join-Path $env:LOCALAPPDATA 'Programs\AI Photo Manager\AI Photo Manager.exe'
 if (Test-Path -LiteralPath $installed -PathType Leaf) {
@@ -31,10 +31,10 @@ $address = 'http://127.0.0.1:4318'
 if (-not (Test-LocalEndpoint "$address/api/status")) {
   if (-not (Test-Path -LiteralPath 'node_modules/.bin/vite.cmd')) {
     npm ci --no-audit --no-fund
-    if ($LASTEXITCODE -ne 0) { throw 'Не удалось установить зависимости npm.' }
+    if ($LASTEXITCODE -ne 0) { throw 'Could not install npm dependencies.' }
   }
   npm run build
-  if ($LASTEXITCODE -ne 0) { throw 'Не удалось собрать интерфейс.' }
+  if ($LASTEXITCODE -ne 0) { throw 'Could not build the UI.' }
 
   if (-not $env:PHOTO_OLLAMA_URL) { $env:PHOTO_OLLAMA_URL = 'http://127.0.0.1:11435' }
   $ollama = Get-Command ollama -ErrorAction SilentlyContinue
@@ -49,7 +49,7 @@ if (-not (Test-LocalEndpoint "$address/api/status")) {
 
   $env:PORT = '4318'
   Start-Process -FilePath (Get-Command node).Source -ArgumentList 'server/main.js' -WindowStyle Hidden -RedirectStandardOutput 'data/server.log' -RedirectStandardError 'data/server-error.log'
-  if (-not (Wait-LocalEndpoint "$address/api/status")) { throw 'Сервер не ответил. Подробности в data/server-error.log.' }
+  if (-not (Wait-LocalEndpoint "$address/api/status")) { throw 'The server did not respond. See data/server-error.log.' }
 }
 
 if (-not $NoBrowser) { Start-Process $address }

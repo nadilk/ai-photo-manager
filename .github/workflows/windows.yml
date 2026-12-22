@@ -28,7 +28,7 @@ jobs:
           "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
           "PHOTO_DATA_DIR=$env:RUNNER_TEMP\apm-tests" >> $env:GITHUB_ENV
           "PHOTO_QUALITY_DIR=$env:RUNNER_TEMP\apm-quality" >> $env:GITHUB_ENV
-          .\setup-video.ps1
+          .\scripts\setup-video.ps1
       - run: npm ci --no-audit --no-fund
       - run: npm run check
       - run: npm run test:ui

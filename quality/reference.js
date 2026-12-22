@@ -20,7 +20,7 @@ const rules = {
 
 export function validateReference(ref) {
   if (ref?.version !== 1 || !Array.isArray(ref.cases) || !ref.cases.length)
-    throw new Error('Нет эталонов версии 1.');
+    throw new Error('Expected a version 1 reference set.');
   const ids = new Set(),
     digests = new Set();
   for (const { id, digest, expect, kind, split } of ref.cases) {
@@ -39,7 +39,7 @@ export function validateReference(ref) {
       expect.topics?.some((t) => expect.exclude?.includes(t)) ||
       expect.issues?.some((t) => expect.noIssues?.includes(t))
     ) {
-      throw new Error('Некорректный или повторный эталон ' + id);
+      throw new Error('Invalid or duplicate reference ' + id);
     }
     ids.add(id);
     digests.add(digest);
@@ -49,7 +49,7 @@ export function validateReference(ref) {
     expect: { below },
   } of ref.cases) {
     if (below !== undefined && (!ids.has(below) || below === id))
-      throw new Error('Ошибка сравнения ' + id);
+      throw new Error('Invalid comparison for ' + id);
   }
   return ref.cases;
 }

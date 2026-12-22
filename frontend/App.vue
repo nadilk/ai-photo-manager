@@ -1,4 +1,5 @@
 <script setup>
+import { version as appVersion } from '../package.json';
 import { t } from './i18n.js';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { retryThumbnail } from './thumbnails.js';
@@ -10,6 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Folder,
+  FolderOpen,
   FolderPlus,
   Grid2X2,
   HardDrive,
@@ -36,6 +38,7 @@ import {
   Copy,
 } from 'lucide-vue-next';
 import { categories, reviewReason } from './i18n.js';
+import AlbumDialog from './AlbumDialog.vue';
 import AnalysisMenu from './AnalysisMenu.vue';
 import { albumPage, filterAlbums } from './albums.js';
 import MoreAlbums from './MoreAlbums.vue';
@@ -80,6 +83,7 @@ const nav = [
   {
     title: t('Коллекции'),
     items: [
+      { id: 'albums', label: t('Мои альбомы'), icon: Images },
       { id: 'categories', label: t('Темы'), icon: Tag },
       { id: 'events', label: t('События'), icon: CalendarDays },
       { id: 'people', label: t('Люди'), icon: Users },
@@ -89,6 +93,7 @@ const nav = [
   },
 ];
 const collectionTypes = {
+  albums: 'album',
   categories: 'category',
   events: 'story',
   people: 'person',
@@ -96,6 +101,7 @@ const collectionTypes = {
   'series-list': 'series',
 };
 const back = {
+  album: ['albums', t('Мои альбомы')],
   person: ['people', t('Люди')],
   'private-discarded': ['private', t('Приватное')],
   category: ['categories', t('Темы')],
@@ -107,6 +113,7 @@ const back = {
   pending: ['all', t('Все снимки')],
 };
 const descriptions = {
+  albums: t('Добавляйте снимки из ленты. Один кадр может быть в нескольких альбомах.'),
   categories: t('Совместные селфи входят в «Пары и группы».'),
   review: t('Отметьте ненужные кадры. Перед удалением вы сможете проверить весь список.'),
   'private-review': t('Предложения по приватным снимкам видны только здесь.'),
@@ -128,6 +135,19 @@ let restorePoint;
 const stats = ref({ sources: [] });
 const photos = ref([]);
 const albums = ref([]);
+const albumDialog = ref('');
+const currentTitle = ref('');
+function albumDone(command, result) {
+  albumDialog.value = '';
+  choosing.value = false;
+  setSelection([]);
+  if (command === 'delete') return go('albums');
+  if (command === 'create' && view.value === 'albums') albumQuery.value = '';
+  const changed = ['create', 'add', 'remove'].includes(command);
+  notify(changed && result.changed ? t('Изменено файлов в альбоме') + ' · ' + result.changed
+    : command === 'add' ? t('Эти файлы уже в альбоме') : t('Изменения сохранены'));
+  void refresh();
+}
 const total = ref(0);
 const pageSize = 72;
 const sentinel = ref(null);
@@ -201,6 +221,7 @@ const searchValue = computed({
 const searchHint = computed(
   () =>
     ({
+      albums: t('Найти альбом'),
       categories: t('Найти тему'),
       people: t('Поиск по имени'),
       events: t('Событие, место или год'),
@@ -211,10 +232,10 @@ const searchHint = computed(
 function promptSaved({ prompt, pending }) {
   notify(
     !prompt
-      ? t('Личный промпт отключён')
+      ? t('Правило отключено')
       : pending && !stats.value.paused
-        ? t('Промпт сохранён. Обновляем рекомендации')
-        : t('Личный промпт сохранён'),
+        ? t('Правило сохранено. Обновляем рекомендации')
+        : t('Правило сохранено'),
   );
   void refresh();
 }
@@ -243,8 +264,10 @@ let stopUpdates,
 const view = computed(() => route.value.view);
 const collection = computed(() => collectionTypes[view.value]);
 const privateView = computed(() => privateViews.includes(view.value));
+const gallery = computed(() => ['all', 'private', 'album', 'category', 'favourites', 'videos'].includes(view.value));
+const choosing = ref(false);
 const batchView = computed(
-  () => reviewing.value || view.value.endsWith('discarded') || view.value === 'series',
+  () => (gallery.value && choosing.value) || reviewing.value || view.value.endsWith('discarded') || view.value === 'series',
 );
 const reviewing = computed(() => ['review', 'private-review'].includes(view.value));
 const revealScope = computed(() => (privateView.value ? 'private' : view.value));
@@ -253,7 +276,7 @@ const requiredReveal = computed(
 );
 const title = computed(
   () =>
-    route.value.title ||
+    currentTitle.value || route.value.title ||
     nav.flatMap((group) => group.items).find(({ id }) => id === view.value)?.label ||
     {
       settings: t('Настройки ИИ'),
@@ -392,6 +415,7 @@ function navigation() {
   resultBytes.value = 0;
   mediaSummary.value = [];
   breakdown.value = null;
+  albumDialog.value = currentTitle.value = '';
   rename.value = sidebarOpen.value = false;
   queue.value?.close();
   albumQuery.value = restorePoint?.albumQuery || '';
@@ -475,6 +499,7 @@ function toggleSelected(id, event) {
     id,
     event.shiftKey ? selectionAnchor : null,
     view.value === 'series',
+    gallery.value,
   );
   setSelection(next);
   selectionAnchor = next.includes(id) ? id : null;
@@ -509,17 +534,15 @@ async function refresh({ background = false } = {}) {
       albums.value = reuseRows(albums.value, result, (row) => JSON.stringify([row.key, row.city]));
       void restorePosition();
     } else if (result) {
+      if (view.value === 'album') currentTitle.value = result.albumTitle || t('Мои альбомы');
+      if (view.value === 'category') currentTitle.value = result.albumTitle || categories[route.value.key] || '';
       let items = result.items;
-      const wanted = Math.min(result.count, restorePoint?.loaded || 0);
+      const wanted = Math.min(result.count, restorePoint?.loaded || photos.value.length);
       while (items.length && items.length < wanted) {
         const page = await api('/photos?' + photoQuery.value + '&limit=720&offset=' + items.length);
         if (serial !== refreshSerial) return;
         if (!page.items.length) break;
         items = items.concat(page.items);
-      }
-      if (photos.value.length > limit && result.count > limit && !restorePoint) {
-        const refreshed = new Set(result.items.map(({ id }) => id));
-        items = items.concat(photos.value.slice(limit).filter(({ id }) => !refreshed.has(id)));
       }
       photos.value = reuseRows(photos.value, items, (row) => row.id);
       if (detail.value && !photos.value.some((row) => row.id === detail.value.id))
@@ -527,7 +550,7 @@ async function refresh({ background = false } = {}) {
       resultBytes.value = result.bytes || 0;
       mediaSummary.value = result.media || [];
       breakdown.value = result.breakdown || null;
-      undo.value = result.undo ?? null;
+      if (!gallery.value) undo.value = result.undo ?? null;
       total.value = result.count;
       void restorePosition();
     } else {
@@ -562,6 +585,7 @@ function scheduleRefresh() {
 watch(
   [photoQuery, exposed],
   () => {
+    choosing.value = false;
     setSelection([]);
     pageRequest?.abort();
     pageRequest = null;
@@ -666,6 +690,7 @@ function clearFilters() {
   best.value = false;
 }
 function conceal() {
+  errors.value = null;
   detail.value = null;
   setSelection([]);
   photos.value = [];
@@ -674,10 +699,25 @@ function conceal() {
   window.scrollTo(0, 0);
 }
 
+async function revealError(item) {
+  if (item.opening) return;
+  item.opening = true;
+  item.openError = '';
+  try {
+    await api('/errors/reveal' + (item.private ? '?access=private' : ''), { method: 'POST', body: { id: item.id, version: item.version } });
+  } catch (failure) {
+    item.openError = failure.message;
+  } finally {
+    item.opening = false;
+  }
+}
+
 async function openErrors() {
   queue.value?.close();
   try {
-    errors.value = await api('/errors');
+    const access = exposed.value;
+    const rows = await api('/errors' + (access === 'private' ? '?access=private' : ''));
+    if (access === exposed.value) errors.value = rows;
   } catch (failure) {
     notify(failure.message);
   }
@@ -755,7 +795,7 @@ async function undoReview() {
       body: { action: 'undo', undoId: undo.value.id },
     });
     if (routeAtStart !== route.value) return;
-    undo.value = result.undo;
+    undo.value = gallery.value ? null : result.undo;
     setSelection([]);
     // Rebuild the visible range, not thousands of offscreen items in a bulk undo.
     restorePoint = {
@@ -790,7 +830,9 @@ function copyDone(result) {
   void refresh();
 }
 function completeReview(message, removed, result) {
+  choosing.value = false;
   if (result.undo) undo.value = result.undo;
+  else if (gallery.value) undo.value = null;
   setSelection([]);
   const ids = new Set(removed);
   if (ids.size) photos.value = photos.value.filter((photo) => !ids.has(photo.id));
@@ -891,17 +933,18 @@ function keyboard(event) {
   }
   if (
     event.key === 'Escape' &&
-    (selection.value.length || selecting.value) &&
+    (selection.value.length || selecting.value || choosing.value) &&
     !detail.value &&
     !document.querySelector('dialog[open]') &&
     !event.target.closest('input, textarea, select')
   ) {
+    choosing.value = false;
     setSelection([]);
     return;
   }
   if (document.querySelector('dialog[open]')) return;
   if (
-    queueView.value &&
+    (queueView.value || gallery.value) &&
     undo.value &&
     !requiredReveal.value &&
     (event.ctrlKey || event.metaKey) &&
@@ -959,7 +1002,10 @@ onBeforeUnmount(() => {
     <aside class="sidebar" :class="{ 'sidebar-open': sidebarOpen }">
       <button class="brand" :aria-label="t('AI Photo Manager, все снимки')" @click="go('all')">
         <span class="brand-mark"><Aperture :size="24" :stroke-width="1.8" /></span>
-        <span><strong>AI Photo Manager</strong><small>{{ t('Личный фотоархив') }}</small></span>
+        <span>
+          <strong>AI Photo Manager</strong>
+          <small>{{ t('Личный фотоархив') }} · <span class="app-version">v{{ appVersion }}</span></small>
+        </span>
       </button>
       <nav :aria-label="t('Разделы')">
         <div v-for="group in nav" :key="group.title" class="nav-group">
@@ -1092,6 +1138,16 @@ onBeforeUnmount(() => {
               </button>
             </p>
           </div>
+          <button v-if="gallery && undo && !requiredReveal && !choosing" class="subtle-button"
+            :disabled="undoBusy" :title="undoTitle(undo)" @click="undoReview">
+            <Undo2 :size="15" />{{ t('Отменить решение') }} · {{ undo.count }}
+          </button>
+          <button v-if="view === 'albums'" class="primary-button" @click="albumDialog = 'create'">
+            <Plus :size="16" /> {{ t('Создать альбом') }}
+          </button>
+          <button v-if="['album','category'].includes(view)" class="subtle-button" @click="albumDialog = 'manage'">
+            <Settings :size="16" /> {{ view === 'album' ? t('Настройки альбома') : t('Настройки темы') }}
+          </button>
           <div v-if="queueView && !requiredReveal" class="review-start">
             <button
               v-if="undo"
@@ -1133,7 +1189,7 @@ onBeforeUnmount(() => {
 
         <div
           v-if="
-            ['all', 'person', 'videos', 'story', 'place', 'category', 'favourites'].includes(view)
+            ['all', 'person', 'videos', 'story', 'place', 'category', 'album', 'favourites'].includes(view)
           "
           class="timeline-tools"
         >
@@ -1344,7 +1400,8 @@ onBeforeUnmount(() => {
               class="album-card"
               @click="go(collection, album.key, album.title)"
             >
-              <img :src="image({ id: album.cover })" alt="" loading="lazy" />
+              <img v-if="album.cover" :src="image({ id: album.cover })" alt="" loading="lazy" />
+              <Images v-else :size="34" />
               <span v-if="album.score && view === 'series-list'" class="album-score"
                 ><Star :size="13" />{{ score(album.score) }}</span
               >
@@ -1386,10 +1443,15 @@ onBeforeUnmount(() => {
               :total="total"
               :selection="selection"
               @selection="setSelection"
+              @cancel="choosing = false; setSelection([])"
               @select-all="selectAll"
+              @album="albumDialog = $event"
               @complete="completeReview"
             />
-            <div v-if="!selection.length" class="view-controls">
+            <button v-if="gallery && !choosing" class="subtle-button choose-files" @click="choosing = true">
+              <ListChecks :size="16" /> {{ t('Выбрать') }}
+            </button>
+            <div v-if="!selection.length && !choosing" class="view-controls">
               <select
                 v-if="view !== 'series'"
                 v-model="sortOrder"
@@ -1438,7 +1500,7 @@ onBeforeUnmount(() => {
                   class="photo-card"
                   :aria-label="photo.label || photo.name"
                   @click="
-                    batchView && $event.shiftKey
+                    batchView && (gallery || $event.shiftKey)
                       ? toggleSelected(photo.id, $event)
                       : (detail = photo)
                   "
@@ -1493,7 +1555,7 @@ onBeforeUnmount(() => {
                   <Heart :size="16" :fill="photo.favourite ? 'currentColor' : 'none'" />
                 </button>
                 <button
-                  v-if="batchView && !photo.favourite"
+                  v-if="batchView && (gallery || !photo.favourite)"
                   class="tile-check"
                   :aria-label="t('Выбрать ') + photo.name"
                   :aria-pressed="selectionById.has(photo.id)"
@@ -1564,6 +1626,9 @@ onBeforeUnmount(() => {
           <p v-else-if="!stats.sources.length">
             {{ t('Выберите папку на компьютере. AI Photo Manager соберёт библиотеку и запустит анализ.') }}
           </p>
+          <p v-else-if="view === 'album' || view === 'albums'">
+            {{ t('Откройте «Все снимки», нажмите «Выбрать», отметьте кадры и нажмите «В альбом».') }}
+          </p>
           <p v-else-if="collection || view === 'all'">
             {{
               stats.total
@@ -1629,15 +1694,21 @@ onBeforeUnmount(() => {
     @updated="updatePhoto"
     @browse="go"
   />
+  <AlbumDialog v-if="albumDialog" :mode="albumDialog" :route="route" :title="title"
+    :selection="selection" :query="photoQuery" @close="albumDialog = ''" @done="albumDone" />
   <Modal v-if="errors" :title="t('Файлы с ошибками')" @close="errors = null">
     <div class="modal-body">
-      <p v-if="!errors.length" class="modal-note">{{ t('Сейчас ошибок нет.') }}</p>
+      <p v-if="!errors.length" class="modal-note">{{ stats.errors ? t('Ошибки в приватных файлах видны в разделе «Приватное» после его открытия.') : t('Сейчас ошибок нет.') }}</p>
       <p v-else-if="errors.length < stats.errors" class="modal-note">
         {{ t('Показаны последние') }} {{ errors.length }} {{ t('из') }} {{ count(stats.errors) }}{{ t('. Повторная обработка затронет все файлы с ошибками.') }}
       </p>
       <ul class="errors-list">
-        <li v-for="(item, i) in errors" :key="i">
+        <li v-for="item in errors" :key="item.id">
           <strong>{{ item.name }}</strong><small>{{ item.error }}</small>
+          <button class="text-button" :disabled="item.opening" @click="revealError(item)">
+            <FolderOpen :size="14" /> {{ t('Показать в проводнике') }}
+          </button>
+          <small v-if="item.openError" role="alert">{{ item.openError }}</small>
         </li>
       </ul>
     </div>

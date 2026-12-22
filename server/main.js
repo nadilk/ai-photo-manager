@@ -8,18 +8,18 @@ import { mkdir, stat, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import sharp from 'sharp';
 import { learningStatus, reviewExample, setLearning } from './review-learning.js';
-import { reviewBatch } from './review.js';
-import { privateAssessment } from './selection.js';
+import { editCollection } from './albums.js';
+import { reviewBatch, privateRevision, cleanRecycled, migrateRecycled } from './review.js';
 import { previewCopies } from './review-copies.js';
 import { playbackCopy } from './playback.js';
 import { Worker } from 'node:worker_threads';
 import { createServer } from 'node:http';
 import { categories } from '../shared/library.js';
 import { openDatabase, getSetting, setSetting, previewKey, visibility } from './db.js';
-import { assertSource, contains, folder } from './files.js';
+import { assertSource, contains, folder, revealFile } from './files.js';
 import { libraryStatus, listPhotos, details, collections } from './catalog.js';
 import { storiesFor } from './stories.js';
-import { ollama, readAiProfile } from './model.js';
+import { ollama, readAiProfile, isAiProfile } from './model.js';
 import { desktopSettings } from './desktop-settings.js';
 import { editPerson, previewMerge } from './people.js';
 import { preferences, savePrompt } from './personal.js';
@@ -43,6 +43,9 @@ const ffmpeg =
 const sample = path.join(root, 'photos');
 await mkdir(previews, { recursive: true });
 const db = openDatabase(database);
+migrateRecycled(db);
+await cleanRecycled(db, previews);
+setInterval(() => void cleanRecycled(db, previews), 60000).unref();
 // Keep the analysis language of libraries created before language selection.
 if (!getSetting(db, 'language', '')) {
   const existing = db.prepare('SELECT 1 FROM sources LIMIT 1').get();
@@ -97,7 +100,7 @@ function startVision() {
     if (update.visionActive) announce();
   });
   visionWorker.on('error', (error) => {
-    console.error('Визуальный индекс:', error.message);
+    console.error('Visual index:', error.message);
     visionStatus = { visionIssue: 'Не удалось запустить анализ лиц и серий.' };
     announce();
   });
@@ -119,7 +122,7 @@ function startWorker() {
     status = update;
     announce();
   });
-  worker.on('error', (error) => console.error('Фоновый процесс:', error.message));
+  worker.on('error', (error) => console.error('Worker:', error.message));
   worker.on('exit', () => {
     if (stopping) return;
     status = { issue: 'Фоновый процесс перезапускается.' };
@@ -135,7 +138,7 @@ function invalid(message, statusCode = 400) {
 app.disable('x-powered-by');
 app.use(localRequest);
 // Review carries one version tuple per explicitly selected item.
-app.post('/api/review', express.json({ limit: '8mb' }));
+app.post(['/api/review', '/api/albums'], express.json({ limit: '8mb' }));
 app.use('/api', express.json({ limit: '16kb' }));
 app.use('/api', (_req, res, next) => {
   res.set('Cache-Control', 'no-store');
@@ -275,7 +278,7 @@ function updateGroupsAfterReview() {
   reviewTimer.unref();
 }
 app.post('/api/review', async (req, res) => {
-  const result = await reviewBatch(db, req.body, requestedVisibility(req));
+  const result = await reviewBatch(db, req.body, requestedVisibility(req), undefined, previews);
   updateGroupsAfterReview();
   announce();
   res.json(result);
@@ -390,8 +393,8 @@ app.patch('/api/photos/:id', (req, res) => {
     values.push(photo.visibility === 0 ? reviewExample(db, photo, edits.decision) : null);
   }
   if (edits.manual_private && photo.visibility !== 1 && photo.facts) {
-    const revised = privateAssessment(photo.facts, photo);
-    if (revised && !photo.facts.issues?.includes('truncated')) {
+    const revised = privateRevision(photo);
+    if (revised) {
       updates.push('score=?', 'suggested=?', 'facts=?');
       values.push(revised.score, revised.suggested, revised.facts);
     }
@@ -420,9 +423,15 @@ app.get('/api/collections/:kind', (req, res) => {
     );
     return res.json(stories);
   }
-  if (!['category', 'place', 'series', 'event', 'person'].includes(kind))
+  if (!['category', 'place', 'series', 'event', 'person', 'album'].includes(kind))
     throw invalid('Раздел не найден.', 404);
   res.json(collections(db, kind, req.query.hidden === '1'));
+});
+
+app.post('/api/albums', (req, res) => {
+  const result = editCollection(db, req.body);
+  announce();
+  res.json(result);
 });
 
 app.patch('/api/stories/:key', (req, res) => {
@@ -487,7 +496,7 @@ app.put('/api/settings/language', (req, res) => {
 
 app.get('/api/settings/prompt', (_req, res) => res.json(preferences(db)));
 app.put('/api/settings/prompt', (req, res) => {
-  const saved = savePrompt(db, req.body?.prompt);
+  const saved = savePrompt(db, req.body?.prompt, req.body?.visual !== false, req.body ?? {});
   worker.postMessage({ type: 'personal' });
   announce();
   res.json(saved);
@@ -517,20 +526,31 @@ app.post('/api/control', async (req, res) => {
   res.status(202).end();
 });
 
-app.get('/api/errors', (_req, res) =>
-  res.json(
-    db
-      .prepare(
-        `
-  SELECT name, kind, coalesce(media_error,analysis_error) AS error FROM photos
-  WHERE present=1 AND available=1 AND (media_state='error' OR analysis_state='error')
-  ORDER BY id DESC LIMIT 50
-`,
-      )
-      .all()
-      .map(({ name, kind, error }) => ({ name, error: translate(mediaMessage(error, kind)) })),
-  ),
-);
+const errored = "p.present=1 AND p.available=1 AND (p.media_state='error' OR p.analysis_state='error')";
+app.get('/api/errors', (req, res) => {
+  const rows = db.prepare(`
+    SELECT p.id,p.name,p.kind,p.size,p.modified,${visibility} AS access,
+      coalesce(p.media_error,p.analysis_error) AS error FROM photos p
+    WHERE ${errored} AND (${visibility}!=1 OR ?=1)
+    ORDER BY p.id DESC LIMIT 50`).all(requestedVisibility(req));
+  res.json(rows.map((row) => ({
+    id: row.id, name: row.name, version: previewKey(row), private: row.access === 1,
+    error: translate(mediaMessage(row.error, row.kind)),
+  })));
+});
+
+app.post('/api/errors/reveal', async (req, res) => {
+  const id = req.body?.id;
+  if (!req.is('application/json') || !Number.isSafeInteger(id) || id <= 0)
+    throw invalid('Выберите файл из списка ошибок.');
+  const photo = db.prepare(`SELECT p.id,p.path,p.size,p.modified,s.path AS root
+    FROM photos p JOIN sources s ON s.id=p.source_id WHERE p.id=? AND ${errored}
+    AND (${visibility}=1)=?`).get(id, Number(requestedVisibility(req) === 1));
+  if (!photo || previewKey(photo) !== req.body.version)
+    throw invalid('Обновите список файлов с ошибками.', 409);
+  await revealFile(photo);
+  res.status(204).end();
+});
 
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Маршрут не найден.' }));
 app.use(express.static(path.join(root, 'dist'), { etag: true, maxAge: '1h', index: false }));
@@ -552,7 +572,7 @@ server.listen(parsedPort, '127.0.0.1', () => {
   if (existsSync(path.join(resources, 'tools', 'clip.onnx'))) startVision();
   else
     visionStatus = {
-      visionIssue: 'Для поиска людей и похожих ракурсов установите модели через setup-vision.ps1.',
+      visionIssue: 'Для поиска людей и похожих ракурсов установите модели через scripts/setup-vision.ps1.',
     };
 });
 async function shutdown() {
@@ -577,8 +597,8 @@ if (desktop) {
     }
     const match = /^AI ([\w.:-]+) (127\.0\.0\.1:\d{1,5})$/.exec(line);
     if (!match || stopping || Number(match[2].split(':')[1]) > 65535) return;
+    if (!isAiProfile(match[1])) return;
     const next = readAiProfile(match[1]);
-    if (next.embedded && match[1] !== 'embedded') return;
     if (ollamaUrl === 'http://' + match[2] && profile.model === next.model && profile.embedded === next.embedded) {
       worker.postMessage({ type: 'check-model' });
       return;

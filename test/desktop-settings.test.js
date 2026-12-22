@@ -55,3 +55,26 @@ test('collection search matches words across fields and never treats internal id
     1,
   );
 });
+
+test('only an installed embedded copy in the current plan can be removed or downloaded again', () => {
+  const sent = [];
+  const settings = desktopSettings(msg => sent.push(msg));
+  settings.command({ action: 'inspect' });
+  const id = 'embedded:qwen3-vl:8b-instruct';
+  const current = { id, embedded: true, installed: true, canDownload: true };
+  const ready = () => settings.update(line({ ...plan, choices: [
+    current, { ...current, id: 'qwen3.5:9b', embedded: false }, { ...current, id: 'embedded', installed: false },
+  ] }));
+  ready();
+  for (const action of ['redownload', 'remove']) {
+    for (const other of ['embedded', 'qwen3.5:9b', 'other'])
+      assert.throws(() => settings.command({ action, id: other, revision }));
+    assert.throws(() => settings.command({ action, id, revision: 'old' }));
+    settings.command({ action, id, revision });
+    settings.update(line({ busy: true, heartbeat: true }));
+    if (action === 'remove') assert.throws(() => settings.command({ action: 'cancel' }));
+    else settings.command({ action: 'cancel' });
+    ready();
+  }
+  assert.deepEqual(sent, ['inspect', 'redownload ' + revision + ' ' + id, 'cancel', 'remove ' + revision + ' ' + id]);
+});

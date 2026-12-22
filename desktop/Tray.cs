@@ -11,13 +11,21 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("AI Photo Manager")]
 [assembly: System.Reflection.AssemblyProduct("AI Photo Manager")]
-[assembly: System.Reflection.AssemblyVersion("2.5.0.0")]
 
 namespace PhotoManager
 {
     sealed class Tray : ApplicationContext
     {
         const string Name = "AI Photo Manager";
+        static readonly string DisplayName = Name + " v" + typeof(Tray).Assembly.GetName().Version.ToString(3);
+        static string OpenLabel { get { return Ui.Text("Открыть ", "Open ") + DisplayName; } }
+
+        static string TrayTooltip(string status)
+        {
+            // .NET Framework NotifyIcon accepts at most 63 characters.
+            string text = DisplayName + "\n" + status;
+            return text.Length <= 63 ? text : text.Substring(0, 62) + "…";
+        }
         const string Address = "http://127.0.0.1:4318/";
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         const string Prefix = @"Local\AIPhotoManager-4318-";
@@ -115,7 +123,7 @@ namespace PhotoManager
             pendingPage = launch ? "" : null;
             menu.ShowImageMargin = false;
             menu.ShowCheckMargin = true;
-            var open = menu.Items.Add(Ui.Text("Открыть ", "Open ") + Name, null, (s,e) => Open(""));
+            var open = menu.Items.Add(OpenLabel, null, (s,e) => Open(""));
             open.Font = new Font(menu.Font, FontStyle.Bold);
             menu.Items.Add(Ui.Text("На разбор", "Review"), null, (s,e) => Open("#view=review"));
             menu.Items.Add(Ui.Text("На удаление", "Marked for removal"), null, (s,e) => Open("#view=discarded"));
@@ -140,7 +148,7 @@ namespace PhotoManager
             };
             menu.Items.Add(Ui.Text("Выход и остановка сервера", "Quit and stop server"), null, (s,e) => ExitThread());
             icon = new NotifyIcon {
-                Text = Name, Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath),
+                Text = DisplayName, Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath),
                 ContextMenuStrip = menu, Visible = true
             };
             icon.MouseClick += (s,e) => { if (e.Button == MouseButtons.Left) Open(""); };
@@ -202,7 +210,7 @@ namespace PhotoManager
                 var state = new JavaScriptSerializer().Deserialize<State>(json);
                 if (state.language != null && Ui.Language != state.language) {
                     Ui.Language = state.language;
-                    menu.Items[0].Text = Ui.Text("Открыть ", "Open ") + Name;
+                    menu.Items[0].Text = OpenLabel;
                     menu.Items[1].Text = Ui.Text("На разбор", "Review");
                     menu.Items[2].Text = Ui.Text("На удаление", "Marked for removal");
                     menu.Items[6].Text = Ui.Text("Настройки ИИ", "AI settings");
@@ -215,7 +223,7 @@ namespace PhotoManager
                 pause.Text = paused ? Ui.Text("Продолжить анализ", "Resume analysis") : Ui.Text("Приостановить анализ", "Pause analysis");
                 string label = paused ? Ui.Text("Пауза", "Pause") : state.issue != null ? Ui.Text("Ожидание модели", "Waiting for model") : Ui.Text("Обработано", "Processed");
                 progress.Text = String.Format("{0} · {1:N0} / {2:N0}", label, state.analyzed, state.total);
-                icon.Text = Name + "\n" + progress.Text;
+                icon.Text = TrayTooltip(progress.Text);
                 if (state.issue != null && DateTime.UtcNow > nextModelCheck) {
                     runtime.EnsureModel();
                     nextModelCheck = DateTime.UtcNow.AddMinutes(1);

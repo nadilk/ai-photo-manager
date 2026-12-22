@@ -64,7 +64,7 @@ defineExpose({ close: () => queue.value?.close() });
       <p v-if="progress.eta" class="task-eta">{{ progress.eta }}</p>
     </template>
     <p v-if="stats.personalPending" class="task-caption">
-      {{ t('Ожидают проверки по промпту ·') }} {{ count(stats.personalPending) }}
+      {{ t('Ожидают проверки по правилу ·') }} {{ count(stats.personalPending) }}
     </p>
     <p v-if="stats.offline" class="task-warning">
       {{ t('Недоступно на компьютере ·') }} {{ count(stats.offline) }}

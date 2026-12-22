@@ -4,13 +4,18 @@ import { selectionPrompt, selectionSchema, validateSelection } from './selection
 import { adjustPortrait } from './portrait-quality.js';
 import { weightedScore } from './photo-quality.js';
 import { topicsFor } from './topics.js';
-import { matchPreferences } from './personal.js';
+import { matchPreferences, visualRequest, visualResult } from './personal.js';
 import { pressureSensor } from './instruments.js';
 
 export const photoModel = 'qwen3.5:9b';
+const modelTags = [photoModel, 'qwen3-vl:8b-instruct', 'qwen3-vl:4b-instruct'];
+export function isAiProfile(id) {
+  return id === 'embedded' || modelTags.includes(id) || modelTags.slice(1).some(tag => id === 'embedded:' + tag);
+}
 export function readAiProfile(id) {
-  const system = [photoModel, 'qwen3-vl:8b-instruct', 'qwen3-vl:4b-instruct'].includes(id);
-  return { embedded: !system, model: system ? id : photoModel };
+  if (modelTags.includes(id)) return { embedded: false, model: id };
+  const model = isAiProfile(id) && id !== 'embedded' ? id.slice('embedded:'.length) : photoModel;
+  return { embedded: true, model };
 }
 // Live performances are derived from evidence in the description. Keep the
 // first-pass vocabulary stable for existing and newly analyzed files.
@@ -199,7 +204,7 @@ export function ollama(url, language = () => 'ru') {
         error.cause?.name === 'TimeoutError'
       )
         throw error;
-      console.warn('Повтор запроса к модели', error.status ?? 'соединение прервано');
+      console.warn('Retrying model request', error.status ?? 'connection lost');
       await delay(1000, undefined, { signal });
       return send(route, payload, signal, timeout);
     }
@@ -825,6 +830,16 @@ utility: merchandise, packaging for shopping, labels, damage, equipment, medical
   }
 
   async function personalize(model, batch, signal, loadImages) {
+    if (batch.visual) {
+      const row = batch.rows[0];
+      signal.throwIfAborted();
+      const images = await loadImages(row);
+      signal.throwIfAborted();
+      const body = visualRequest(model, batch.prompt, images, row.kind === 'video', language() === 'en');
+      const answer = await request('/api/chat', { body, signal, timeout: 180000 });
+      if (!answer.done || answer.done_reason === 'length') throw new Error('Incomplete visual rule response');
+      return visualResult(JSON.parse(answer.message?.content ?? '{}'), !!body.format.properties.applies);
+    }
     async function verifyGauge(row) {
       signal.throwIfAborted();
       const images = await loadImages(row);
@@ -855,7 +870,7 @@ utility: merchandise, packaging for shopping, labels, damage, equipment, medical
         signal.throwIfAborted();
         const answer = await request('/api/chat', { body, signal, timeout: 90000 });
         if (!answer.done || answer.done_reason === 'length')
-          throw new Error('Не удалось применить личный промпт.');
+          throw new Error('Не удалось применить правило отбора.');
         return JSON.parse(answer.message?.content ?? '{}');
       },
       verifyGauge,

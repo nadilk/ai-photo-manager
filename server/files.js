@@ -1,6 +1,8 @@
 import { readdir, realpath, stat } from 'node:fs/promises';
 import { watch } from 'node:fs';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import koffi from 'koffi';
 
 const images = new Set([
@@ -61,6 +63,22 @@ export async function assertSource(photo, signal) {
     const flags = attributes(path.toNamespacedPath(file));
     if (flags === 0xffffffff || offline(flags))
       throw new Error('Файл недоступен. Сохраните его на этом устройстве.');
+  }
+}
+
+export async function revealFile(photo, launch = spawn) {
+  try {
+    await assertSource(photo);
+  } catch {
+    throw Object.assign(new Error('Файл перемещён, изменён или недоступен. Проверьте подключение диска и обновите папку.'), { statusCode: 409 });
+  }
+  try {
+    const child = launch(path.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe'),
+      ['/select,', photo.path], { shell: false, stdio: 'ignore' });
+    await once(child, 'spawn');
+    child.unref();
+  } catch {
+    throw Object.assign(new Error('Не удалось открыть Проводник.'), { statusCode: 409 });
   }
 }
 

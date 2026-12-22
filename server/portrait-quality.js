@@ -84,7 +84,7 @@ export async function measurePortraits(db, previews, paused) {
       save.run(detail, acutance, face.face);
       processed++;
     } catch (error) {
-      console.warn('Проверка резкости лица', face.face, error.code);
+      console.warn('Face sharpness check', face.face, error.code);
     }
   }
   return processed;

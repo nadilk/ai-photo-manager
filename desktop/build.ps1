@@ -1,6 +1,10 @@
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot)
 $stage = New-Item -ItemType Directory -Path '.build\deps' -Force
+$appVersion = (Get-Content -Raw -LiteralPath 'package.json' | ConvertFrom-Json).version
+if ($appVersion -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a major.minor.patch version in package.json.' }
+'[assembly: System.Reflection.AssemblyVersion("' + $appVersion + '.0")]' |
+  Set-Content -LiteralPath '.build\Version.cs' -Encoding ascii
 $compiler = '.build\inno\tools\ISCC.exe'
 if (!(Test-Path -LiteralPath $compiler)) {
   $archive = '.build\inno.zip'
@@ -21,8 +25,8 @@ if (!(Test-Path -LiteralPath 'node_modules\.bin\vite.cmd')) {
   npm.cmd ci --no-fund --no-audit
   if ($LASTEXITCODE) { throw 'npm ci failed' }
 }
-.\setup-vision.ps1
-.\setup-geography.ps1
+.\scripts\setup-vision.ps1
+.\scripts\setup-geography.ps1
 npm.cmd run build
 if ($LASTEXITCODE) { throw 'UI build failed' }
 node desktop/notices.mjs
@@ -30,11 +34,11 @@ if ($LASTEXITCODE) { throw 'Notices failed' }
 node desktop/icon.mjs
 if ($LASTEXITCODE) { throw 'Icon build failed' }
 $framework = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
-& "$framework\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /win32icon:.build\app.ico /out:".build\AI Photo Manager.exe" /reference:System.Net.Http.dll /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.FileSystem.dll /lib:"$framework\WPF" /reference:UIAutomationClient.dll /reference:UIAutomationTypes.dll /reference:WindowsBase.dll desktop\LibraryTab.cs desktop\Runtime.cs desktop\Tray.cs desktop\AiPlan.cs desktop\AiSetup.cs desktop\AiChoice.cs desktop\AiController.cs
+& "$framework\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /win32icon:.build\app.ico /out:".build\AI Photo Manager.exe" /reference:System.Net.Http.dll /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.FileSystem.dll /lib:"$framework\WPF" /reference:UIAutomationClient.dll /reference:UIAutomationTypes.dll /reference:WindowsBase.dll .build\Version.cs desktop\LibraryTab.cs desktop\Runtime.cs desktop\Tray.cs desktop\AiPlan.cs desktop\AiSetup.cs desktop\AiChoice.cs desktop\AiController.cs
 if ($LASTEXITCODE) { throw 'Tray build failed' }
 Copy-Item -LiteralPath (Get-Command node.exe).Source -Destination '.build\node.exe' -Force
 Copy-Item -LiteralPath 'package.json','package-lock.json' -Destination $stage.FullName -Force
 npm.cmd ci --prefix $stage.FullName --omit=dev --ignore-scripts --prefer-offline --no-audit --no-fund
 if ($LASTEXITCODE) { throw 'Runtime dependency installation failed' }
-& $compiler /Qp desktop\setup.iss
+& $compiler /Qp "/DProductVersion=$appVersion" desktop\setup.iss
 if ($LASTEXITCODE) { throw 'Installer build failed' }

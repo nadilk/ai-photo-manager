@@ -1,4 +1,4 @@
-param([string]$Destination = (Join-Path $PSScriptRoot 'data\tools'))
+param([string]$Destination = (Join-Path (Split-Path -Parent $PSScriptRoot) 'data\tools'))
 $ErrorActionPreference = 'Stop'
 $version = '9.1'
 $name = "ffmpeg-$version-essentials_build"

@@ -105,12 +105,18 @@ test('recycling requires an explicit second decision and rejects content replace
     assert.equal(calls, 0);
     await writeFile(file, 'original');
     await utimes(file, new Date(modified), new Date(modified));
-    assert.equal((await reviewBatch(db, request, 0, simulate)).changed, 1);
-    assert.equal(feedback(), 'recycled');
+    const key = path.join(folder, '1-8-' + modified);
+    const previews = ['.webp','.jpg','-2.jpg','-browser.mp4','-sdr-browser.mp4','-browser.mp4.tmp.mp4'];
+    for (const suffix of previews) await writeFile(key + suffix, 'test');
+    db.exec("INSERT INTO vision(photo,embedding) VALUES(1,x'00000000'); INSERT INTO faces(photo,x,y,w,h,quality,vector) VALUES(1,0,0,1,1,1,x'00')");
+    assert.equal((await reviewBatch(db, request, 0, simulate, folder)).changed, 1);
+    for (const suffix of previews) await assert.rejects(stat(key + suffix), { code: 'ENOENT' });
+    for (const table of ['vision', 'faces', 'preview_cleanup', 'recycled_examples'])
+      assert.equal(db.prepare('SELECT count(*) n FROM ' + table).get().n, 0);
+    assert.equal(db.prepare('SELECT * FROM photos WHERE id=1').get(), undefined);
     assert.equal(await readFile(file + '.staged', 'utf8'), 'original');
     assert.equal(listPhotos(db, { scope: 'discarded' }).count, 0);
-    db.exec('UPDATE photos SET present=1 WHERE id=1');
-    assert.equal(feedback(), null);
+    assert.equal(db.prepare('SELECT count(*) n FROM review_history').get().n, 0);
   } finally {
     db.close();
     await rm(folder, { recursive: true, force: true });

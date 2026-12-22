@@ -4,14 +4,22 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { Check, RefreshCw, HardDrive, Cpu } from 'lucide-vue-next';
 import { api } from './library.js';
 
-const props = defineProps({ desktop: Boolean, active: String, model: String, issue: String });
+const props = defineProps({ desktop: Boolean, model: String, issue: String });
 const emit = defineEmits(['updated']);
 const state = ref({ choices: [] });
 const selected = ref('');
 const error = ref('');
 const sending = ref(false);
 const selectedOption = computed(() => state.value.choices.find((c) => c.id === selected.value));
-const activeId = computed(() => state.value.active || props.active);
+const activeId = computed(() => state.value.active);
+const confirm = ref('');
+const builtInOnly = computed(() => state.value.choices.every(c => c.embedded));
+const size = option => (option.size / 1e9).toLocaleString(document.documentElement.lang, {
+  maximumFractionDigits: 1,
+}) + ' ' + t('ГБ');
+function manage() {
+  return request({ action: confirm.value, id: selected.value, revision: state.value.revision });
+}
 const busy = computed(() => sending.value || state.value.busy);
 const action = computed(() => {
   const option = selectedOption.value;
@@ -25,6 +33,7 @@ async function request(command) {
   clearTimeout(timer);
   sending.value = true;
   error.value = '';
+  confirm.value = '';
   try {
     const previous = state.value;
     const next = await api('/settings/models', command ? { method: 'POST', body: command } : {});
@@ -34,7 +43,8 @@ async function request(command) {
       selected.value = next.target || selected.value;
       timer = setTimeout(() => request(), 500);
     } else {
-      selected.value = next.choices.some((c) => c.id === next.active) ? next.active : '';
+      const id = command?.id || previous.target || next.active;
+      selected.value = next.choices.some(c => c.id === id) ? id : '';
       if (previous.target || command?.action === 'apply') emit('updated');
     }
   } catch (e) {
@@ -79,11 +89,14 @@ onBeforeUnmount(() => {
           :key="option.id"
           :class="{ chosen: selected === option.id }"
         >
-          <input type="radio" name="model" v-model="selected" :value="option.id" :disabled="busy" />
+          <input type="radio" name="model" v-model="selected" :value="option.id" :disabled="busy" @change="confirm = ''" />
           <component :is="option.embedded ? Cpu : HardDrive" :size="20" />
           <span class="choice-copy">
             <strong>{{ option.name }}</strong>
-            <small>{{ option.embedded ? t('Встроенная · рекомендуется') : t('Системная Ollama') }}</small>
+            <small v-if="option.embedded">
+              {{ t('Встроенная') }} · {{ option.installed ? t('Установлена') : size(option) }}
+            </small>
+            <small v-else>{{ t('Системная Ollama') }}</small>
           </span>
           <span v-if="option.id === activeId && !option.setup" class="current"
             ><Check :size="14" /> {{ t('Активна') }}</span
@@ -93,12 +106,15 @@ onBeforeUnmount(() => {
       <p v-if="!busy && !selectedOption && state.choices.length" role="alert">
         {{ t('Текущая модель недоступна. Выберите другую или восстановите её в Ollama.') }}
       </p>
-      <p v-if="state.choices.length === 1 && !issue && !busy">
+      <p v-if="state.choices.length && builtInOnly && !issue && !busy">
         {{ t('В системной Ollama не найдено других совместимых моделей.') }}
       </p>
       <p v-if="selectedOption?.setup" class="plan">{{ selectedOption.summary }}</p>
       <p v-if="selectedOption?.blocked" role="alert" class="error-box">
         {{ t('Недостаточно места на диске.') }}
+      </p>
+      <p v-if="selectedOption?.installed && !selectedOption.setup && !selectedOption.canDownload">
+        {{ t('Для повторной загрузки освободите место под ещё одну копию модели.') }}
       </p>
       <p v-if="error || state.error" role="alert" class="error-box">{{ error || state.error }}</p>
       <div v-if="state.busy" class="running" role="status">
@@ -110,7 +126,7 @@ onBeforeUnmount(() => {
           :aria-label="state.stage"
         />
         <button
-          v-if="state.target"
+          v-if="state.target && state.action !== 'remove'"
           class="subtle-button"
           :disabled="state.cancelling || sending"
           @click="request({ action: 'cancel' })"
@@ -118,8 +134,38 @@ onBeforeUnmount(() => {
           {{ t('Отменить') }}
         </button>
       </div>
+      <div v-else-if="confirm && selectedOption" class="confirm-model" role="group">
+        <strong>{{ confirm === 'remove' ? t('Удалить встроенную модель?') : t('Скачать модель заново?') }}</strong>
+        <p>
+          {{ selectedOption.name }} · {{ size(selectedOption) }}
+          <br />
+          <template v-if="confirm === 'remove'">
+            {{ t('Удалится только копия приложения. Системная Ollama, снимки и оценки сохранятся.') }}
+            <template v-if="selected === activeId">
+              {{ t('Анализ продолжится, когда вы подключите модель.') }}
+            </template>
+          </template>
+          <template v-else>
+            {{ t('Программа скачает новую копию из Ollama. Текущая останется на месте до проверки загрузки.') }}
+          </template>
+        </p>
+        <div class="settings-actions">
+          <button class="subtle-button" @click="confirm = ''">{{ t('Отмена') }}</button>
+          <button :class="confirm === 'remove' ? 'subtle-button remove-model' : 'primary-button'" @click="manage">
+            {{ confirm === 'remove' ? t('Удалить модель') : t('Начать загрузку') }}
+          </button>
+        </div>
+      </div>
       <div v-else-if="selectedOption" class="settings-actions">
-        <span role="status">{{ selected === activeId ? state.message : '' }}</span>
+        <span role="status" v-if="state.message">{{ state.message }}</span>
+        <template v-if="selectedOption.embedded && selectedOption.installed">
+          <button class="text-button remove-model" :disabled="busy" @click="confirm = 'remove'">
+            {{ t('Удалить') }}
+          </button>
+          <button class="subtle-button" :disabled="busy || !selectedOption.canDownload" @click="confirm = 'redownload'">
+            {{ t('Скачать заново') }}
+          </button>
+        </template>
         <button
           :class="
             selected === activeId && !selectedOption.setup ? 'subtle-button' : 'primary-button'
@@ -135,6 +181,15 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.confirm-model {
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.settings-actions .remove-model {
+  color: #ffb2ad;
+}
 .choices {
   display: grid;
   gap: 8px;

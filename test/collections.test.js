@@ -221,3 +221,66 @@ test('reclassifying the subjects discards an obsolete verdict before rechecking 
   assert.equal(check(['everyday'], ['Офис с окнами', 'В коворкинге']), 4);
   assert.equal(check(['tech'], ['Инструменты', 'Кофемашина']), 1);
 });
+
+test('topic covers prefer the best visible album rating over a weak favorite or primary topic', t => {
+  const db = library(t);
+  db.exec(`UPDATE photos SET score=2.3,favourite=1;
+    UPDATE photos SET score=9.9,favourite=0,topics='["animals","together"]' WHERE id=4;
+    UPDATE photos SET score=10,manual_private=1 WHERE id=1;
+    UPDATE photos SET score=10,decision='discard',favourite=0 WHERE id=2`);
+  const cover = () => collections(db, 'category').find(a => a.key === 'together').cover;
+  assert.equal(cover(), 4);
+  db.exec('UPDATE photos SET manual_private=1 WHERE id=4');
+  assert.notEqual(cover(), 4);
+});
+
+test('albums and pinned covers use current public membership, keep user names and never copy originals', async t => {
+  const { editCollection } = await import('../server/albums.js');
+  const db = library(t);
+  const filter = { scope: 'all' };
+  const items = listPhotos(db, filter, { selection: true }).items.slice(0, 3);
+  const create = title => editCollection(db, { kind: 'album', action: 'create', title, items, filter }).key;
+  const key = create('First');
+  const other = create('Second');
+  const album = () => collections(db, 'album').find(a => a.key === Number(key));
+  const scope = { scope: 'album', key };
+  const edit = (action, rows, title) => editCollection(db, {
+    kind: 'album', key, action, items: rows, filter: scope, title,
+  });
+  assert.equal(album().count, 3);
+  assert.equal(edit('add', items).changed, 0);
+  edit('rename', [], 'Third');
+  assert.equal(listPhotos(db, scope).albumTitle, 'Third');
+  edit('cover', [items[2]]);
+  assert.equal(album().cover, 3);
+  const topic = (action, title) => editCollection(db, {
+    kind: 'category', action, key: 'together', title, items: [items[2]], filter: { scope: 'category', key: 'together' },
+  });
+  topic('rename', 'Trip');
+  topic('cover');
+  assert.equal(collections(db, 'category')[0].cover, 3);
+  assert.equal(collections(db, 'category')[0].title, 'Trip');
+  db.exec('UPDATE photos SET manual_private=1 WHERE id=3');
+  assert.equal(album().count, 2);
+  assert.notEqual(album().cover, 3);
+  assert.equal(listPhotos(db, scope).count, 2);
+  assert.notEqual(collections(db, 'category')[0].cover, 3);
+  assert.throws(() => topic('cover'));
+  assert.throws(() => edit('cover', [items[2]]));
+  assert.throws(() => create('Invalid'));
+  assert.equal(collections(db, 'album').length, 2);
+  topic('reset');
+  topic('auto');
+  edit('auto');
+  db.exec('UPDATE photos SET manual_private=0 WHERE id=3');
+  assert.notEqual(album().cover, 3);
+  assert.notEqual(collections(db, 'category')[0].cover, 3);
+  edit('remove', [items[1]]);
+  assert.equal(album().count, 2);
+  db.exec('UPDATE photos SET modified=4 WHERE id=3');
+  assert.equal(album().count, 1);
+  edit('delete');
+  assert.equal(album(), undefined);
+  assert.equal(listPhotos(db, { scope: 'album', key: other }).count, 2);
+  assert.equal(listPhotos(db, { scope: 'all' }).count, 6);
+});

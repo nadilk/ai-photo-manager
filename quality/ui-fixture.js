@@ -62,6 +62,7 @@ export async function fixture(page) {
     first: '2024-05-10',
     latest: '2024-05-11',
   }));
+  const personalAlbums = [];
   const photos = Array.from({ length: 205 }, (_, i) => ({
     id: i + 1,
     name: 'Фото ' + (i + 1) + '.jpg',
@@ -80,7 +81,9 @@ export async function fixture(page) {
     revision: 'a'.repeat(32),
     busy: false,
     choices: [
-      { id: 'embedded', name: 'Qwen 3.5 9B', embedded: true },
+      { id: 'embedded', name: 'Qwen 3.5 9B', embedded: true, installed: true, canDownload: true, size: 6.6e9 },
+      { id: 'embedded:qwen3-vl:8b-instruct', name: 'Qwen3-VL 8B Instruct', embedded: true, setup: true, size: 6.2e9, download: 6.2e9 },
+      { id: 'embedded:qwen3-vl:4b-instruct', name: 'Qwen3-VL 4B Instruct', embedded: true, setup: true, size: 3.3e9, download: 3.3e9 },
       { id: 'qwen3-vl:8b-instruct', name: 'Qwen3-VL 8B Instruct' },
     ],
   };
@@ -105,7 +108,9 @@ export async function fixture(page) {
       });
     }
     if (path === '/notifications') return ok();
-    if (path === '/errors') return send([{ name: 'failed.mp4', error: 'Файл повреждён' }]);
+    if (path === '/errors') return send([{ id: 27, version: '27-20-30', name: 'failed.mp4', error: 'Файл повреждён' }]);
+    if (path === '/errors/reveal') return state.offline
+      ? route.fulfill({ status: 409, json: { error: 'Диск отключён' } }) : ok();
     if (path === '/control') {
       stats.paused = body.action === 'pause';
       if (body.action === 'retry') {
@@ -137,14 +142,23 @@ export async function fixture(page) {
       return send({ enabled: state.learning ?? true, kept: 2, marked: 4, recycled: 3, added: 0, spared: 0 });
     }
     if (path === '/settings/prompt') {
-      if (method === 'PUT') state.prompt = body.prompt;
-      return send({ prompt: state.prompt });
+      if (method === 'PUT') {
+        state.prompt = body.prompt;
+        state.visual = body.visual;
+        state.stopped = ['new','stop'].includes(body.action);
+        stats.personalPending = state.stopped ? 0 : 5;
+      }
+      return send({ prompt: state.prompt, visual: state.visual, stopped: state.stopped });
     }
     if (path === '/settings/models') {
       if (state.fail)
         return route.fulfill({ status: 409, json: { error: 'Обновите список моделей.' } });
       if (body.action === 'cancel') state.transfer = null;
-      if (body.action === 'apply') {
+      const option = models.choices.find(c => c.id === body.id);
+      if (body.action === 'remove') {
+        Object.assign(option, { installed: false, setup: true, download: option.size });
+      }
+      if (body.action === 'apply' || body.action === 'redownload') {
         if (state.download) {
           state.transfer = {
             ...models,
@@ -155,11 +169,23 @@ export async function fixture(page) {
           };
           return send(state.transfer);
         }
-        models.active = body.id;
-        stats.embedded = body.id === 'embedded';
-        stats.selectedModel = stats.embedded ? 'qwen3.5:9b' : body.id;
+        if (body.action === 'apply') {
+          models.active = body.id;
+          stats.embedded = !!option.embedded;
+          stats.selectedModel = body.id === 'embedded' ? 'qwen3.5:9b' : body.id.replace(/^embedded:/, '');
+          if (option.embedded) Object.assign(option, { installed: true, setup: false, canDownload: true });
+        }
       }
       return send(state.transfer || models);
+    }
+    if (path === '/collections/album') return send(personalAlbums);
+    if (path === '/albums') {
+      if (body.action === 'create') personalAlbums.push({ key: 1, title: body.title,
+        count: body.items.length, cover: body.items[0]?.id, ids: body.items.map(p => p.id) });
+      const album = personalAlbums[0];
+      if (body.action === 'cover') album.cover = body.items[0].id;
+      if (body.action === 'delete') personalAlbums.pop();
+      return send({ key: 1, changed: body.items.length });
     }
     if (path === '/collections/place') return send([{ ...albums[0], key: 'Россия' }]);
     if (path === '/collections/person')
@@ -175,7 +201,7 @@ export async function fixture(page) {
     }
     if (path.startsWith('/collections/')) return send(albums);
     if (path.startsWith('/stories/')) return send(body);
-    if (path === '/photos') {
+    if (path === '/photos' || path === '/review/selection') {
       const scope = q.get('scope');
       const start = Number(q.get('offset'));
       const list =
@@ -184,18 +210,21 @@ export async function fixture(page) {
           : photos.filter(
               (p) =>
                 !p.recycled &&
+                (scope !== 'album' || personalAlbums[0].ids.includes(p.id)) &&
                 p.visibility === Number(scope.startsWith('private')) &&
                 scope.endsWith('discarded') === (p.decision === 'discard') &&
                 (!scope.endsWith('review') || (!p.decision && !p.favourite)) &&
                 (scope !== 'favourites' || p.favourite) &&
                 (scope !== 'videos' || p.kind === 'video'),
             );
-      return send({ count: list.length, items: list.slice(start, start + Number(q.get('limit'))) });
+      if (path === '/review/selection') return send({ items: list });
+      return send({ albumTitle: personalAlbums[0]?.title, count: list.length, items: list.slice(start, start + Number(q.get('limit'))) });
     }
     if (path === '/review') {
       for (const item of body.items) {
         const photo = photos[item.id - 1];
-        if (body.action === 'recycle') photo.recycled = true;
+        if (['hide', 'unhide'].includes(body.action)) photo.visibility = Number(body.action === 'hide');
+        else if (body.action === 'recycle') photo.recycled = true;
         else photo.decision = body.action === 'restore' ? null : body.action;
       }
       return send({ changed: body.items.length });

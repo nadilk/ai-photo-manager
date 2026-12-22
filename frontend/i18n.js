@@ -16,6 +16,6 @@ export const criteria = labels(shared.criteria);
 export const defects = labels(shared.defects);
 export const selectionReasons = labels(shared.selectionReasons);
 export const reviewReason = (photo) =>
-  photo.personal === 'review' && photo.label && !photo.duplicate_of
-    ? photo.label
+  photo.personal === 'review' && (photo.personalReason || photo.label) && !photo.duplicate_of
+    ? photo.personalReason || photo.label
     : t(shared.reviewReason(photo));

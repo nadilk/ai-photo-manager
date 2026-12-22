@@ -60,7 +60,7 @@ export async function indexVision({ database, previews, tools }, publish, max = 
         measured = await measureSeriesEyes(db, previews, paused, engine.eyeOpening);
       } catch (error) {
         nextEyes = Date.now() + 60000;
-        console.warn('Проверка глаз в серии', error.code ?? error.name);
+        console.warn('Burst eye check', error.code ?? error.name);
       }
     }
     if (!rows.length) {

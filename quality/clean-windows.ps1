@@ -23,7 +23,12 @@ try {
   Write-Result 'Clean profile, no Ollama'
   $flags = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-'
   Invoke-Setup $Installer $flags
-  foreach ($file in 'node.exe','dist\index.html','licenses\npm-notices.txt','resources\tools\clip.onnx','resources\geography\cities1000.zip') {
+  $version = (Get-Content -Raw -LiteralPath (Join-Path $root 'package.json') | ConvertFrom-Json).version
+  if ((Get-Item -LiteralPath $Installer).VersionInfo.ProductVersion.Trim() -ne $version -or
+      [Reflection.AssemblyName]::GetAssemblyName($exe).Version.ToString(3) -ne $version) {
+    throw 'Installer, tray and package versions must match.'
+  }
+  foreach ($file in 'node.exe','setup-video.ps1','dist\index.html','licenses\npm-notices.txt','resources\tools\clip.onnx','resources\geography\cities1000.zip') {
     if (!(Test-Path (Join-Path $root $file))) { throw "Missing $file" }
   }
   Write-Result 'Installed'
@@ -43,8 +48,11 @@ try {
     $plan = Invoke-RestMethod "$base/settings/models"
     if (!$plan.busy) { break }
   }
-  if ($plan.choices.Count -ne 1 -or !$plan.choices[0].embedded -or !$plan.choices[0].download) { throw 'Unexpected model choices' }
-  Write-Result 'Built-in model offered, download deferred'
+  if ($plan.choices.Count -ne 3 -or $plan.choices[0].id -ne 'embedded' -or
+      @($plan.choices | Where-Object { !$_.embedded -or !$_.download -or $_.installed }).Count) {
+    throw 'Expected three downloadable built-in models.'
+  }
+  Write-Result 'All built-in models offered, downloads deferred'
   foreach ($lang in 'en','ru') {
     $null = Invoke-RestMethod "$base/settings/language" -Method Put -ContentType application/json -Body (@{language=$lang} | ConvertTo-Json)
     if ((Invoke-RestMethod "$base/status").language -ne $lang) { throw 'Language change failed' }

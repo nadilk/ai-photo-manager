@@ -1,34 +1,22 @@
-# Проверка качества на личной библиотеке
+# Quality checks
 
-## Проверка интерфейса
+[Русский](README.ru.md) · [UI checklist](ui-audit.md) · [Development](../docs/development.md)
 
-Запустите `npm run test:ui` перед выпуском изменений в галерее. Команда собирает приложение и открывает его в изолированном профиле Edge через Playwright. Все ответы API и превью тестовые. Для Chrome задайте `UI_BROWSER=chrome`. С переменной `UI_CAPTURE=1` снимки экрана сохраняются в `.build`.
+## Browser checks
 
-Сценарий проверяет окна 1440×900, 1280×720 и 390×844. После подгрузки второй порции он сверяет выбор диапазона в обоих направлениях до и после прокрутки. Также проверяются отмена по Esc, сброс после поиска и фильтрации, отсутствие записи при выделении и смещения сетки. В окне корзины проверьте полный заголовок, отступ после полосы прогресса, счётчик в одну строку и остановку после текущей группы.
+Run `npm run test:ui` before releasing gallery changes. Playwright uses an isolated Edge profile, synthetic previews and test APIs. Use `UI_BROWSER=chrome` for Chrome or `UI_CAPTURE=1` to save screenshots to `.build`.
 
-При добавлении массового действия проверьте его на пустой выдаче, одном файле, нескольких экранах и на границе лимита. Название должно объяснять, какие файлы затронет действие. Числа на кнопках должны описывать результат для пользователя. Внутренний размер запроса не определяет область действия. Проверьте фактический список файлов, включая исключения, и отмену до изменения данных. Сценарии с корзиной выполняйте только на тестовых файлах.
+Check range selection in both directions across the second page and after scrolling, Escape, searches, filters and the absence of writes on selection. Check grid stability and the Recycle Bin dialog's title, progress spacing, counter and stop control. Exercise bulk actions with no results, a single file, several screens and at the limit. Verify the actual affected files, exclusions and cancellation. Button counts must reflect the whole action across pages. Only use disposable test media.
 
-## Темы и серии
+## Reference checks
 
-Если рядом с эталонами есть `navigation.json`, команда `npm run quality` автоматически проверяет также подборки и границы серий. Расхождение в любой из проверок завершает команду с кодом ошибки.
+`npm test` runs synthetic cases. The separate `npm run quality` compares existing results with independent annotations. It reads SQLite without running inference or changing the queue. To measure a model change, generate fresh answers first.
 
-Команда `node quality/navigation.js` проверяет публичные подборки через те же запросы, что и приложение. В каталоге эталонов нужен локальный `navigation.json`. В массиве `themes` укажите объекты с полями `digest` и `theme`, в массиве `pairs` — `left`, `right` и `same`. Вместо имён файлов используйте SHA-256. Значение `same: true` требует, чтобы оба кадра были в одной серии. Для проверки разделения добавьте также по контрольной паре внутри каждой части. Запускайте после завершения сравнений. Скрытые, отсутствующие и вручную изменённые примеры требуют проверки.
+The default reference file is `%LOCALAPPDATA%\AI Photo Manager\Quality\reference.json`. Override `PHOTO_QUALITY_DIR` and `PHOTO_DATA_DIR` for isolated catalogs. Keep images, references and reports outside Git. A content SHA-256 follows file moves and renames. Review changed files again.
 
-## Проверка новых поступлений
-
-После завершения итерации выполните `node quality/sample.js --checkpoint`. Команда запомнит хеши доступных обработанных публичных файлов локально в каталоге эталонов. Затем `node quality/sample.js` покажет до 20 новых примеров, включая видео. В список попадают только идентификатор и вид файла, без оценок и ответов модели. Повторы, ранее размеченные серии, скрытые и отклонённые файлы исключаются. Сначала просмотрите превью и кадры видео, зафиксируйте ожидания, затем сравните с прогнозом. Сохраните контрольную точку после проверки.
-
-Обычный `npm test` проверяет правила на искусственных данных. `npm run quality` отдельно сверяет готовые результаты установленного приложения с независимой разметкой. Команда открывает SQLite только для чтения, не запускает модель и не меняет очередь. После изменения модели сначала нужно получить новые ответы. Проверка старых ответов не измеряет качество новой модели.
-
-Эталоны хранятся в `%LOCALAPPDATA%\AI Photo Manager\Quality\reference.json` отдельно от базы. Для другого расположения задайте `PHOTO_QUALITY_DIR` и `PHOTO_DATA_DIR`. Файлы эталонов, отчёты и изображения должны оставаться вне репозитория. Снимок привязан к SHA-256 содержимого. Перенос и переименование сохраняют связь, изменение самого файла требует новой проверки.
-
-## Разметка
-
-1. Посмотрите исходный материал до открытия ответа модели. Запишите только проверяемые признаки. Используйте диапазоны вместо точного балла и добавляйте обратный пример для ложных срабатываний.
-2. Для известных ошибок используйте `regression`. Для новых контрольных сюжетов используйте `holdout`. Не ставьте соседние кадры одной серии по разные стороны проверки. После настройки по результатам контрольного набора дополните его новыми, ещё не просмотренными примерами.
-3. В `expect` можно указать обязательные темы `topics`, исключённые темы `exclude`, дефекты `issues` и `noIssues`, приватность `private`, предложение разбора `review`, границы балла `min` и `max`, требование более низкого балла `below` с идентификатором другого кадра. Проверка `video` оценивает охват длительности по временным меткам, не содержание видео.
-
-Пример структуры с условным хешем
+1. Inspect the media before viewing the prediction. Record only verifiable traits. Use score ranges and include negative examples.
+2. Use `regression` for known failures and `holdout` for unseen cases. Keep each burst in one split. Replenish the holdout after tuning.
+3. In `expect` use `topics`, `exclude`, `issues`, `noIssues`, `private`, `review`, `min`, `max` or `below` (another case ID). `video` checks timestamp coverage. `personal` can be `review`, `keep` or `default`. Compare the same rule and mode after processing finishes.
 
 ```json
 {
@@ -38,16 +26,18 @@
     "digest": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
     "kind": "photo",
     "split": "regression",
-    "note": "Снимок пруда с рыбками",
-    "expect": {"topics": ["animals", "outdoors"], "review": false, "min": 5}
+    "note": "Fish in a pond",
+    "expect": { "topics": ["animals", "outdoors"], "review": false, "min": 5 }
   }]
 }
 ```
 
-## Сравнение
+Run `npm run quality -- --baseline` before changing rules. Each annotation version has its own write-once baseline. Model output cannot serve as ground truth. Run `npm run quality` again to see new failures and fixes. Exit codes are 0 for agreement, 1 for mismatches and 2 for incomplete coverage. Review checks use automatic recommendations before manual choices and extra exact-duplicate checks.
 
-Перед изменением правил выполните `npm run quality -- --baseline`. Команда запишет список успешных и проваленных проверок для текущей версии файла разметки. Повторная запись поверх исходного замера запрещена. Новая версия разметки получает отдельный замер. Результат локальной модели никогда не используется как эталон.
+## Topics and bursts
 
-После обработки выполните `npm run quality`. Отчёт показывает расхождения по отдельным признакам, новые ошибки и исправления. Код выхода 0 означает полное совпадение, 1 означает расхождения и 2 означает неполный набор. В отчёте учитывается автоматическое предложение разбора до ручного решения, без дополнительной проверки точных дубликатов.
+An optional `navigation.json` alongside references enables `node quality/navigation.js` during the quality run. Use `themes` entries with `digest` and `theme`, plus `pairs` entries with `left`, `right` and `same`. Identify items by SHA-256. For split bursts include a positive control pair in each part. Wait for comparisons to finish. Review hidden, missing or manually changed cases separately.
 
-Чтобы проверить личный промпт отдельно от итогового решения, добавьте в `expect` поле `personal` со значением `review`, `keep` или `default`. Последнее означает, что правило не относится к снимку. Сравнивайте запуски с одинаковым личным промптом и после завершения его очереди.
+## New samples
+
+Run `node quality/sample.js --checkpoint` to record the available analyzed public files locally. Later `node quality/sample.js` lists up to 20 new cases including videos, showing IDs and media types only. It skips copies, previously labeled bursts, private and rejected files. Inspect previews and video frames, record expectations, then compare predictions and update the checkpoint.

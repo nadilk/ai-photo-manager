@@ -43,7 +43,7 @@ if (import.meta.main) {
     if (process.argv.includes('--checkpoint')) {
       for (const r of rows) seen.add(r.digest);
       writeFileSync(checkpoint, JSON.stringify([...seen]));
-      console.log('Отмечено файлов', rows.length);
+      console.log('Files marked', rows.length);
     } else {
       console.log(JSON.stringify(newExamples(rows, seen)));
     }

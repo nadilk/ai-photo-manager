@@ -24,6 +24,7 @@ namespace PhotoManager
         readonly ProgressBar bar = new ProgressBar();
         readonly CancellationTokenSource cancel = new CancellationTokenSource();
         AiPlan plan;
+        AiPlan[] plans;
         bool busy, retry, downloadOnly;
         int lastPercent = -2;
         string lastStage;
@@ -99,13 +100,14 @@ namespace PhotoManager
         void Describe()
         {
             var selected = (AiChoice)choices.SelectedItem;
+            plan = plans[choices.SelectedIndex];
             bool setup = selected.Embedded && (plan.NeedEngine || plan.NeedModel);
             retry = setup && plan.Space > plan.Free;
             title.Text = retry ? Ui.Text("Недостаточно места на диске", "Not enough disk space") :
                 choices.Items.Count > 1 ? Ui.Text("Выберите модель для анализа", "Choose an analysis model") : Ui.Text("Анализ фото и видео", "Photo and video analysis");
             detail.Text = setup ? plan.Summary + "\n\n" + (retry ?
                 Ui.Text("Освободите место или выберите другую модель.", "Free up space or choose another model.") :
-                (choices.Items.Count == 1 ? Ui.Text("Совместимых моделей в системе нет. ", "No compatible system models found. ") : "") +
+                (choices.Items.Count == AiChoice.Tags.Length ? Ui.Text("Совместимых моделей в системе нет. ", "No compatible system models found. ") : "") +
                 Ui.Text("У приложения будет своя копия. Настроить анализ можно и позже.", "The app keeps its own copy. You can set this up later.")) :
                 (selected.Embedded ? Ui.Text("Движок и модель находятся в папке приложения. Системная Ollama не требуется.", "The engine and model stay in the app folder. System Ollama is optional.") :
                  Ui.Text("Используем установленную Ollama и её модель без копирования. Для работы они должны оставаться на компьютере.", "Using your installed Ollama and model in place. Keep both on this computer.")) +
@@ -130,8 +132,9 @@ namespace PhotoManager
             try {
                 if (!approved) {
                     var previous = (AiChoice)choices.SelectedItem ?? runtime.Choice;
-                    plan = await Task.Run(() => AiPlan.Inspect(runtime.AiFolder, downloadOnly));
                     var options = await Task.Run(() => AiChoice.Available(runtime.AiFolder));
+                    plans = await Task.Run(() => options.Select(x => x.Embedded
+                        ? AiPlan.Inspect(runtime.AiFolder, downloadOnly, x.Model) : null).ToArray());
                     choices.Items.Clear();
                     choices.Items.AddRange(options);
                     choices.SelectedItem = options.FirstOrDefault(x => x.Id == previous.Id) ?? options[0];
@@ -157,7 +160,7 @@ namespace PhotoManager
             } finally {
                 busy = false;
                 bar.Visible = false;
-                choices.Enabled = plan != null && proceed.Visible;
+                choices.Enabled = plans != null && proceed.Visible;
                 if (!proceed.Visible) skip.Text = Ui.Text("Готово", "Done");
                 if (cancel.IsCancellationRequested || !proceed.Visible) Close();
             }
@@ -197,7 +200,7 @@ namespace PhotoManager
                     await Task.Delay(400, token);
                 }
                 if (pull) {
-                    report(Ui.Text("Загружаем Qwen 3.5 9B", "Downloading Qwen 3.5 9B"), -1);
+                    report(Ui.Text("Загружаем ", "Downloading ") + AiChoice.Label(model), -1);
                     using (var response = await Post(client, "api/pull", model, token))
                     using (token.Register(response.Dispose))
                     using (var input = new StreamReader(await response.EnsureSuccessStatusCode().Content.ReadAsStreamAsync())) {
@@ -208,7 +211,7 @@ namespace PhotoManager
                             var state = json.Deserialize<Status>(line);
                             if (!String.IsNullOrEmpty(state.error)) throw new IOException(state.error);
                             if (state.status == "success") { success = true; break; }
-                            report(Ui.Text("Загружаем Qwen 3.5 9B", "Downloading Qwen 3.5 9B"), state.total <= 0 ? -1 : (int)(state.completed * 100 / state.total));
+                            report(Ui.Text("Загружаем ", "Downloading ") + AiChoice.Label(model), state.total <= 0 ? -1 : (int)(state.completed * 100 / state.total));
                         }
                         if (!success) throw new IOException(Ui.Text("Загрузка модели прервалась.", "Model download interrupted."));
                     }

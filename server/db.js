@@ -13,6 +13,7 @@ export function openDatabase(file) {
     PRAGMA journal_mode=WAL;
     PRAGMA busy_timeout=5000;
     PRAGMA foreign_keys=ON;
+    PRAGMA secure_delete=ON;
     CREATE TABLE IF NOT EXISTS sources (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       path TEXT NOT NULL UNIQUE,
@@ -59,6 +60,35 @@ export function openDatabase(file) {
       PRIMARY KEY(kind, id)
     );
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS albums (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS album_items (
+      album INTEGER NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
+      photo INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+      PRIMARY KEY(album,photo)
+    );
+    CREATE INDEX IF NOT EXISTS by_album_photo ON album_items(photo);
+    CREATE TABLE IF NOT EXISTS collection_options (
+      kind TEXT NOT NULL, key TEXT NOT NULL, title TEXT,
+      cover INTEGER REFERENCES photos(id) ON DELETE SET NULL,
+      PRIMARY KEY(kind,key)
+    );
+    CREATE TRIGGER IF NOT EXISTS clear_membership AFTER UPDATE OF modified,size ON photos
+    WHEN NEW.modified!=OLD.modified OR NEW.size!=OLD.size BEGIN
+      DELETE FROM album_items WHERE photo=OLD.id;
+      UPDATE collection_options SET cover=NULL WHERE cover=OLD.id;
+    END;
+    CREATE TABLE IF NOT EXISTS recycled_examples (
+      digest TEXT PRIMARY KEY, source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+      context TEXT NOT NULL, scores TEXT NOT NULL, day TEXT NOT NULL, label TEXT, embedding BLOB
+    );
+    CREATE TRIGGER IF NOT EXISTS forget_restored_example AFTER UPDATE OF digest ON photos
+      WHEN NEW.digest IS NOT NULL AND NEW.present
+      BEGIN DELETE FROM recycled_examples WHERE digest=NEW.digest; END;
+    CREATE TABLE IF NOT EXISTS preview_cleanup (
+      id INTEGER PRIMARY KEY, size INTEGER NOT NULL, modified INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS review_history (
       id INTEGER PRIMARY KEY AUTOINCREMENT, access INTEGER NOT NULL,
       action TEXT NOT NULL, changes TEXT NOT NULL
@@ -127,6 +157,7 @@ export function openDatabase(file) {
     db.exec('ALTER TABLE photos ADD COLUMN series_excluded INTEGER NOT NULL DEFAULT 0');
   if (!columns.has('duration')) db.exec('ALTER TABLE photos ADD COLUMN duration REAL');
   if (!columns.has('codec')) db.exec('ALTER TABLE photos ADD COLUMN codec TEXT');
+  if (!columns.has('personal_reason')) db.exec('ALTER TABLE photos ADD COLUMN personal_reason TEXT');
   if (!columns.has('personal'))
     db.exec(
       "ALTER TABLE photos ADD COLUMN personal TEXT CHECK(personal IN ('default','keep','review'))",

@@ -23,30 +23,58 @@ namespace PhotoManager
             { "qwen3-vl:4b-instruct", "Qwen3-VL 4B Instruct" }
         };
 
-        public readonly string Model, Engine, Models;
-        public readonly bool Embedded;
-        public string Id { get { return Embedded ? "embedded" : Model; } }
-        public string Name { get { return Names[Model]; } }
-        public override string ToString() {
-            return Embedded ? Ui.Text("Встроенная  ·  ", "Built-in  ·  ") + Name + Ui.Text("  —  Рекомендуется", "  —  Recommended") : Ui.Text("Системная Ollama  ·  ", "System Ollama  ·  ") + Name;
+        // Keep the original 9B profile ID on upgrades.
+        public static readonly string[] Tags = { DefaultModel, "qwen3-vl:8b-instruct", "qwen3-vl:4b-instruct" };
+        public static string EmbeddedId(string model) {
+            if (!Names.ContainsKey(model)) throw new ArgumentException("Unknown model");
+            return model == DefaultModel ? "embedded" : "embedded:" + model;
+        }
+        public static string Label(string model) { return Names[model]; }
+        public static long Size(string model) {
+            switch (model) {
+                case DefaultModel: return 6600000000L;
+                case "qwen3-vl:8b-instruct": return 6200000000L;
+                case "qwen3-vl:4b-instruct": return 3300000000L;
+                default: throw new ArgumentException("Unknown model");
+            }
         }
 
-        AiChoice(string root, string tag) {
-            Embedded = tag == "embedded";
-            Model = Embedded ? DefaultModel : tag;
+        public readonly string Model, Engine, Models;
+        public readonly bool Embedded;
+        public string Id { get { return Embedded ? EmbeddedId(Model) : Model; } }
+        public string Name { get { return Names[Model]; } }
+        public override string ToString() {
+            if (!Embedded) return Ui.Text("Системная Ollama  ·  ", "System Ollama  ·  ") + Name;
+            return Ui.Text("Встроенная  ·  ", "Built-in  ·  ") + Name +
+                (Model == DefaultModel ? Ui.Text("  —  Рекомендуется", "  —  Recommended") : "");
+        }
+
+        AiChoice(string root, string tag, bool embedded = false) {
+            if (!Names.ContainsKey(tag)) throw new ArgumentException("Unknown model");
+            Embedded = embedded;
+            Model = tag;
             Engine = Embedded ? Path.Combine(root, "engine") : SystemEngine();
             Models = Embedded ? Path.Combine(root, "models") : SystemModels();
         }
 
         public static AiChoice Current(string root) {
             var saved = Registry.GetValue(Key, "AiProfile", null) as string;
-            return new AiChoice(root, saved != null && Names.ContainsKey(saved) ? saved : "embedded");
+            return FromId(root, saved);
+        }
+
+        public static AiChoice FromId(string root, string id) {
+            foreach (string tag in Tags) {
+                if (id == EmbeddedId(tag)) return new AiChoice(root, tag, true);
+                if (id == tag) return new AiChoice(root, tag);
+            }
+            return new AiChoice(root, DefaultModel, true);
         }
 
         public void Save() { Registry.SetValue(Key, "AiProfile", Id); }
 
         public static AiChoice[] Available(string root) {
-            var choices = new List<AiChoice> { new AiChoice(root, "embedded") };
+            var choices = new List<AiChoice>();
+            foreach (var tag in Tags) choices.Add(new AiChoice(root, tag, true));
             if (AiPlan.EngineExists(SystemEngine()))
                 foreach (var tag in Names.Keys)
                     if (AiPlan.Installed(SystemModels(), tag)) choices.Add(new AiChoice(root, tag));

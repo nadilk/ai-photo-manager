@@ -426,7 +426,7 @@ export async function reviewGlare(photo, result, thumbnail) {
       (topics.includes('portraits') || facts.pose === 'not_posed') &&
       liftedShadows(pixels, existing, !topics.includes('portraits'));
   } catch (error) {
-    console.warn('Проверка освещения', photo.id, error.code);
+    console.warn('Lighting check', photo.id, error.code);
     return result;
   }
   facts.glareCheck = { glare, clipped, originalLighting: facts.scores.lighting };

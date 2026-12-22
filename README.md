@@ -1,49 +1,55 @@
 # AI Photo Manager
 
-[Русский](README.ru.md) · [Windows releases](https://github.com/nadilk/ai-photo-manager/releases) · [Build from source](docs/development.md)
+[Русский](README.ru.md) · [Download for Windows x64](https://github.com/nadilk/ai-photo-manager/releases/latest/download/AI-Photo-Manager-Setup.exe) · [User guide](docs/guide.md)
 
-Find the best shots from a trip, look up an old photo by what’s in it, and review duplicates before you delete anything. AI Photo Manager watches folders you choose on Windows. Photos, face groups, GPS data and AI analysis stay on your computer.
+Back from a trip with a thousand photos? AI Photo Manager groups similar shots, helps you pick the best ones and finds exact copies. Later, when you want to see that little house by the lake again, try searching for it in words.
 
-![Photo library with filters, favorites and ratings on the thumbnails](docs/screenshots/library-en.jpg)
+Choose the folders you want to browse. Photos and videos are analyzed on your computer. No cloud account is required.
 
-*Both screenshots use AI-generated demo photos.*
+![Library with filters, favorites and ratings on the thumbnails](docs/screenshots/library-en.jpg)
 
-## Try it with one folder
+*The photos in this example are AI-generated.*
 
-1. Download **[AI Photo Manager for Windows x64](https://github.com/nadilk/ai-photo-manager/releases/latest/download/AI-Photo-Manager-Setup.exe)**. The installer is unsigned and Windows may block it. See the [release notes and SHA-256 checksum](https://github.com/nadilk/ai-photo-manager/releases/latest) or [build from source](docs/development.md).
-2. Install for the current Windows user. Leave **FFmpeg** selected for video support. This optional download is about 120 MB.
-3. Choose **Built-in Qwen 3.5 9B** or pick a compatible model already in Ollama. **Later** skips the model download. You can finish setup in **AI settings**.
-4. Open the tray icon and choose **Add folder**. Start with a small folder so you can check the speed and results. The library opens in your browser at [127.0.0.1:4318](http://127.0.0.1:4318/). Closing the tab leaves analysis running.
+## Three things to try
 
-**Requirements** · 64-bit Windows, a modern browser and space for the catalog and previews. The built-in setup checks free space before downloading. A compatible GPU can speed up analysis. CPU processing can take much longer. Memory needs depend on the model, driver and available GPU memory.
+**Review.** Start with the shots the app suggests taking another look at. Open a photo to see why it was flagged. Press **K** to keep it, **D** to mark it for removal or **→** to skip it. Moving files to the Windows Recycle Bin takes a separate confirmation. Deleting a synced file can affect other devices.
+
+**Photo ratings.** Two shots can look almost identical until you notice the sharper face in one and the smile in the other. Open a photo to compare sharpness, lighting, composition and timing.
+
+![Photo detail with a description and four ratings](docs/screenshots/detail-en.jpg)
+
+*The photo in this example is AI-generated.*
+
+**Private.** When you show family your vacation photos, you probably want to scroll without surprises. The model considers clothing and surroundings together. A swimsuit by the pool usually stays in the library. A photo in underwear, an intimate scene or an ambiguous shot may be hidden in **Private**.
+
+Go to **Private → Show private items** to check. Use **Move to library** or **Make private** to correct a mistake. Originals stay in their folders. Check before sharing, especially with videos, where the model sees only sampled frames.
+
+Use **Select** in either view to change privacy or mark several files for removal at once.
+
+**My albums.** Select photos and click **Add to album**. One photo can be in both “Summer at the beach” and “Best of the year” without taking up extra disk space. Albums and topics use the highest-rated shots as covers. To pick your own, open the collection, click **Select**, choose one shot and click **Set as cover**.
+
+## Get started
+
+1. [Download the installer](https://github.com/nadilk/ai-photo-manager/releases/latest/download/AI-Photo-Manager-Setup.exe). It’s unsigned, so Windows may show a warning. The [release page](https://github.com/nadilk/ai-photo-manager/releases/latest) includes the SHA-256 checksum.
+2. Leave **FFmpeg** selected for video support. Choose a model or click **Later**.
+3. Open the app from the tray and choose **Add folder**. Try one small folder first. The library opens in your browser. You can close the tab while analysis continues.
 
 ## Which model should I choose?
 
-| Model | Approx. model download | When to use it |
+All three models work both as built-in downloads and through an existing [Ollama](https://ollama.com/download/windows) installation.
+
+| Model | Model size | When to choose it |
 | --- | ---: | --- |
-| [`qwen3.5:9b`](https://ollama.com/library/qwen3.5:9b) | 6.6 GB | Default. The built-in option also downloads the local engine, about 8.4 GB total on a clean PC. |
-| [`qwen3-vl:8b-instruct`](https://ollama.com/library/qwen3-vl:8b-instruct) | 6.2 GB | Use an existing Qwen3-VL installation through system Ollama. |
-| [`qwen3-vl:4b-instruct`](https://ollama.com/library/qwen3-vl:4b-instruct) | 3.3 GB | Smallest supported option. Try it when memory is limited. Check its suggestions on your own photos. |
+| [`qwen3.5:9b`](https://ollama.com/library/qwen3.5:9b) | 6.6 GB | Start here if you have enough memory. |
+| [`qwen3-vl:8b-instruct`](https://ollama.com/library/qwen3-vl:8b-instruct) | 6.2 GB | If you prefer Qwen3-VL. |
+| [`qwen3-vl:4b-instruct`](https://ollama.com/library/qwen3-vl:4b-instruct) | 3.3 GB | The smallest option for limited memory. |
 
-The desktop app supports these three vision model tags. To use system [Ollama](https://ollama.com/download/windows), run `ollama pull qwen3-vl:4b-instruct` or substitute another tag above. Refresh **AI settings**. System models stay in place. Switching models keeps completed ratings and your decisions.
+Open **AI settings → Analysis model** to switch models, remove a built-in copy or download it again. Your existing ratings and decisions stay in place.
 
-The desktop app starts its own local Ollama process with cloud features disabled. Setup uses the internet to download missing components. Face detection, matching and image similarity use local ONNX models included in the installer.
+## Make review your own
 
-## How review works
+In **AI settings → My selection rules**, try “Keep concert photos even when they’re dark.” Leave **Check photos and video frames directly** enabled and click **Save rule**. This lets the model spot details missing from captions. Choose **Entire library** to recheck existing photos or **New files only**. You can stop and resume a recheck.
 
-![A photo with a caption, topic and scores for sharpness, lighting, composition and timing](docs/screenshots/detail-en.jpg)
+**Learn from my decisions** uses your individual choices to refine recommendations once enough similar examples span at least five capture dates. Switch it off in the same settings.
 
-* **Browse** photos by people, places, events or topics. Search by file name, description or place. **Highlights** picks a representative from each burst.
-* **Review** explains why a shot was flagged. Press **K** to keep it, **D** to mark it for removal or **→** to skip. For exact copies, choose which file path to keep. The app rechecks copies before recycling them.
-* **Teach it your preferences** with individual keep and removal decisions. Recommendations need consistent choices across at least five capture dates. You can disable learning. A personal rule such as “Keep concert photos even when they’re dark” applies to descriptions and can miss details.
-* **Choose English or Russian** in AI settings. New captions and event names are generated directly in the selected language. Existing descriptions stay searchable in their original language. Previously opened tabs pick up the new interface when reloaded.
-
-**Marking a photo leaves the original on disk.** Moving marked files to the Windows Recycle Bin requires separate confirmation. Deletion in OneDrive can propagate to other devices. Make a backup before reviewing a large library.
-
-## Privacy and limits
-
-Private items are hidden from the main gallery. This is a viewing filter. Anyone with access to the Windows account may still access files, previews and the catalog. Check the model’s decisions, especially for private photos. Video analysis samples frames without sound. HEIC decoding depends on the decoder.
-
-The default catalog is in `%LOCALAPPDATA%\Programs\AI Photo Manager\data`. Quit from the tray before backing up this directory. Originals and AI model files need their own backups. Uninstalling leaves the catalog in place.
-
-[User guide](docs/guide.md) · [Development and testing](docs/development.md) · [Report a bug](https://github.com/nadilk/ai-photo-manager/issues/new/choose) · [Security](SECURITY.md) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY.md)
+[Build from source](docs/development.md) · [Report a bug](https://github.com/nadilk/ai-photo-manager/issues/new/choose) · [Security](SECURITY.md) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY.md)

@@ -88,7 +88,7 @@ export async function api(url, options = {}) {
   if (response.status !== 204 && response.status !== 202) {
     const data = await response.json();
     if (url.startsWith('/collections/category') && Array.isArray(data))
-      for (const album of data) album.title = t(album.title);
+      for (const album of data) if (!album.custom) album.title = t(album.title);
     return data;
   }
 }

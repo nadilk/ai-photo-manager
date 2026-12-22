@@ -171,11 +171,11 @@ test('readout migration only requeues missed public matches under a relevant pre
       .prepare('SELECT personal FROM photos ORDER BY id')
       .all()
       .map((r) => r.personal);
-  savePrompt(db, 'Сохраняй поездки');
+  savePrompt(db, 'Сохраняй поездки', false);
   prepare();
   revisitReadouts(db);
   assert.deepEqual(actions(), ['default', 'default', 'keep', 'review', 'default']);
-  savePrompt(db, 'Сохраняй фото измерительных приборов');
+  savePrompt(db, 'Сохраняй фото измерительных приборов', false);
   prepare();
   revisitReadouts(db);
   assert.deepEqual(actions(), [null, 'default', 'keep', 'review', 'default']);
@@ -199,7 +199,7 @@ function library(t) {
 
 test('scale measurements need visible digits and independent personal confirmation', async (t) => {
   const db = library(t);
-  savePrompt(db, 'Показания приборов на разбор, показания весов сохраняй');
+  savePrompt(db, 'Показания приборов на разбор, показания весов сохраняй', false);
   setSetting(db, 'catalogRules', '16');
   db.exec(`UPDATE photos SET personal='default',label='Фрукты на электронных весах';
     UPDATE photos SET category='food',topics='["food"]',facts='{"observedTopics":["food"],"topicChecks":{"food":"other"}}' WHERE id=1;
@@ -240,7 +240,7 @@ test('scale measurements need visible digits and independent personal confirmati
 
 test('measured workout results reuse visual evidence without overriding personal choices', async (t) => {
   const db = library(t);
-  savePrompt(db, 'Показания приборов на разбор, результаты тренировок сохраняй');
+  savePrompt(db, 'Показания приборов на разбор, результаты тренировок сохраняй', false);
   setSetting(db, 'catalogRules', '12');
   db.exec(`UPDATE photos SET label='Экран фитнес-трекера с результатами тренировки',
     personal=CASE id WHEN 3 THEN 'keep' WHEN 4 THEN 'review' ELSE 'default' END;
@@ -289,11 +289,11 @@ test('personal advice is local, reversible and subordinate to visibility and hum
   const db = library(t);
   const queue = preferenceQueue(db);
   const review = (scope) => listPhotos(db, { scope }).items.map((p) => p.id);
-  assert.deepEqual(preferences(db), { prompt: '', pending: 0 });
+  assert.deepEqual(preferences(db), { prompt: '', pending: 0, visual: true, stopped: false, revision: '0' });
   assert.equal(queue.next(true), null);
   assert.deepEqual(review('review'), [2]);
-  assert.deepEqual(savePrompt(db, '  Review meter photos  '), {
-    prompt: 'Review meter photos',
+  assert.deepEqual(savePrompt(db, '  Review meter photos  ', false), {
+    prompt: 'Review meter photos', visual: false, stopped: false, revision: '1',
     pending: 5,
   });
   const batch = queue.next(true);
@@ -317,7 +317,7 @@ test('personal advice is local, reversible and subordinate to visibility and hum
   assert.equal(details(db, 4).score, 8);
   assert.equal(details(db, 5).visibility, 1);
   assert.equal(collections(db, 'event')[0].count, 3);
-  savePrompt(db, '');
+  savePrompt(db, '', false);
   assert.deepEqual(review('review'), [2]);
   assert.equal(details(db, 1).score, 8);
   assert.equal(details(db, 3).decision, 'keep');
@@ -329,9 +329,9 @@ test('stale prompts, invalid output and replaced files cannot receive obsolete r
   const queue = preferenceQueue(db);
   assert.throws(() => savePrompt(db, 42));
   assert.throws(() => savePrompt(db, 'x'.repeat(1501)));
-  savePrompt(db, 'One');
+  savePrompt(db, 'One', false);
   const old = queue.next(true);
-  savePrompt(db, 'Two');
+  savePrompt(db, 'Two', false);
   const decisions = Object.fromEntries(old.rows.map((_, i) => ['item' + i, 'review']));
   assert.equal(queue.commit(old, decisions), false);
   const current = queue.next(true);
@@ -341,4 +341,75 @@ test('stale prompts, invalid output and replaced files cannot receive obsolete r
   assert.equal(details(db, 1).personal, null);
   assert.equal(details(db, 2).personal, null);
   assert.equal(preferences(db).pending, 2);
+});
+
+test('visual rules inspect each image, including uncaptioned items, and preserve private decisions', async t => {
+  const { visualRequest, visualResult } = await import('../server/personal.js');
+  const db = library(t);
+  db.exec('UPDATE photos SET label=NULL WHERE id=1');
+  const prompt = 'Предлагай на разбор синие квадраты. Оставляй красные круги.';
+  const queue = preferenceQueue(db);
+  assert.equal(savePrompt(db, prompt).pending, 5);
+  const first = queue.next(false);
+  assert.ok(first.visual);
+  assert.equal(first.rows.length, 1);
+  assert.equal(first.rows[0].label, null);
+  const frames = Array.from({ length: 8 }, (_, i) => 'frame-' + i);
+  const request = visualRequest('local', prompt, frames, true, false);
+  assert.deepEqual(request.messages[1].images, frames);
+  assert.equal(JSON.parse(request.messages[1].content).rule, prompt);
+  assert.equal(request.truncate, false);
+  assert.equal(request.shift, false);
+  assert.equal(visualRequest('local', 'Keep concerts', ['one'], false, true).messages[1].images.length, 1);
+  assert.throws(() => visualRequest('local', prompt, [], false, false));
+  assert.throws(() => visualResult({ applies: true, action: 'delete', evidence: 'blue' }));
+  assert.deepEqual(visualResult({ applies: true, action: 'review', evidence: ' ' }), { item0: 'default' });
+  queue.defer(first);
+  assert.equal(queue.next(false).rows[0].id, 2);
+  const result = visualResult({ applies: true, action: 'review', evidence: 'Синий квадрат' });
+  assert.equal(queue.commit(first, result), true);
+  assert.equal(details(db, 1).personalReason, 'Синий квадрат');
+  for (let i = 2; i <= 5; i++) queue.commit(queue.next(false), result);
+  assert.equal(details(db, 3).decision, 'keep');
+  assert.equal(details(db, 4).favourite, 1);
+  assert.equal(details(db, 5).visibility, 1);
+  assert.equal(preferences(db).pending, 0);
+  savePrompt(db, prompt, false);
+  assert.equal(details(db, 1).personalReason, null);
+  savePrompt(db, prompt);
+  assert.equal(queue.commit(first, result), false);
+  assert.equal(preferences(db).pending, 5);
+});
+
+test('an upgrade never silently schedules a full-library visual pass', t => {
+  const db = library(t);
+  setSetting(db, 'personalPrompt', 'Keep concerts');
+  assert.equal(preferences(db).visual, false);
+  db.exec("UPDATE photos SET personal='keep'");
+  assert.equal(preferences(db).pending, 0);
+  assert.equal(savePrompt(db, 'Keep concerts', true).pending, 5);
+});
+
+test('stopping a recheck retains finished choices and still checks new arrivals after restart', t => {
+  const db = library(t);
+  const rule = 'Keep concerts';
+  const queue = preferenceQueue(db);
+  const { revision } = savePrompt(db, rule);
+  queue.commit(queue.next(false), { item0: 'keep' });
+  const running = queue.next(false);
+  const stopped = savePrompt(db, rule, true, { action: 'stop', revision });
+  assert.equal(stopped.pending, 0);
+  assert.equal(queue.commit(running, { item0: 'review' }), false);
+  assert.equal(details(db, 1).personal, 'keep');
+  const restart = preferenceQueue(db);
+  assert.equal(restart.next(false), null);
+  db.exec(`INSERT INTO photos(source_id,path,name,size,modified,kind,media_state,analysis_state,private)
+    VALUES(1,'new','new',1,1,'photo','ready','ready',0)`);
+  assert.equal(restart.next(false).rows[0].id, 6);
+  assert.throws(() => savePrompt(db, rule, true, { action: 'stop', revision }));
+  const resumed = savePrompt(db, rule, true, { action: 'resume', revision: stopped.revision });
+  assert.equal(resumed.pending, 5);
+  assert.equal(savePrompt(db, 'Keep trips', true, { action: 'new' }).pending, 0);
+  assert.equal(details(db, 1).personal, null);
+  assert.equal(details(db, 3).decision, 'keep');
 });

@@ -4,7 +4,7 @@
 [Setup]
 AppId={{245961FB-2482-4599-A23D-A705B55F2425}
 AppName={#Product}
-AppVersion=2.5.0
+AppVersion={#ProductVersion}
 AppVerName={#Product}
 DefaultDirName={localappdata}\Programs\{#Product}
 PrivilegesRequired=lowest
@@ -39,7 +39,7 @@ Source: "..\package.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\server\*.js"; DestDir: "{app}\server"; Flags: ignoreversion
 Source: "..\shared\*.js"; DestDir: "{app}\shared"; Flags: ignoreversion
 Source: "..\dist\*"; DestDir: "{app}\dist"; Flags: ignoreversion recursesubdirs
-Source: "..\setup-video.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\scripts\setup-video.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD_PARTY.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "licenses\*.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
@@ -67,12 +67,12 @@ Filename: "{app}\{#Exe}"; Parameters: "--setup-ai"; WorkingDir: "{app}"; StatusM
 Filename: "{app}\{#Exe}"; Flags: postinstall nowait skipifsilent
 
 [CustomMessages]
-ru.VideoTools=Скачать FFmpeg с GitHub для работы с видео (около 120 МБ)
-en.VideoTools=Download FFmpeg from GitHub for video support (about 120 MB)
+ru.VideoTools=Скачать FFmpeg с GitHub для работы с видео
+en.VideoTools=Download FFmpeg from GitHub for video support
 ru.VideoFailed=Не удалось установить FFmpeg. Для работы с видео повторите установку, когда появится доступ к GitHub.
 en.VideoFailed=Could not install FFmpeg. Run setup again when GitHub is available to enable video.
-ru.CheckingAI=Проверка локального ИИ и настройка Qwen 3.5 9B…
-en.CheckingAI=Checking local AI and setting up Qwen 3.5 9B…
+ru.CheckingAI=Настройка локальной модели…
+en.CheckingAI=Setting up the local model…
 
 [Code]
 var

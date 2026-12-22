@@ -2,11 +2,13 @@
 
 [Getting started](../README.md) · [Русский](guide.ru.md)
 
+Find the version under AI Photo Manager in the sidebar. You can also hover over the tray icon or right-click it and read the first menu item.
+
 ## Folders and files
 
 Choose **Library folders** to add a directory, run a scan or disconnect a folder. Disconnecting removes that folder’s catalog entries, ratings and manual decisions. The originals stay on disk. Save a copy of the catalog before disconnecting a folder you plan to use again. Files stored only in the cloud must be downloaded to the device for analysis.
 
-The tray icon opens the library. Right-click it to pause analysis, disable startup at Windows sign-in or quit the local server. Pausing AI analysis still lets the app index files. You can close the browser without interrupting a scan. Check the bell for missing models, files that could not be decoded and folder errors.
+The tray icon opens the library. Right-click it to pause analysis, disable startup at Windows sign-in or quit the local server. Pausing AI analysis still lets the app index files. You can close the browser without interrupting a scan. Check the bell for missing models, files that could not be decoded and folder errors. In the error list, click **Show in File Explorer** to locate the file.
 
 ## Finding photos
 
@@ -20,9 +22,21 @@ The tray icon opens the library. Right-click it to pause analysis, disable start
 
 The four scores describe sharpness, lighting, composition and timing. The album score can be lower for documents, screenshots, temporary shots or clear defects. A low priority does not by itself mean you should delete a photo. Check the image and the explanation in the detail view.
 
-Your personal rule is checked against descriptions. The model must quote evidence from each matching caption. Clear the rule to return to ordinary recommendations. Manual choices take priority.
+In **AI settings → My selection rules**, describe what to keep and what to review. **Check photos and video frames directly** uses the image and sampled video frames. Turn it off for faster caption matching. Existing rules keep their previous mode on upgrade.
 
-With learning enabled, an individual removal mark counts as half a vote. Recycling it in the app makes that a full vote. Keeping an item counts in the opposite direction. One capture day contributes at most one vote. A change requires at least five supporting votes and 80% agreement. Undo removes the contribution. Bulk decisions, private media and exact copies are excluded. The model weights stay unchanged.
+**Save rule** lets you recheck the **Entire library**, apply it to **New files only** (older items return to standard recommendations), or cancel. **Stop rechecking** preserves completed results. **Check remaining files** resumes the pass. Clear the text and save to disable the rule. Manual decisions and privacy settings take priority.
+
+Individual decisions influence future suggestions for similar scenes. A change requires five supporting votes across different capture dates and 80% agreement. Undo removes the contribution. Bulk actions, private items and exact copies are excluded. After recycling, the catalog removes the item, previews and playback copies. Learning may retain its caption, capture day, scores, features, similarity vector and content hash. This does not change the measured quality or model weights.
+
+## Albums and covers
+
+Choose **Select → Add to album** in All photos. Choose an album or create one. Removing a file from an album or deleting the album leaves the original and all other albums intact. Private items and files marked for removal stay out of covers and counts.
+
+In a topic or album, select one image and choose **Set as cover**. Open its settings to rename it or switch back to automatic selection. Automatic topic covers prefer high album ratings and avoid repeated images on ties.
+
+## Local models
+
+Under **AI settings → Analysis model**, choose any [supported model](../README.md#which-model-should-i-choose). Built-in setup copies existing components or offers to download missing ones. For system Ollama, run e.g. `ollama pull qwen3.5:9b`, then refresh the list. Built-in copies can be removed or downloaded again without changing the system installation. A fresh download needs space for a second copy. If you remove the active model, connect another model to resume analysis.
 
 ## Removing files
 

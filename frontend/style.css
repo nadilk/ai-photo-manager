@@ -118,6 +118,10 @@ p {
   display: block;
   margin-top: 3px;
 }
+.app-version {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 .sidebar nav {
   margin-top: 36px;
   overflow-y: auto;
@@ -511,6 +515,18 @@ progress::-moz-progress-bar {
 .back-button {
   margin-bottom: 14px;
   color: #aeb0bf;
+}
+.selection-note {
+  flex-basis: 100%;
+  color: var(--accent);
+  font-size: 13px;
+  margin: 0;
+}
+.gallery-toolbar:has(.choose-files) {
+  flex-wrap: wrap;
+}
+.gallery-toolbar .choose-files {
+  margin-right: auto;
 }
 .gallery-toolbar {
   display: flex;
@@ -926,6 +942,14 @@ progress::-moz-progress-bar {
   color: var(--muted);
   font-size: 11px;
   margin-top: 3px;
+}
+.errors-list .text-button {
+  margin-top: 7px;
+  font-size: 12px;
+  padding: 3px 0;
+}
+.errors-list [role="alert"] {
+  color: #ffb2ad;
 }
 .errors-list li + li {
   margin-top: 11px;

@@ -49,7 +49,7 @@ test('bulk selection honours the exact filter and rejects changes without adding
   assert.deepEqual(select({ ...filter, year: '2023' }), []);
   assert.deepEqual(select({ scope: 'private-review' }).map((p) => p.id), [3]);
   assert.deepEqual(select({ scope: 'review', kind: 'video' }).map((p) => p.id), [6]);
-  assert.deepEqual(select({ scope: 'all' }), []);
+  assert.deepEqual(select({ scope: 'all' }).map(p => p.id), [1, 2, 4, 5, 6]);
   db.exec('UPDATE photos SET favourite=0 WHERE id=4');
   const command = { action: 'discard', filter, items };
   await assert.rejects(reviewBatch(db, command, 1));
@@ -188,4 +188,58 @@ test('two files with one name can have different recycling outcomes', async (t) 
     listPhotos(db, { scope: 'discarded' }).items.map((p) => p.id),
     [2],
   );
+});
+
+test('moving a selection checks scope and versions, preserves manual edits and protects favorites', async t => {
+  const db = library(t);
+  const filter = { scope: 'all', kind: 'photo' };
+  const items = listPhotos(db, filter, { selection: true }).items;
+  assert.deepEqual(items.map(p => p.id), [1, 2, 4, 5]);
+  const hide = { action: 'hide', filter, items };
+  await assert.rejects(reviewBatch(db, { ...hide, action: 'discard' }, 0));
+  await assert.rejects(reviewBatch(db, hide, 1));
+  db.exec("UPDATE photos SET modified=3 WHERE id=5");
+  await assert.rejects(reviewBatch(db, hide, 0));
+  assert.equal(listPhotos(db, { scope: 'private' }).count, 1);
+  db.exec("UPDATE photos SET modified=1,manual_category='animals' WHERE id=5");
+  const before = snapshots(db);
+  assert.equal((await reviewBatch(db, hide, 0)).changed, 4);
+  assert.equal(listPhotos(db, { scope: 'all' }).count, 1);
+  const unhide = { action: 'unhide', filter: { scope: 'private' }, items };
+  await assert.rejects(reviewBatch(db, unhide, 1));
+  await assert.rejects(reviewBatch(db, { ...unhide, confirm: 'show-in-library' }, 0));
+  assert.equal((await reviewBatch(db, { ...unhide, confirm: 'show-in-library' }, 1)).changed, 4);
+  assert.deepEqual(snapshots(db), before);
+  assert.equal(db.prepare('SELECT favourite FROM photos WHERE id=4').get().favourite, 1);
+  assert.equal(db.prepare('SELECT manual_category FROM photos WHERE id=5').get().manual_category, 'animals');
+  const discard = { action: 'discard', filter, items: items.filter(p => !p.favourite) };
+  assert.equal((await reviewBatch(db, discard, 0)).changed, 3);
+  assert.equal(listPhotos(db, { scope: 'discarded' }).count, 3);
+  assert.equal(listPhotos(db, { scope: 'private-discarded' }).count, 0);
+});
+
+test('File Explorer is launched only for the original version of a local file', async t => {
+  const { revealFile } = await import('../server/files.js');
+  const { EventEmitter } = await import('node:events');
+  const root = await mkdtemp(join(tmpdir(), 'reveal-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, 'Файл, test.mp4');
+  await writeFile(path, 'fake');
+  const photo = { path, root, modified: Math.trunc((await stat(path)).mtimeMs), size: 4 };
+  let count = 0;
+  const launch = (program, args, options) => {
+    count++;
+    assert.match(program, /explorer\.exe$/i);
+    assert.deepEqual(args, ['/select,', path]);
+    assert.equal(options.shell, false);
+    const child = Object.assign(new EventEmitter(), { unref() {} });
+    queueMicrotask(() => child.emit('spawn'));
+    return child;
+  };
+  await revealFile(photo, launch);
+  await writeFile(path, 'new version');
+  await assert.rejects(revealFile(photo, launch), { statusCode: 409 });
+  await rm(path);
+  await assert.rejects(revealFile(photo, launch), { statusCode: 409 });
+  assert.equal(count, 1);
 });

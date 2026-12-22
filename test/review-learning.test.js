@@ -3,7 +3,7 @@ import test from 'node:test';
 import { openDatabase } from '../server/db.js';
 import { listPhotos } from '../server/catalog.js';
 import { rebuildGroups } from '../server/groups.js';
-import { reviewBatch } from '../server/review.js';
+import { migrateRecycled, reviewBatch } from '../server/review.js';
 import { learningStatus, setLearning } from '../server/review-learning.js';
 import { reviewReason } from '../shared/library.js';
 
@@ -49,9 +49,13 @@ test('individual manual marks are reversible half votes, even outside the sugges
   recalc();
   assert.equal(read(target).for_review, 0);
   db.exec("UPDATE photos SET present=0,decision=NULL,review_example='recycled' WHERE id=2");
+  migrateRecycled(db);
+  assert.equal(read(2), undefined);
   recalc();
   assert.equal(read(target).for_review, 1);
-  db.exec('UPDATE photos SET present=1 WHERE id=2');
+  const restored = insert();
+  db.prepare("UPDATE photos SET digest='2' WHERE id=?").run(restored);
+  assert.equal(db.prepare('SELECT count(*) n FROM recycled_examples').get().n, 0);
   recalc();
   assert.equal(read(target).for_review, 0);
 });

@@ -383,3 +383,17 @@ img {
 .analysis-info p {
   margin: 6px 0 0;
 }
+
+.batch-tools.gallery-actions {
+  flex-wrap: wrap;
+}
+@media (max-width: 900px) {
+  .review-toolbar .batch-tools.gallery-actions:has(.cancel-selection) {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .gallery-actions .cancel-selection { order: -1; }
+  .gallery-actions strong { flex: 1 0 calc(100% - 52px); }
+  .gallery-actions button:not(.cancel-selection) { flex: auto; }
+  .page-heading:has(> button) { flex-wrap: wrap; gap: 10px; }
+}

@@ -1,7 +1,7 @@
 <script setup>
 import { t, locale } from './i18n.js';
 import { ref, shallowRef, computed, onMounted, onBeforeUnmount } from 'vue';
-import { Check, ListMinus, Trash2, Undo2, CheckSquare, X } from 'lucide-vue-next';
+import { Shield, Check, ListMinus, Trash2, Undo2, CheckSquare, X } from 'lucide-vue-next';
 import { reviewRequest } from './review.js';
 import { image, fileCount, formatBytes } from './library.js';
 import { recycleBatchSize } from '../shared/library.js';
@@ -13,12 +13,25 @@ const props = defineProps({
   selection: Array,
   total: Number,
 });
-const emit = defineEmits(['selection', 'complete', 'select-all']);
+const emit = defineEmits(['selection', 'album', 'cancel', 'complete', 'select-all']);
 const privateView = computed(() => props.view.startsWith('private'));
 const discarded = computed(() => props.view.endsWith('discarded'));
 const series = computed(() => props.view === 'series');
 const chosen = computed(() => props.selection);
+const gallery = computed(() => ['all', 'private', 'album', 'category', 'videos', 'favourites'].includes(props.view));
+const protectedItems = computed(() => ['all', 'private'].includes(props.view) && chosen.value.filter(p => p.favourite).length);
 const pending = shallowRef(null);
+const moving = ref(false);
+const moveLabel = computed(() => privateView.value ? t('В общую ленту') : t('В приватное'));
+const confirmTitle = computed(() => moving.value
+  ? (privateView.value ? t('Вернуть выбранные файлы в общую ленту?') : t('Скрыть выбранные файлы из общей ленты?'))
+  : saving.value ? t('Перенос в корзину Windows') : t('Переместить оригиналы в корзину Windows?'));
+function confirmBatch(move) {
+  moving.value = move;
+  previewPage.value = 0;
+  pending.value = chosen.value;
+  error.value = '';
+}
 const saving = ref(false);
 const busy = computed(() => saving.value || props.selecting);
 const processed = ref(0);
@@ -81,6 +94,8 @@ async function send(action) {
         : await reviewRequest(privateView.value, action, list, filter);
     pending.value = null;
     const message = {
+      hide: t('Перемещено в «Приватное»'),
+      unhide: t('Перемещено в общую ленту'),
       recycle: t('В корзине'),
       discard: t('Добавлено в список на удаление'),
       keep: t('Оставлено'),
@@ -93,7 +108,7 @@ async function send(action) {
         [...failed].length +
         t('. Проверьте доступность файлов и сохранённых копий.');
     const removed =
-      series.value && action === 'keep'
+      (series.value && action === 'keep') || (gallery.value && action === 'discard')
         ? []
         : list
             .slice(0, list.length - (result.stopped || 0))
@@ -120,7 +135,7 @@ async function send(action) {
 }
 </script>
 <template>
-  <div class="batch-tools">
+  <div class="batch-tools" :class="{ 'gallery-actions': gallery }">
     <template v-if="chosen.length">
       <button
         class="subtle-button cancel-selection"
@@ -155,16 +170,25 @@ async function send(action) {
             : t('Выбрать все · ') + total.toLocaleString(locale)
       }}
     </button>
+    <button v-if="gallery && !chosen.length" class="subtle-button" @click="emit('cancel')">{{ t('Отмена') }}</button>
     <template v-if="chosen.length">
-      <button class="subtle-button" :disabled="busy" @click="send(discarded ? 'restore' : 'keep')">
+      <button v-if="gallery && !privateView" class="subtle-button" :disabled="busy" @click="emit('album', 'add')">{{ t('В альбом') }}</button>
+      <button v-if="['album','category'].includes(view) && chosen.length === 1" class="subtle-button" :disabled="busy"
+        @click="emit('album', 'cover')">{{ t('Сделать обложкой') }}</button>
+      <button v-if="view === 'album'" class="subtle-button" :disabled="busy" @click="emit('album', 'remove')">{{ t('Убрать из альбома') }}</button>
+      <button v-if="gallery && ['all','private'].includes(view)" class="subtle-button" :disabled="busy" @click="confirmBatch(true)">
+        <Shield :size="15" />{{ moveLabel }}
+      </button>
+      <button v-else-if="!gallery" class="subtle-button" :disabled="busy" @click="send(discarded ? 'restore' : 'keep')">
         <component :is="discarded ? Undo2 : Check" :size="15" />{{
           discarded ? t('Вернуть') : t('Оставить')
         }}
       </button>
       <button
+        v-if="!gallery || ['all','private'].includes(view)"
         class="subtle-button caution"
-        :disabled="busy"
-        @click="discarded ? ((previewPage = 0), (pending = chosen)) : send('discard')"
+        :disabled="busy || protectedItems"
+        @click="discarded ? confirmBatch(false) : send('discard')"
       >
         <component :is="discarded ? Trash2 : ListMinus" :size="15" />{{
           discarded ? t('В корзину…') : t('На удаление')
@@ -172,20 +196,29 @@ async function send(action) {
       </button>
     </template>
   </div>
+  <div v-if="protectedItems" class="selection-note">
+    <button class="text-button" :disabled="busy" @click="emit('selection', chosen.filter(p => !p.favourite).map(p => p.id))">
+      {{ t('Снять выбор с избранного') }} · {{ protectedItems }}
+    </button>
+    {{ t('Избранное защищено от удаления.') }}
+  </div>
   <p v-if="error && !pending" role="alert" class="error-box">{{ error }}</p>
   <Modal
     v-if="pending"
-    :title="saving ? t('Перенос в корзину Windows') : t('Переместить оригиналы в корзину Windows?')"
+    :title="confirmTitle"
     :busy="busy"
     @close="!busy && (pending = null)"
   >
     <div class="modal-body">
       <p>{{ fileCount(pending.length) }} · {{ bytes(pending) }}</p>
-      <p class="modal-note">
-        {{ t('Файлы исчезнут из исходных папок. Если они в OneDrive, удаление синхронизируется на других устройствах.') }}
+      <p v-if="moving" class="modal-note">
+        {{ privateView ? t('Эти файлы станут видны в общей ленте и подборках.') : t('Файлы останутся в своих папках. Посмотреть их можно будет в разделе «Приватное».') }}
+      </p>
+      <p v-else class="modal-note">
+        {{ t('Файлы исчезнут из исходных папок. Если папки синхронизируются, файлы могут исчезнуть и на других устройствах.') }}
       </p>
       <p v-if="stopping && saving" class="modal-note">{{ t('Остановимся после текущей группы файлов.') }}</p>
-      <div v-if="saving" role="status" class="recycle-progress">
+      <div v-if="saving && !moving" role="status" class="recycle-progress">
         <progress :value="processed" :max="pending.length" :aria-label="t('Обработано файлов')" />
         <span>{{ processed.toLocaleString(locale) }} {{ t('из') }} {{ pending.length.toLocaleString(locale) }}</span>
       </div>
@@ -206,11 +239,14 @@ async function send(action) {
       <p v-if="error" class="error-box">{{ error }}</p>
     </div>
     <footer class="modal-footer">
-      <button v-if="saving" class="subtle-button" :disabled="stopping" @click="stopping = true">
+      <button v-if="saving && !moving" class="subtle-button" :disabled="stopping" @click="stopping = true">
         {{ stopping ? t('Останавливаем…') : t('Остановить') }}
       </button>
-      <button v-else class="subtle-button" @click="pending = null">{{ t('Отмена') }}</button>
-      <button v-if="!saving" class="primary-button" :disabled="busy" @click="send('recycle')">
+      <button v-else class="subtle-button" :disabled="busy" @click="pending = null">{{ t('Отмена') }}</button>
+      <button v-if="moving" class="primary-button" :disabled="busy" @click="send(privateView ? 'unhide' : 'hide')">
+        {{ moveLabel }} · {{ pending.length }}
+      </button>
+      <button v-else-if="!saving" class="primary-button" :disabled="busy" @click="send('recycle')">
         {{
           t('Переместить в корзину') + (pending.length > 1 ? ' · ' + pending.length : '')
         }}

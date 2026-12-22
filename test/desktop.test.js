@@ -34,6 +34,14 @@ test(
         layers: [await layer('model', 'data'), await layer('projector', 'eyes')],
       }),
     );
+    const vl = join(folder, '..', 'qwen3-vl');
+    await mkdir(vl);
+    for (const size of ['4b', '8b']) {
+      await writeFile(join(vl, size + '-instruct'), JSON.stringify({
+        config: await layer('config', 'conf'),
+        layers: [await layer('model', 'vl' + size), await layer('projector', 'eyes')],
+      }));
+    }
     const target = join(root, 'test.exe');
     await run(
       join(process.env.WINDIR, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'),

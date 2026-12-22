@@ -7,7 +7,7 @@ const minimum = 5;
 const enabled = (db) => getSetting(db, key, '1') === '1';
 
 // Called for one deliberate choice only. Capture series context before a
-// discard removes the shot from its burst. Recycle upgrades this same vote.
+// discard removes the shot from its burst.
 export function reviewExample(db, photo, decision) {
   if (!decision || photo.duplicate_of || !enabled(db)) return null;
   return photo.series_id == null ? decision : decision + ':series';
@@ -17,17 +17,16 @@ const examples = `FROM photos p WHERE p.review_example IS NOT NULL AND ${visibil
   AND p.kind IN ('photo','video') AND NOT p.truncated AND p.duplicate_of IS NULL
   AND p.personal IS NOT 'review' AND p.personal IS NOT 'keep' AND p.taken IS NOT NULL
   AND p.facts IS NOT NULL AND p.analysis_state='ready'
-  AND ((p.present AND p.available AND p.decision IN ('keep','discard')
-    AND p.review_example IN (p.decision,p.decision||':series'))
-    OR (NOT p.present AND p.review_example IN ('recycled','recycled:series')))
+  AND p.present AND p.available AND p.decision IN ('keep','discard')
+  AND p.review_example IN (p.decision,p.decision||':series')
   AND NOT EXISTS (SELECT 1 FROM photos other WHERE other.digest=p.digest
     AND other.id!=p.id AND other.present)`;
 
 export function learningStatus(db) {
-  const { kept, marked, recycled } = db.prepare(`SELECT
+  const recycled = db.prepare('SELECT count(*) n FROM recycled_examples').get().n;
+  const { kept, marked } = db.prepare(`SELECT
     count(*) FILTER (WHERE p.review_example LIKE 'keep%') kept,
-    count(*) FILTER (WHERE p.review_example LIKE 'discard%') marked,
-    count(*) FILTER (WHERE p.review_example LIKE 'recycled%') recycled ${examples}`).get();
+    count(*) FILTER (WHERE p.review_example LIKE 'discard%') marked ${examples}`).get();
   const changes = db.prepare(`SELECT count(*) FILTER (WHERE learned_review=1) added,
     count(*) FILTER (WHERE learned_review=0) spared FROM photos
     WHERE learned_review IS NOT NULL AND present AND available`).get();
@@ -100,9 +99,30 @@ function similar(a, b) {
   return sameSubject(a, b);
 }
 
+// A confirmed individual decision can teach future recommendations without
+// keeping the image, its pathname, location, face vectors or full analysis.
+export function archiveDecision(db, p) {
+  if (!enabled(db) || !p.digest || !/^(discard|recycled)(:series)?$/.test(p.review_example) ||
+      (p.manual_private ?? p.private) !== 0 || p.duplicate_of || p.truncated ||
+      !p.taken || !p.facts || p.analysis_state !== 'ready' || ['keep','review'].includes(p.personal) ||
+      db.prepare('SELECT 1 FROM photos WHERE digest=? AND id!=? AND present').get(p.digest, p.id)) return;
+  const item = describe(p, p.series_id != null || p.review_example.endsWith(':series'));
+  if (!item) return;
+  const vector = db.prepare('SELECT embedding FROM vision WHERE photo=?').get(p.id)?.embedding;
+  db.prepare('INSERT OR REPLACE INTO recycled_examples VALUES(?,?,?,?,?,?,?)')
+    .run(p.digest, p.source_id, item.key, JSON.stringify(item.values), item.day, item.label, vector ?? null);
+}
+
 function trainingIndex(db) {
   const index = new Map();
   if (!enabled(db)) return index;
+  for (const row of db.prepare(`SELECT * FROM recycled_examples r
+    WHERE NOT EXISTS (SELECT 1 FROM photos p WHERE p.present AND p.digest=r.digest)`).iterate()) {
+    const { context, scores, day, label, digest, embedding } = row;
+    if (!index.has(context)) index.set(context, []);
+    index.get(context).push({ values: JSON.parse(scores), day, label, digest, vote: 1,
+      visual: embedding && new Float32Array(embedding.buffer, embedding.byteOffset, embedding.byteLength / 4) });
+  }
   const rows = db.prepare(`SELECT p.kind,p.category,p.manual_category,p.taken,p.facts,p.label,p.series_id,
     p.digest,p.review_example,(SELECT embedding FROM vision WHERE photo=p.id) AS vector
     ${examples}`).iterate();
@@ -110,8 +130,7 @@ function trainingIndex(db) {
     if (row.vector) row.embedding = new Float32Array(row.vector.buffer, row.vector.byteOffset, row.vector.byteLength / 4);
     const item = describe(row, row.series_id != null || row.review_example.endsWith(':series'));
     if (!item) continue;
-    item.vote = row.review_example.startsWith('keep') ? -1 :
-      row.review_example.startsWith('discard') ? 0.5 : 1;
+    item.vote = row.review_example.startsWith('keep') ? -1 : 0.5;
     if (!index.has(item.key)) index.set(item.key, []);
     index.get(item.key).push(item);
   }

@@ -5,7 +5,7 @@ export function reviewRequest(privateView, action, rows, filter) {
   const items = rows.map(({ id, size, modified, decision }) => ({ id, size, modified, decision }));
   return api('/review' + (privateView ? '?access=private' : ''), {
     method: 'POST',
-    body: { items, action, filter, confirm: action === 'recycle' ? 'windows-recycle' : undefined },
+    body: { items, action, filter, confirm: action === 'recycle' ? 'windows-recycle' : action === 'unhide' ? 'show-in-library' : undefined },
   });
 }
 

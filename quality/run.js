@@ -9,7 +9,7 @@ const directory = process.env.PHOTO_QUALITY_DIR ?? path.join(home, 'AI Photo Man
 const data = process.env.PHOTO_DATA_DIR ?? path.join(home, 'Programs', 'AI Photo Manager', 'data');
 const reference = path.join(directory, 'reference.json');
 if (!existsSync(reference)) {
-  console.error('Нет локального файла эталонов. См. quality/README.md');
+  console.error('Missing local reference file. See quality/README.md.');
   process.exit(2);
 }
 const manifest = readFileSync(reference);
@@ -32,25 +32,25 @@ for (const split of ['regression', 'holdout']) {
   const errors = new Set(failed.map((x) => x.split('/')[0]));
   console.log(
     split,
-    '· выполнено проверок',
+    '· checks passed',
     checked.length - failed.length,
-    'из',
+    'of',
     checked.length,
-    '· полностью прошли',
+    '· cases passed',
     subset.length - errors.size - missing.length,
-    'из',
+    'of',
     subset.length,
   );
 }
-if (report.missing.length) console.log('Нет готового ответа модели', report.missing.join(', '));
-if (report.failed.length) console.log('Расхождения', report.failed.join(', '));
+if (report.missing.length) console.log('Missing model predictions', report.missing.join(', '));
+if (report.failed.length) console.log('Mismatches', report.failed.join(', '));
 if (existsSync(baseline)) {
   const base = JSON.parse(readFileSync(baseline));
   if (base.fingerprint !== fingerprint)
-    throw new Error('Набор эталонов изменился. Создайте отдельный исходный замер.');
+    throw new Error('The reference set changed. Create a separate baseline.');
   const changes = compare(report, base);
-  console.log('Новые ошибки', changes.regressions.join(', ') || 'нет');
-  console.log('Исправлено', changes.fixed.join(', ') || 'нет');
+  console.log('Regressions', changes.regressions.join(', ') || 'none');
+  console.log('Fixed', changes.fixed.join(', ') || 'none');
 }
 if (process.argv.includes('--baseline') && !report.missing.length) {
   // Never write predictions into reference.json or overwrite an earlier measurement.
@@ -68,7 +68,7 @@ if (process.argv.includes('--baseline') && !report.missing.length) {
     ),
     { flag: 'wx' },
   );
-  console.log('Исходный замер записан.');
+  console.log('Baseline saved.');
 }
 process.exitCode = report.missing.length ? 2 : report.failed.length ? 1 : 0;
 if (existsSync(path.join(directory, 'navigation.json'))) await import('./navigation.js');

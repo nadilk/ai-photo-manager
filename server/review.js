@@ -1,7 +1,11 @@
+import { privateAssessment } from './selection.js';
+import { archiveDecision } from './review-learning.js';
+import { removePreviews } from './playback.js';
 import trash from 'trash';
 import { stat } from 'node:fs/promises';
 import { assertSource } from './files.js';
 import { sha256 } from './media.js';
+import { bumpPeople } from './people.js';
 import { transaction, visibility } from './db.js';
 import { recycleBatchSize } from '../shared/library.js';
 import { listPhotos } from './catalog.js';
@@ -10,17 +14,54 @@ import { stageCopies } from './review-copies.js';
 
 const inFlight = new Set();
 
-export async function reviewBatch(db, body, access, remove = trash) {
+export function privateRevision(photo) {
+  const facts = typeof photo.facts === 'string' ? JSON.parse(photo.facts) : photo.facts;
+  return facts && !facts.issues?.includes('truncated') ? privateAssessment(facts, photo) : null;
+}
+
+// The cleanup queue holds only the numeric preview key, never a source path.
+export function forgetPhoto(db, photo) {
+  db.prepare('INSERT OR IGNORE INTO preview_cleanup VALUES(?,?,?)')
+    .run(photo.id, photo.size, photo.modified);
+  db.prepare('DELETE FROM photos WHERE id=? AND size=? AND modified=?')
+    .run(photo.id, photo.size, photo.modified);
+  bumpPeople(db);
+}
+
+export async function cleanRecycled(db, previews) {
+  for (const photo of db.prepare('SELECT * FROM preview_cleanup').all()) {
+    try {
+      await removePreviews(photo, previews);
+      db.prepare('DELETE FROM preview_cleanup WHERE id=?').run(photo.id);
+    } catch {
+      // Windows may still have an open player handle. Retry on the next pass.
+    }
+  }
+}
+
+export function migrateRecycled(db) {
+  transaction(db, () => {
+    for (const row of db.prepare("SELECT * FROM photos WHERE NOT present AND review_example IN ('recycled','recycled:series')").all()) {
+      archiveDecision(db, row);
+      forgetPhoto(db, row);
+    }
+  });
+}
+
+export async function reviewBatch(db, body, access, remove = trash, previews) {
   const { items, action } = body ?? {};
   if (action === 'undo' && [0, 1].includes(access))
     return undoDecision(db, access, body.undoId, inFlight);
   if (action === 'copies' && access === 0) return stageCopies(db, body);
+  const moving = (action === 'hide' && access === 0 && body.filter?.scope === 'all') ||
+    (action === 'unhide' && access === 1 && body.filter?.scope === 'private' &&
+      body.confirm === 'show-in-library');
   const recycle = action === 'recycle';
   if (
     !Array.isArray(items) ||
     !items.length ||
     (recycle && items.length > recycleBatchSize) ||
-    !['keep', 'discard', 'restore', 'recycle'].includes(action) ||
+    (!moving && !['keep', 'discard', 'restore', 'recycle'].includes(action)) ||
     ![0, 1].includes(access) ||
     new Set(items.map((x) => x?.id)).size !== items.length
   )
@@ -34,7 +75,7 @@ export async function reviewBatch(db, body, access, remove = trash) {
       row.size !== item.size ||
       row.modified !== item.modified ||
       row.decision !== item.decision ||
-      (action !== 'restore' && action !== 'keep' && row.favourite) ||
+      (!moving && action !== 'restore' && action !== 'keep' && row.favourite) ||
       (recycle && (row.decision !== 'discard' || !row.digest || body.confirm !== 'windows-recycle'))
     )
       conflict('Выбор изменился или содержит избранное. Обновите список.');
@@ -50,6 +91,19 @@ export async function reviewBatch(db, body, access, remove = trash) {
     const rows = items.map(check);
     if (rows.some((p) => inFlight.has(p.id))) conflict('Эти файлы уже обрабатываются.');
     return rows;
+  }
+  if (moving) {
+    return transaction(db, () => {
+      const rows = checkedRows();
+      const move = db.prepare('UPDATE photos SET manual_private=? WHERE id=?');
+      const revise = db.prepare('UPDATE photos SET manual_private=1,score=?,suggested=?,facts=? WHERE id=?');
+      for (const row of rows) {
+        const revised = !access && privateRevision(row);
+        if (revised) revise.run(revised.score, revised.suggested, revised.facts, row.id);
+        else move.run(1 - access, row.id);
+      }
+      return { changed: rows.length };
+    });
   }
   if (!recycle) {
     return transaction(db, () =>
@@ -105,12 +159,14 @@ export async function reviewBatch(db, body, access, remove = trash) {
           (e) => e.code === 'ENOENT',
         );
         if (!gone) throw new Error('Файл остался на месте');
-        db.prepare(
-          `UPDATE photos SET present=0,decision=NULL,
-             review_example=CASE review_example WHEN 'discard' THEN 'recycled'
-               WHEN 'discard:series' THEN 'recycled:series' END
-           WHERE id=? AND digest=? AND path=?`,
-        ).run(p.id, p.digest, p.path);
+        transaction(db, () => {
+          const original = db.prepare('SELECT * FROM photos WHERE id=? AND digest=? AND path=? AND size=? AND modified=?')
+            .get(p.id, p.digest, p.path, p.size, p.modified);
+          if (original) {
+            archiveDecision(db, original);
+            forgetPhoto(db, original);
+          }
+        });
         changed++;
       } catch {
         failed.push(p.name);
@@ -128,5 +184,6 @@ export async function reviewBatch(db, body, access, remove = trash) {
     )`,
     ).run(access, JSON.stringify(gone));
   }
+  if (previews && changed) await cleanRecycled(db, previews);
   return { changed, failed, failedIds };
 }

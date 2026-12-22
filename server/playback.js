@@ -9,6 +9,19 @@ import { videoFilter } from './video-color.js';
 const execute = promisify(execFile);
 const jobs = new Map();
 
+const suffixes = ['.jpg', '.webp', '.jpg.tmp', '.webp.tmp', '-2.jpg', '-browser.mp4', '-sdr-browser.mp4'];
+
+// Never let a late conversion recreate a recycled clip.
+export async function removePreviews(photo, previews) {
+  const key = path.join(previews, previewKey(photo));
+  await Promise.all(suffixes.map(async suffix => {
+    const file = key + suffix;
+    await jobs.get(file)?.catch(() => {});
+    await rm(file, { force: true });
+    if (suffix.endsWith('.mp4')) await rm(file + '.tmp.mp4', { force: true });
+  }));
+}
+
 // A seekable local browser copy is only built when native playback fails.
 export async function playbackCopy(photo, previews, ffmpeg) {
   const color = photo.video_color ?? (await videoInfo(ffmpeg, photo.path)).color;

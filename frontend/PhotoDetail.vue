@@ -348,6 +348,9 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
             :alt="t('Совпадающий файл')"
           />
         </p>
+        <p v-if="entry.personal === 'keep' && entry.personalReason && !entry.decision" class="modal-note">
+          {{ t('Оставить по вашему правилу') }} · {{ entry.personalReason }}
+        </p>
         <div v-if="entry.score" class="score-heading">
           <Star :size="17" /><strong>{{ score(entry.score) }}</strong
           ><span>{{ t('/ 10 · для альбома') }}</span>
@@ -356,7 +359,7 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
           v-if="entry.personal === 'review' && !entry.favourite && !entry.decision"
           class="modal-note"
         >
-          {{ t('Оценка для альбома учитывает личный промпт.') }}
+          {{ t('Оценка для альбома учитывает ваше правило.') }}
         </p>
         <p v-else-if="entry.visualScore > entry.score" class="modal-note">
           {{ t('Техническая оценка —') }} {{ score(entry.visualScore) }}{{ t('. У документов и снимков экрана ниже приоритет в альбоме. «Оставить» или добавление в избранное снимет ограничение.') }}

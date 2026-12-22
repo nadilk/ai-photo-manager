@@ -1,6 +1,6 @@
 # Third-party software and data
 
-The [MIT license](LICENSE) covers the project's own code. The following items retain their upstream terms. The application uses unmodified ONNX files offline. The model URLs and SHA-256 digests are in [setup-vision.ps1](setup-vision.ps1).
+The [MIT license](LICENSE) covers the project's own code. The following items retain their upstream terms. The application uses unmodified ONNX files offline. The model URLs and SHA-256 digests are in [setup-vision.ps1](scripts/setup-vision.ps1).
 
 | Component | Use | Terms and sources |
 | --- | --- | --- |

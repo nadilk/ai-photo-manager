@@ -1,11 +1,11 @@
 # AI Photo Manager
 
-Приложение индексирует локальные фото и видео и помогает отбирать материалы. Начни с README.md. Для изменения обработки снимков проследи один файл от импорта до ручного решения.
+Start with [README.md](README.md). This Windows app indexes local photos and videos and helps people choose what to keep. Before changing media processing, trace one file from import to the user's decision.
 
-- `frontend/main.js` и `frontend/App.vue` запускают Vue. Изменения каталога приходят через SSE. При изменении формата событий проверь `frontend/library-updates.js` и повторное подключение вкладок.
-- `server/main.js` обслуживает HTTP, `server/worker.js` выполняет фоновую работу, `server/db.js` управляет SQLite. Логику отбора ищи в `server/review*.js`, работу с лицами в `server/people.js` и `server/face-groups.js`. В `desktop/` находится Windows-оболочка, в `shared/library.js` общий код.
-- Сохраняй ручные решения при повторном анализе и смене модели. Для тестов задай отдельный `PHOTO_DATA_DIR` и используй копии синтетических материалов. Не меняй оригиналы и не отправляй изображения, координаты, лица, имена и логи за пределы тестовой среды.
+- `frontend/main.js` and `frontend/App.vue` start Vue. Catalog updates arrive over SSE. For event changes, check `frontend/library-updates.js` and reconnecting tabs.
+- `server/main.js` serves HTTP, `server/worker.js` runs background jobs and `server/db.js` manages SQLite. See `server/review*.js` for selection, `server/people.js` and `server/face-groups.js` for faces, `desktop/` for the Windows shell and `shared/library.js` for shared logic.
+- Preserve manual decisions across reanalysis and model changes. Set a separate `PHOTO_DATA_DIR` for tests and use copies of synthetic media. Leave originals untouched. Keep images, coordinates, faces, names and logs inside the test environment.
 
-## Проверка
+## Verification
 
-Node.js 24+, `npm ci` и `npm run check` запускают сборку и тесты. При изменениях интерфейса изучи `quality/README.md`, затем на отдельном каталоге используй `npm run test:ui`. Для изменений прогресса проверь перезапуск и две открытые вкладки. Сборка Vue не проверяет установщик и системный трей.
+Use Node.js 24+, `npm ci` and `npm run check`. For interface changes read [the testing guide](quality/README.md) and run `npm run test:ui` with a separate catalog. Check progress across a restart and with two tabs open. Test the installer and system tray separately from the Vue build.
