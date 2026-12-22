@@ -61,7 +61,7 @@ export function motionReviewFor(row, facts) {
     return 'faceMotion';
   if (row.category === 'animals' && !shared && !facts.petMotionCheck && scores.lighting >= 5 &&
       scores.sharpness >= 4 && scores.sharpness < 6 &&
-      /(?:^|\s)(?:кот[её]нок|кошка|кот|собака|щенок|п[её]с)(?![а-яё])/iu.test(row.label))
+      /\b(?:kitten|puppy|cat|dog)\b|(?:^|\s)(?:кот[её]нок|кошка|кот|собака|щенок|п[её]с)(?![а-яё])/iu.test(row.label))
     return 'petMotion';
   if (scores.composition < 6) return null;
   if (row.category === 'concerts' && !facts.stageCheck && scores.sharpness >= 4) return 'stage';
@@ -144,12 +144,12 @@ function standingScene(row, facts) {
     facts.pose !== 'clear' ||
     !topics.includes('portraits') ||
     topics.includes('together') ||
-    !/(?:^|\s)(?:стоит|стоя[щл][а-яё]*|позиру[а-яё]*|в полный рост)(?![а-яё])/iu.test(row.label)
+    !/\b(?:stands?|standing|posing|full[- ]length)\b|(?:^|\s)(?:стоит|стоя[щл][а-яё]*|позиру[а-яё]*|в полный рост)(?![а-яё])/iu.test(row.label)
   )
     return null;
   if (topics.includes('outdoors')) return 'outdoors';
   return topics.includes('travel') ||
-    /окн[аеуоы]|окном|витраж|остекл|стеклянн|панорамн/iu.test(row.label)
+    /\b(?:windows?|glass|panoramic)\b|окн[аеуоы]|окном|витраж|остекл|стеклянн|панорамн/iu.test(row.label)
     ? 'window'
     : null;
 }

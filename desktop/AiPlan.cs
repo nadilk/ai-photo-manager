@@ -102,11 +102,11 @@ namespace PhotoManager
 
         public string Summary {
             get {
-                string a = !NeedEngine ? "готов" : sourceEngine != null ? "скопируем с компьютера" : "скачаем с GitHub";
-                string b = !NeedModel ? "готова" : Pull ? "скачаем из Ollama" : "скопируем с компьютера";
-                return "Движок Ollama  ·  " + a + "\nQwen 3.5 9B  ·  " + b + "\n\n" +
-                    (Download == 0 ? "Без скачивания" : String.Format("Загрузка ≈ {0:F1} ГБ", Download / 1e9)) +
-                    String.Format("   ·   Нужно ≈ {0:F1} ГБ   ·   Свободно {1:F1} ГБ", Space / 1e9, Free / 1e9);
+                string a = !NeedEngine ? Ui.Text("готов", "ready") : sourceEngine != null ? Ui.Text("скопируем с компьютера", "copy from computer") : Ui.Text("скачаем с GitHub", "download from GitHub");
+                string b = !NeedModel ? Ui.Text("готова", "ready") : Pull ? Ui.Text("скачаем из Ollama", "download from Ollama") : Ui.Text("скопируем с компьютера", "copy from computer");
+                return Ui.Text("Движок Ollama  ·  ", "Ollama engine  ·  ") + a + "\nQwen 3.5 9B  ·  " + b + "\n\n" +
+                    (Download == 0 ? Ui.Text("Без скачивания", "No download") : String.Format(Ui.Text("Загрузка ≈ {0:F1} ГБ", "Download ≈ {0:F1} GB"), Download / 1e9)) +
+                    String.Format(Ui.Text("   ·   Нужно ≈ {0:F1} ГБ   ·   Свободно {1:F1} ГБ", "   ·   Required ≈ {0:F1} GB   ·   Free {1:F1} GB"), Space / 1e9, Free / 1e9);
             }
         }
 
@@ -119,7 +119,7 @@ namespace PhotoManager
         static IEnumerable<string> LibraryFiles(string dir)
         {
             if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
-                throw new IOException("Нельзя копировать ссылку на папку Ollama.");
+                throw new IOException(Ui.Text("Нельзя копировать ссылку на папку Ollama.", "Cannot copy an Ollama directory link."));
             foreach (var file in Directory.GetFiles(dir))
                 if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) == 0) yield return file;
             foreach (var sub in Directory.GetDirectories(dir))
@@ -142,7 +142,7 @@ namespace PhotoManager
                 if (sha != null) {
                     sha.TransformFinalBlock(buffer, 0, 0);
                     if (!BitConverter.ToString(sha.Hash).Replace("-", "").Equals(hash, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidDataException("Файл не прошёл проверку SHA-256.");
+                        throw new InvalidDataException(Ui.Text("Файл не прошёл проверку SHA-256.", "SHA-256 verification failed."));
                 }
             }
         }
@@ -151,7 +151,7 @@ namespace PhotoManager
         public void Prepare(CancellationToken token, Action<string,int> report)
         {
             if (!NeedEngine && !NeedModel) return;
-            if (Free < Space) throw new IOException("Недостаточно места для локального ИИ.");
+            if (Free < Space) throw new IOException(Ui.Text("Недостаточно места для локального ИИ.", "Insufficient space for local AI."));
             var temp = Path.Combine(home, ".setup-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(temp);
             try {
@@ -167,12 +167,12 @@ namespace PhotoManager
                             Directory.CreateDirectory(Path.GetDirectoryName(dest));
                             File.Copy(file, dest);
                             done += new FileInfo(dest).Length;
-                            report("Копируем движок Ollama", (int)(done * 100 / total));
+                            report(Ui.Text("Копируем движок Ollama", "Copying Ollama"), (int)(done * 100 / total));
                         }
                     } else {
                         var zip = Path.Combine(temp, "engine.zip");
                         long done = 0;
-                        report("Загружаем движок Ollama", 0);
+                        report(Ui.Text("Загружаем движок Ollama", "Downloading Ollama"), 0);
                         System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.Tls12;
                         using (var web = new HttpClient())
                         using (var response = web.GetAsync(Archive, HttpCompletionOption.ResponseHeadersRead, token).GetAwaiter().GetResult())
@@ -180,15 +180,15 @@ namespace PhotoManager
                         using (var input = response.EnsureSuccessStatusCode().Content.ReadAsStreamAsync().GetAwaiter().GetResult()) {
                             Transfer(input, zip, ArchiveHash, token, n => {
                                 done += n;
-                                report("Загружаем движок Ollama", (int)(done * 100 / ArchiveBytes));
+                                report(Ui.Text("Загружаем движок Ollama", "Downloading Ollama"), (int)(done * 100 / ArchiveBytes));
                             });
                         }
-                        report("Распаковываем движок", -1);
+                        report(Ui.Text("Распаковываем движок", "Extracting engine"), -1);
                         ZipFile.ExtractToDirectory(zip, stage);
                         File.Delete(zip);
                     }
                     token.ThrowIfCancellationRequested();
-                    if (!EngineExists(stage)) throw new IOException("В установочном пакете нет движка Ollama.");
+                    if (!EngineExists(stage)) throw new IOException(Ui.Text("В установочном пакете нет движка Ollama.", "Ollama missing from package."));
                     if (Directory.Exists(engine)) Directory.Move(engine, engine + ".old-" + Guid.NewGuid().ToString("N"));
                     Directory.Move(stage, engine);
                 }
@@ -201,7 +201,7 @@ namespace PhotoManager
                         using (var input = File.OpenRead(Blob(sourceModels, layer)))
                             Transfer(input, tmp, layer.digest.Substring(7), token, n => {
                                 done += n;
-                                report("Копируем и проверяем Qwen 3.5 9B", (int)(done * 100 / total));
+                                report(Ui.Text("Копируем и проверяем Qwen 3.5 9B", "Copying and verifying Qwen 3.5 9B"), (int)(done * 100 / total));
                             });
                         if (File.Exists(dest)) File.Replace(tmp, dest, null);
                         else File.Move(tmp, dest);
@@ -210,7 +210,7 @@ namespace PhotoManager
                     string manifest = Path.Combine(models, Manifest);
                     Directory.CreateDirectory(Path.GetDirectoryName(manifest));
                     File.Copy(Path.Combine(sourceModels, Manifest), manifest, true);
-                    if (ModelLayers(models) == null) throw new IOException("Не удалось проверить локальную копию Qwen.");
+                    if (ModelLayers(models) == null) throw new IOException(Ui.Text("Не удалось проверить локальную копию Qwen.", "Could not verify local Qwen copy."));
                 }
             } finally {
                 if (Directory.Exists(temp)) Directory.Delete(temp, true);

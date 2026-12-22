@@ -1,4 +1,5 @@
 <script setup>
+import { t, locale } from './i18n.js';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   Check,
@@ -23,15 +24,15 @@ import {
   criteria,
   defects,
   selectionReasons,
-} from '../shared/library.js';
+} from './i18n.js';
 import Modal from './Modal.vue';
 import VideoPlayer from './VideoPlayer.vue';
 import { access, api, dateLabel, image, score, formatBytes } from './library.js';
 
 const portraitNotes = {
-  series: 'Лицо заметно менее резкое, чем на соседних кадрах серии.',
-  focus: 'На крупном плане лица заметен смаз.',
-  framing: 'Лицо у нижнего края кадра, сверху много свободного места.',
+  series: t('Лицо заметно менее резкое, чем на соседних кадрах серии.'),
+  focus: t('На крупном плане лица заметен смаз.'),
+  framing: t('Лицо у нижнего края кадра, сверху много свободного места.'),
 };
 
 const props = defineProps({
@@ -106,7 +107,7 @@ function playError() {
     return;
   }
   playing.value = false;
-  error.value = 'Не удалось подготовить видео для браузера.';
+  error.value = t('Не удалось подготовить видео для браузера.');
 }
 function swipe(e) {
   if (playing.value || startX === undefined) return;
@@ -120,21 +121,21 @@ const playable = computed(() => entry.value.kind === 'video');
 function describeIssue(issue) {
   const moments = entry.value.facts?.lensCheck?.blockedAt;
   if (issue === 'obstruction' && moments?.length) {
-    const times = moments.map((t) => t.toLocaleString('ru', { maximumFractionDigits: 1 }) + ' с');
-    return 'Палец закрывает часть кадра на ' + times.join(' и ');
+    const times = moments.map((seconds) => seconds.toLocaleString(locale, { maximumFractionDigits: 1 }) + t(' с'));
+    return t('Палец закрывает часть кадра на ') + times.join(t(' и '));
   }
   return defects[issue];
 }
 const reasons = computed(() => [
   ...(entry.value.personal === 'review'
-    ? ['Предложено по вашему правилу']
+    ? [t('Предложено по вашему правилу')]
     : entry.value.personal === 'keep'
-      ? ['Оставить по вашему правилу']
+      ? [t('Оставить по вашему правилу')]
       : []),
   ...(entry.value.learned_review === 1
-    ? ['Вы часто отмечали похожие кадры на удаление']
+    ? [t('Вы часто отмечали похожие кадры на удаление')]
     : entry.value.learned_review === 0
-      ? ['Вы часто оставляли похожие кадры']
+      ? [t('Вы часто оставляли похожие кадры')]
       : []),
   ...(entry.value.suggested && selectionReasons[entry.value.purpose]
     ? [selectionReasons[entry.value.purpose]]
@@ -293,8 +294,8 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
         <button
           v-if="!playing"
           class="stage-full"
-          :aria-label="full ? 'Выйти из полноэкранного режима' : 'На весь экран'"
-          title="Во весь экран · F"
+          :aria-label="full ? t('Выйти из полноэкранного режима') : t('На весь экран')"
+          :title="t('Во весь экран · F')"
           @click="toggleFullscreen"
         >
           <component :is="full ? Minimize : Maximize" :size="19" />
@@ -302,7 +303,7 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
         <button
           v-if="playable && !playing"
           class="stage-play"
-          aria-label="Воспроизвести видео"
+          :aria-label="t('Воспроизвести видео')"
           @click="playVideo"
         >
           <Play :size="26" fill="currentColor" />
@@ -310,7 +311,7 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
         <button
           v-if="previous"
           class="stage-arrow stage-left"
-          aria-label="Предыдущий снимок"
+          :aria-label="t('Предыдущий снимок')"
           @click="emit('move', -1)"
         >
           <ChevronLeft />
@@ -318,7 +319,7 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
         <button
           v-if="next"
           class="stage-arrow stage-right"
-          aria-label="Следующий снимок"
+          :aria-label="t('Следующий снимок')"
           @click="emit('move', 1)"
         >
           <ChevronRight />
@@ -326,7 +327,7 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
       </div>
       <aside ref="info" class="lightbox-info">
         <strong v-if="review" class="decision-reason">{{
-          reviewReason(entry) || 'Проверьте кадр'
+          reviewReason(entry) || t('Проверьте кадр')
         }}</strong>
         <p class="image-date">
           {{ dateLabel(entry.taken) }}
@@ -334,61 +335,60 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
           <span v-if="entry.size"> · {{ formatBytes(entry.size) }}</span>
         </p>
         <p v-if="entry.label" class="image-caption">{{ entry.label }}</p>
-        <p v-else class="modal-note">Описание появится после анализа.</p>
+        <p v-else class="modal-note">{{ t('Описание появится после анализа.') }}</p>
 
         <button v-if="person" class="text-button" @click="emit('exclude', entry.id)">
-          Здесь другой человек
+          {{ t('Здесь другой человек') }}
         </button>
         <p v-if="entry.duplicate_of" class="modal-note">
-          Такая же копия в библиотеке
+          {{ t('Такая же копия в библиотеке') }}
           <img
             class="duplicate-preview"
             :src="image({ id: entry.duplicate_of, visibility: entry.visibility })"
-            alt="Совпадающий файл"
+            :alt="t('Совпадающий файл')"
           />
         </p>
         <div v-if="entry.score" class="score-heading">
           <Star :size="17" /><strong>{{ score(entry.score) }}</strong
-          ><span>/ 10 · для альбома</span>
+          ><span>{{ t('/ 10 · для альбома') }}</span>
         </div>
         <p
           v-if="entry.personal === 'review' && !entry.favourite && !entry.decision"
           class="modal-note"
         >
-          Оценка для альбома учитывает личный промпт.
+          {{ t('Оценка для альбома учитывает личный промпт.') }}
         </p>
         <p v-else-if="entry.visualScore > entry.score" class="modal-note">
-          Техническая оценка — {{ score(entry.visualScore) }}. У документов и снимков экрана
-          ниже приоритет в альбоме. «Оставить» или добавление в избранное снимет ограничение.
+          {{ t('Техническая оценка —') }} {{ score(entry.visualScore) }}{{ t('. У документов и снимков экрана ниже приоритет в альбоме. «Оставить» или добавление в избранное снимет ограничение.') }}
         </p>
         <p v-else-if="entry.facts?.portrait?.motionCap" class="modal-note">
-          Смаз главного объекта не подтвердился.
+          {{ t('Смаз главного объекта не подтвердился.') }}
         </p>
         <p v-else-if="entry.facts?.portrait" class="modal-note">
           {{
             portraitNotes[entry.facts.portrait.source] ??
-            'До проверки качества — ' + score(entry.facts.portrait.originalScore) + ' из 10.'
+            t('До проверки качества — ') + score(entry.facts.portrait.originalScore) + t(' из 10.')
           }}
         </p>
         <p v-else-if="entry.facts?.selection?.original?.score > entry.score" class="modal-note">
-          До отбора по сюжету — {{ score(entry.facts.selection.original.score) }} из 10.
+          {{ t('До отбора по сюжету —') }} {{ score(entry.facts.selection.original.score) }} {{ t('из 10.') }}
         </p>
         <div v-for="(value, key) in entry.facts?.scores" :key="key" class="score-row">
           <span>{{ criteria[key] }}</span><progress :value="value" max="10" /><b>{{ value }}</b>
         </div>
         <details v-if="entry.facts?.sampleTimes || entry.analysis_model" class="analysis-info">
-          <summary>Как получена оценка</summary>
+          <summary>{{ t('Как получена оценка') }}</summary>
           <p v-if="entry.facts?.sampleTimes">
-            Анализ кадров без звука<br />
-            {{ entry.facts.sampleTimes.map((t) => Math.round(t * 10) / 10 + ' с').join(' · ') }}
+            {{ t('Анализ кадров без звука') }}<br />
+            {{ entry.facts.sampleTimes.map((seconds) => Math.round(seconds * 10) / 10 + t(' с')).join(' · ') }}
           </p>
-          <p v-if="entry.analysis_model">Модель · {{ entry.analysis_model }}</p>
+          <p v-if="entry.analysis_model">{{ t('Модель ·') }} {{ entry.analysis_model }}</p>
           <p
             v-if="
               entry.facts?.selection?.model && entry.facts.selection.model !== entry.analysis_model
             "
           >
-            Отбор · {{ entry.facts.selection.model }}
+            {{ t('Отбор ·') }} {{ entry.facts.selection.model }}
           </p>
         </details>
         <p v-if="entry.country" class="detail-line">
@@ -399,14 +399,14 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
           class="text-button"
           @click="emit('browse', 'event', entry.event_id, entry.event_title)"
         >
-          {{ entry.event_title || 'Открыть событие' }} <ChevronRight :size="15" />
+          {{ entry.event_title || t('Открыть событие') }} <ChevronRight :size="15" />
         </button>
         <button
           v-if="entry.series_id && !series && entry.visibility === 0"
           class="text-button"
-          @click="emit('browse', 'series', entry.series_id, 'Похожие кадры')"
+          @click="emit('browse', 'series', entry.series_id, t('Похожие кадры'))"
         >
-          Смотреть серию <ChevronRight :size="15" />
+          {{ t('Смотреть серию') }} <ChevronRight :size="15" />
         </button>
         <button
           v-if="detail && entry.visibility === 0 && (entry.series_id || entry.series_excluded)"
@@ -414,16 +414,16 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
           :disabled="locked"
           @click="edit({ series_excluded: !entry.series_excluded })"
         >
-          {{ entry.series_excluded ? 'Вернуть в автоматические серии' : 'Убрать из серии' }}
+          {{ entry.series_excluded ? t('Вернуть в автоматические серии') : t('Убрать из серии') }}
         </button>
         <label class="detail-select" v-if="detail">
-          Основная тема
+          {{ t('Основная тема') }}
           <select
             :value="entry.category || ''"
             :disabled="locked"
             @change="edit({ manual_category: $event.target.value || null })"
           >
-            <option value="">Автоопределение</option>
+            <option value="">{{ t('Автоопределение') }}</option>
             <option v-for="(label, value) in categories" :key="value" :value="value">
               {{ label }}
             </option>
@@ -446,16 +446,16 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
           v-if="entry.visibility === 1 && entry.facts?.selection?.verification === 'underwear'"
           class="modal-note"
         >
-          Приватное · модель распознала нижнее бельё.
+          {{ t('Приватное · модель распознала нижнее бельё.') }}
         </p>
         <p
           v-else-if="entry.facts?.privacy === 'uncertain' && entry.visibility === 1"
           class="modal-note"
         >
-          Модель не уверена, что кадр можно показывать в общей ленте.
+          {{ t('Модель не уверена, что кадр можно показывать в общей ленте.') }}
         </p>
         <p v-if="entry.decision === 'discard'" class="modal-note">
-          В списке на удаление. Оригинал на диске.
+          {{ t('В списке на удаление. Оригинал на диске.') }}
         </p>
         <div class="detail-actions">
           <button
@@ -465,7 +465,7 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
             @click="edit({ favourite: !entry.favourite })"
           >
             <Heart :size="16" :fill="entry.favourite ? 'currentColor' : 'none'" />
-            {{ entry.favourite ? 'Убрать из избранного' : 'В избранное' }}
+            {{ entry.favourite ? t('Убрать из избранного') : t('В избранное') }}
           </button>
           <button
             class="subtle-button"
@@ -473,7 +473,7 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
             @click="edit({ manual_private: entry.visibility !== 1 })"
           >
             <component :is="entry.visibility === 1 ? Shield : EyeOff" :size="16" />
-            {{ entry.visibility === 1 ? 'В общую ленту' : 'В приватное' }}
+            {{ entry.visibility === 1 ? t('В общую ленту') : t('В приватное') }}
           </button>
           <button
             v-if="
@@ -486,7 +486,7 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
             @click="edit({ decision: entry.decision === 'keep' ? null : 'keep' })"
           >
             <Check :size="16" />
-            {{ entry.decision === 'keep' ? 'Отменить «Оставить»' : 'Оставить' }}
+            {{ entry.decision === 'keep' ? t('Отменить «Оставить»') : t('Оставить') }}
           </button>
           <button
             v-if="
@@ -498,7 +498,7 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
             :disabled="locked"
             @click="edit({ decision: entry.decision === 'discard' ? null : 'discard' })"
           >
-            {{ entry.decision === 'discard' ? 'Вернуть в ленту' : 'На удаление' }}
+            {{ entry.decision === 'discard' ? t('Вернуть в ленту') : t('На удаление') }}
           </button>
         </div>
         <p v-if="!review && error" role="alert" class="error-box">{{ error }}</p>
@@ -507,20 +507,20 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
     <div v-if="review" class="decision-footer">
       <p v-if="error || undoError" role="alert" class="error-box">{{ error || undoError }}</p>
       <div class="decision-row">
-        <span role="status">Осталось {{ remaining.toLocaleString('ru') }}</span>
+        <span role="status">{{ t('Осталось') }} {{ remaining.toLocaleString(locale) }}</span>
         <button
           class="deletion-list text-button"
           :disabled="locked"
-          title="Посмотреть отмеченные файлы. Оригиналы остаются на диске до подтверждения"
+          :title="t('Посмотреть отмеченные файлы. Оригиналы остаются на диске до подтверждения')"
           @click="emit('open-deletions')"
         >
-          Список на удаление · {{ deletionCount.toLocaleString('ru') }} <ChevronRight :size="15" />
+          {{ t('Список на удаление ·') }} {{ deletionCount.toLocaleString(locale) }} <ChevronRight :size="15" />
         </button>
         <button
           class="icon-button"
           :disabled="locked || !undo"
-          :title="undoTitle(undo) || 'Нет решений для отмены'"
-          aria-label="Отменить решение"
+          :title="undoTitle(undo) || t('Нет решений для отмены')"
+          :aria-label="t('Отменить решение')"
           @click="emit('undo')"
         >
           <Undo2 :size="17" />
@@ -528,28 +528,28 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
         <button
           class="subtle-button"
           :disabled="locked || !next"
-          aria-label="Пропустить"
-          title="Следующий кадр без решения (→)"
+          :aria-label="t('Пропустить')"
+          :title="t('Следующий кадр без решения (→)')"
           @click="emit('move', 1)"
         >
-          <SkipForward :size="16" /><span>Пропустить</span>
+          <SkipForward :size="16" /><span>{{ t('Пропустить') }}</span>
         </button>
         <button
           class="subtle-button keep"
-          aria-label="Оставить"
+          :aria-label="t('Оставить')"
           :disabled="locked"
           @click="decide('keep')"
         >
-          <Check :size="17" />Оставить <kbd>K</kbd>
+          <Check :size="17" />{{ t('Оставить') }} <kbd>K</kbd>
         </button>
         <button
           class="subtle-button caution"
-          aria-label="На удаление"
-          title="Добавить в список на удаление. Оригинал останется на диске (D)"
+          :aria-label="t('На удаление')"
+          :title="t('Добавить в список на удаление. Оригинал останется на диске (D)')"
           :disabled="locked || !!entry.favourite"
           @click="decide('discard')"
         >
-          <ListMinus :size="16" />На удаление <kbd>D</kbd>
+          <ListMinus :size="16" />{{ t('На удаление') }} <kbd>D</kbd>
         </button>
       </div>
     </div>

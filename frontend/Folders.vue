@@ -1,4 +1,5 @@
 <script setup>
+import { t } from './i18n.js';
 import { onMounted, ref } from 'vue';
 import {
   ArrowUp,
@@ -63,7 +64,7 @@ onMounted(() => {
   <Modal
     v-if="removing"
     :busy="pending"
-    title="Отключить папку?"
+    :title="t('Отключить папку?')"
     @close="
       removing = null;
       error = '';
@@ -72,8 +73,7 @@ onMounted(() => {
     <div class="modal-body">
       <strong style="overflow-wrap: anywhere">{{ removing.path }}</strong>
       <p class="modal-note">
-        {{ fileCount(removing.count) }}. Оригиналы останутся на диске. Из каталога исчезнут снимки
-        этой папки вместе с оценками и вашими решениями.
+        {{ fileCount(removing.count) }}{{ t('. Оригиналы останутся на диске. Из каталога исчезнут снимки этой папки вместе с оценками и вашими решениями.') }}
       </p>
       <p v-if="error" role="alert" class="error-box">{{ error }}</p>
     </div>
@@ -87,21 +87,21 @@ onMounted(() => {
           error = '';
         "
       >
-        Отмена
+        {{ t('Отмена') }}
       </button>
       <button
         class="subtle-button caution"
         :disabled="pending"
         @click="change('/sources/' + removing.id, { method: 'DELETE' }, true)"
       >
-        Отключить папку
+        {{ t('Отключить папку') }}
       </button>
     </footer>
   </Modal>
-  <Modal v-else :title="adding ? 'Добавить папку' : 'Папки библиотеки'" @close="emit('close')">
+  <Modal v-else :title="adding ? t('Добавить папку') : t('Папки библиотеки')" @close="emit('close')">
     <div class="modal-body">
       <p class="modal-note">
-        AI Photo Manager следит за выбранными папками и добавляет новые файлы в каталог.
+        {{ t('AI Photo Manager следит за выбранными папками и добавляет новые файлы в каталог.') }}
       </p>
       <ul v-if="!adding && sources.length" class="source-list">
         <li v-for="source in sources" :key="source.id">
@@ -113,8 +113,8 @@ onMounted(() => {
           </div>
           <button
             class="icon-button"
-            title="Отключить папку"
-            :aria-label="'Отключить папку ' + source.path"
+            :title="t('Отключить папку')"
+            :aria-label="t('Отключить папку ') + source.path"
             :disabled="pending"
             @click="
               removing = source;
@@ -130,10 +130,10 @@ onMounted(() => {
           <input
             v-model="input"
             :disabled="pending"
-            aria-label="Путь к папке"
-            placeholder="Введите путь к папке"
+            :aria-label="t('Путь к папке')"
+            :placeholder="t('Введите путь к папке')"
           />
-          <button class="subtle-button" type="submit" :disabled="pending || !input">Перейти</button>
+          <button class="subtle-button" type="submit" :disabled="pending || !input">{{ t('Перейти') }}</button>
         </form>
         <div v-if="listing" class="folders-scroll">
           <button
@@ -142,7 +142,7 @@ onMounted(() => {
             class="folder-row"
             @click="browse(listing.parent)"
           >
-            <ArrowUp :size="17" /> <span>На уровень выше</span>
+            <ArrowUp :size="17" /> <span>{{ t('На уровень выше') }}</span>
           </button>
           <button
             v-for="entry in listing.folders"
@@ -157,7 +157,7 @@ onMounted(() => {
             ><ChevronRight :size="15" />
           </button>
           <p v-if="listing.path && !listing.folders.length" class="folder-empty">
-            Вложенных папок нет
+            {{ t('Вложенных папок нет') }}
           </p>
         </div>
       </div>
@@ -170,7 +170,7 @@ onMounted(() => {
         :disabled="pending"
         @click="add(true)"
       >
-        Подключить photos
+        {{ t('Подключить photos') }}
       </button>
       <button
         v-else-if="adding && sources.length && !initial"
@@ -181,7 +181,7 @@ onMounted(() => {
           error = '';
         "
       >
-        Назад
+        {{ t('Назад') }}
       </button>
       <button
         v-else-if="!adding && sources.length"
@@ -189,7 +189,7 @@ onMounted(() => {
         :disabled="pending"
         @click="change('/control', { method: 'POST', body: { action: 'scan' } }, true)"
       >
-        <ScanLine :size="16" /> Проверить папки
+        <ScanLine :size="16" /> {{ t('Проверить папки') }}
       </button>
       <button
         v-if="adding"
@@ -197,7 +197,7 @@ onMounted(() => {
         :disabled="pending || !input.trim()"
         @click="add()"
       >
-        <FolderPlus :size="17" /> Подключить папку
+        <FolderPlus :size="17" /> {{ t('Подключить папку') }}
       </button>
       <button
         v-else
@@ -208,7 +208,7 @@ onMounted(() => {
           browse();
         "
       >
-        <FolderPlus :size="17" /> Добавить папку
+        <FolderPlus :size="17" /> {{ t('Добавить папку') }}
       </button>
     </footer>
   </Modal>

@@ -4,7 +4,7 @@
 [Setup]
 AppId={{245961FB-2482-4599-A23D-A705B55F2425}
 AppName={#Product}
-AppVersion=2.4.47
+AppVersion=2.5.0
 AppVerName={#Product}
 DefaultDirName={localappdata}\Programs\{#Product}
 PrivilegesRequired=lowest
@@ -28,6 +28,9 @@ ChangesAssociations=no
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "en"; MessagesFile: "compiler:Default.isl"
 
+[Tasks]
+Name: "video"; Description: "{cm:VideoTools}"; Check: NeedsVideo
+
 [Files]
 Source: "..\.build\{#Exe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\.build\node.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -36,7 +39,12 @@ Source: "..\package.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\server\*.js"; DestDir: "{app}\server"; Flags: ignoreversion
 Source: "..\shared\*.js"; DestDir: "{app}\shared"; Flags: ignoreversion
 Source: "..\dist\*"; DestDir: "{app}\dist"; Flags: ignoreversion recursesubdirs
-Source: "..\data\tools\ffmpeg.exe*"; DestDir: "{app}\resources\tools"; Flags: ignoreversion
+Source: "..\setup-video.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\THIRD_PARTY.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "licenses\*.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
+Source: "..\.build\node-license.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
+Source: "..\.build\npm-notices.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\data\tools\clip.onnx"; DestDir: "{app}\resources\tools"; Flags: ignoreversion
 Source: "..\data\tools\sface.onnx"; DestDir: "{app}\resources\tools"; Flags: ignoreversion
 Source: "..\data\tools\yunet.onnx"; DestDir: "{app}\resources\tools"; Flags: ignoreversion
@@ -59,6 +67,10 @@ Filename: "{app}\{#Exe}"; Parameters: "--setup-ai"; WorkingDir: "{app}"; StatusM
 Filename: "{app}\{#Exe}"; Flags: postinstall nowait skipifsilent
 
 [CustomMessages]
+ru.VideoTools=Скачать FFmpeg с GitHub для работы с видео (около 120 МБ)
+en.VideoTools=Download FFmpeg from GitHub for video support (about 120 MB)
+ru.VideoFailed=Не удалось установить FFmpeg. Для работы с видео повторите установку, когда появится доступ к GitHub.
+en.VideoFailed=Could not install FFmpeg. Run setup again when GitHub is available to enable video.
 ru.CheckingAI=Проверка локального ИИ и настройка Qwen 3.5 9B…
 en.CheckingAI=Checking local AI and setting up Qwen 3.5 9B…
 
@@ -66,6 +78,22 @@ en.CheckingAI=Checking local AI and setting up Qwen 3.5 9B…
 var
   StartAtLogin: Boolean;
   WasRunning: Boolean;
+
+function NeedsVideo: Boolean;
+begin
+  Result := not WizardSilent and not FileExists(ExpandConstant('{app}\resources\tools\ffmpeg.exe'));
+end;
+
+procedure CurStepChanged(Step: TSetupStep);
+var
+  Code: Integer;
+begin
+  if (Step = ssPostInstall) and not WizardSilent and WizardIsTaskSelected('video') then
+    if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      ExpandConstant('-NoProfile -ExecutionPolicy Bypass -File "{app}\setup-video.ps1" -Destination "{app}\resources\tools"'),
+      '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+      MsgBox(CustomMessage('VideoFailed'), mbInformation, MB_OK);
+end;
 
 function InitializeSetup: Boolean;
 begin

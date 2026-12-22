@@ -1,4 +1,5 @@
 <script setup>
+import { t, locale } from './i18n.js';
 import { computed } from 'vue';
 import { ChevronRight, MapPin } from 'lucide-vue-next';
 import { fileCount, image } from './library.js';
@@ -7,7 +8,7 @@ import MoreAlbums from './MoreAlbums.vue';
 const props = defineProps({ albums: Array, limit: Number });
 const emit = defineEmits(['open', 'more']);
 const filter = defineModel('filter', { default: 'all' });
-const dateFormat = new Intl.DateTimeFormat('ru', {
+const dateFormat = new Intl.DateTimeFormat(locale, {
   day: 'numeric',
   month: 'long',
   year: 'numeric',
@@ -19,9 +20,9 @@ function dateRange(story) {
   return dateFormat.formatRange(start, end).replace(/\s*г\.$/, '');
 }
 const tabs = computed(() => [
-  { key: 'all', label: 'Все', items: props.albums },
-  { key: 'travel', label: 'Поездки и прогулки', items: props.albums.filter((item) => item.travel) },
-  { key: 'life', label: 'Встречи и праздники', items: props.albums.filter((item) => !item.travel) },
+  { key: 'all', label: t('Все'), items: props.albums },
+  { key: 'travel', label: t('Поездки и прогулки'), items: props.albums.filter((item) => item.travel) },
+  { key: 'life', label: t('Встречи и праздники'), items: props.albums.filter((item) => !item.travel) },
 ]);
 const visible = computed(() => tabs.value.find(({ key }) => key === filter.value).items);
 const feature = computed(
@@ -74,7 +75,7 @@ const ordered = computed(() =>
       <ChevronRight class="story-arrow" :size="20" />
     </button>
   </div>
-  <p v-else class="modal-note">В этой подборке пока нет событий.</p>
+  <p v-else class="modal-note">{{ t('В этой подборке пока нет событий.') }}</p>
   <MoreAlbums v-if="limit < ordered.length" :key="limit" @more="emit('more')" />
 </template>
 

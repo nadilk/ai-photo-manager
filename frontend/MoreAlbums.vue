@@ -1,4 +1,5 @@
 <script setup>
+import { t } from './i18n.js';
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 const target = ref();
 const emit = defineEmits(['more']);
@@ -14,4 +15,4 @@ onMounted(() => {
 });
 onBeforeUnmount(() => observer?.disconnect());
 </script>
-<template><div ref="target" class="load-more" role="status">Загрузка…</div></template>
+<template><div ref="target" class="load-more" role="status">{{ t('Загрузка…') }}</div></template>

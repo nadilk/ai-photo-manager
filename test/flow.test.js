@@ -238,6 +238,16 @@ test(
     const galleryChoice = (decision) => update('/photos/' + restricted.id, { decision }, 'PATCH');
     assert.equal((await galleryChoice('discard')).status, 200);
     assert.equal((await json('/settings/learning')).marked, 1);
+    assert.equal((await update('/settings/language', { language: 'xx' }, 'PUT')).status, 400);
+    for (const language of ['en', 'ru']) {
+      assert.equal((await update('/settings/language', { language }, 'PUT')).status, 204);
+      assert.equal((await json('/status')).language, language);
+      const item = await json('/photos/' + restricted.id);
+      assert.equal(item.decision, 'discard');
+      assert.equal(item.visibility, 0);
+      assert.equal(item.label, 'Тестовый фон');
+      assert.equal((await json('/settings/learning')).marked, 1);
+    }
     assert.equal((await galleryChoice(null)).status, 200);
     assert.equal((await json('/settings/learning')).marked, 0);
     assert.equal((await update('/settings/learning', { enabled: false }, 'PUT')).status, 200);

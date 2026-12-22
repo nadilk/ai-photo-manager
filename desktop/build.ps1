@@ -9,7 +9,14 @@ if (!(Test-Path -LiteralPath $compiler)) {
   Expand-Archive -LiteralPath $archive -DestinationPath '.build\inno' -Force
 }
 if ((Get-AuthenticodeSignature $compiler).Status -ne 'Valid') { throw 'Invalid compiler signature' }
-if (!(Test-Path -LiteralPath 'data\tools\ffmpeg.exe')) { throw 'Place the x64 FFmpeg binary in data\tools\ffmpeg.exe first.' }
+$version = node -p "process.version"
+if ([version]$version.TrimStart('v') -lt [version]'24.0.0') { throw 'Node.js 24+ required.' }
+$nodeLicense = '.build\node-' + $version + '-LICENSE.txt'
+if (!(Test-Path -LiteralPath $nodeLicense)) {
+  Invoke-WebRequest "https://raw.githubusercontent.com/nodejs/node/$version/LICENSE" -OutFile "$nodeLicense.tmp" -UseBasicParsing
+  Move-Item -LiteralPath "$nodeLicense.tmp" -Destination $nodeLicense
+}
+Copy-Item -LiteralPath $nodeLicense -Destination '.build\node-license.txt' -Force
 if (!(Test-Path -LiteralPath 'node_modules\.bin\vite.cmd')) {
   npm.cmd ci --no-fund --no-audit
   if ($LASTEXITCODE) { throw 'npm ci failed' }
@@ -18,6 +25,8 @@ if (!(Test-Path -LiteralPath 'node_modules\.bin\vite.cmd')) {
 .\setup-geography.ps1
 npm.cmd run build
 if ($LASTEXITCODE) { throw 'UI build failed' }
+node desktop/notices.mjs
+if ($LASTEXITCODE) { throw 'Notices failed' }
 node desktop/icon.mjs
 if ($LASTEXITCODE) { throw 'Icon build failed' }
 $framework = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"

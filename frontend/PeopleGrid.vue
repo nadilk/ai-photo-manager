@@ -1,4 +1,5 @@
 <script setup>
+import { t } from './i18n.js';
 import { computed, ref, watch } from 'vue';
 import { Check, Eye, EyeOff, Merge, Plus, Undo2 } from 'lucide-vue-next';
 import Modal from './Modal.vue';
@@ -24,9 +25,9 @@ const portraits = computed(() =>
   selected.value.map((id) => props.albums.find((p) => p.key === id)).filter(Boolean),
 );
 const actions = {
-  merge: ['Объединить портреты', 'Объединить'],
-  rename: ['Имя человека', 'Сохранить'],
-  undo: ['Разделить портреты?', 'Отменить объединение'],
+  merge: [t('Объединить портреты'), t('Объединить')],
+  rename: [t('Имя человека'), t('Сохранить')],
+  undo: [t('Разделить портреты?'), t('Отменить объединение')],
 };
 watch(
   () => props.initial,
@@ -49,7 +50,7 @@ function toggle(person) {
   if (selected.value.includes(person.key))
     selected.value = selected.value.filter((id) => id !== person.key);
   else if (selected.value.length < 100) selected.value.push(person.key);
-  else error.value = 'За один раз можно объединить до 100 портретов.';
+  else error.value = t('За один раз можно объединить до 100 портретов.');
 }
 async function edit(action, people) {
   editing.value = { action, people, shared: [], keep: {} };
@@ -87,12 +88,12 @@ function save() {
     people: [person, ...rest],
   } = editing.value;
   if (action === 'undo')
-    return change(person.key, { undo: person.lastMerge }, 'Портреты разделены');
-  if (action === 'rename') return change(person.key, { name: name.value.trim() }, 'Имя сохранено');
+    return change(person.key, { undo: person.lastMerge }, t('Портреты разделены'));
+  if (action === 'rename') return change(person.key, { name: name.value.trim() }, t('Имя сохранено'));
   return change(
     person.key,
     { merge: rest.map((p) => p.key), name: name.value.trim(), keep: editing.value.keep },
-    'Портреты объединены',
+    t('Портреты объединены'),
   );
 }
 </script>
@@ -100,19 +101,19 @@ function save() {
 <template>
   <div class="people-tools">
     <template v-if="selecting">
-      <strong>Выбрано · {{ portraits.length }}</strong>
-      <button class="text-button" @click="reset">Отмена</button>
+      <strong>{{ t('Выбрано ·') }} {{ portraits.length }}</strong>
+      <button class="text-button" @click="reset">{{ t('Отмена') }}</button>
       <button
         class="primary-button"
         :disabled="portraits.length < 2"
         @click="edit('merge', portraits)"
       >
-        Объединить
+        {{ t('Объединить') }}
       </button>
     </template>
     <template v-else>
       <button v-if="!hidden && albums.length > 1" class="subtle-button" @click="selecting = true">
-        <Merge :size="16" /> Объединить портреты
+        <Merge :size="16" /> {{ t('Объединить портреты') }}
       </button>
       <button
         class="text-button"
@@ -121,17 +122,17 @@ function save() {
           emit('hidden', !hidden);
         "
       >
-        <component :is="hidden ? Eye : EyeOff" :size="15" /> {{ hidden ? 'Все люди' : 'Скрытые' }}
+        <component :is="hidden ? Eye : EyeOff" :size="15" /> {{ hidden ? t('Все люди') : t('Скрытые') }}
       </button>
     </template>
   </div>
   <p v-if="error && !editing" class="error-box">{{ error }}</p>
   <p v-if="!albums.length && !loading" class="modal-note">
-    {{ hidden ? 'Скрытых людей нет.' : 'Здесь появятся люди, найденные на нескольких снимках.' }}
+    {{ hidden ? t('Скрытых людей нет.') : t('Здесь появятся люди, найденные на нескольких снимках.') }}
   </p>
   <p v-else-if="!visible.length && !loading" class="modal-note">
-    По этому имени никого не нашли.
-    <button class="text-button" @click="emit('reset-search')">Сбросить поиск</button>
+    {{ t('По этому имени никого не нашли.') }}
+    <button class="text-button" @click="emit('reset-search')">{{ t('Сбросить поиск') }}</button>
   </p>
   <div class="people-grid">
     <article v-for="p in visible.slice(0, limit)" :key="p.key" class="portrait">
@@ -140,7 +141,7 @@ function save() {
         class="portrait-photo"
         :aria-pressed="selecting ? selected.includes(p.key) : undefined"
         :aria-label="
-          (selecting ? 'Выбрать' : 'Открыть') + ' · ' + (p.title || count(p.count) + ' фото')
+          (selecting ? t('Выбрать') : t('Открыть')) + ' · ' + (p.title || count(p.count) + t(' фото'))
         "
         @click="hidden ? null : toggle(p)"
         :disabled="hidden"
@@ -152,31 +153,31 @@ function save() {
       </button>
       <button v-if="!hidden && !selecting" class="portrait-name" @click="edit('rename', [p])">
         <template v-if="p.title">{{ p.title }}</template>
-        <template v-else><Plus :size="13" /> Добавить имя</template>
+        <template v-else><Plus :size="13" /> {{ t('Добавить имя') }}</template>
       </button>
       <strong v-else-if="p.title">{{ p.title }}</strong>
-      <small>{{ count(p.count) }} фото</small>
+      <small>{{ count(p.count) }} {{ t('фото') }}</small>
       <button
         v-if="!selecting"
         :class="hidden ? 'restore' : 'hide'"
         :disabled="busy"
-        :aria-label="hidden ? 'Вернуть в список' : 'Скрыть из списка'"
+        :aria-label="hidden ? t('Вернуть в список') : t('Скрыть из списка')"
         :title="
-          hidden ? 'Вернуть в список' : 'Скрыть из списка людей. Фотографии останутся в библиотеке.'
+          hidden ? t('Вернуть в список') : t('Скрыть из списка людей. Фотографии останутся в библиотеке.')
         "
         @click="
           change(
             p.key,
             { hidden: !hidden },
-            hidden ? 'Портрет снова в списке' : 'Портрет перемещён в «Скрытые»',
+            hidden ? t('Портрет снова в списке') : t('Портрет перемещён в «Скрытые»'),
           )
         "
       >
         <component :is="hidden ? Eye : EyeOff" :size="16" />
-        <span v-if="hidden">Вернуть</span>
+        <span v-if="hidden">{{ t('Вернуть') }}</span>
       </button>
       <button v-if="!selecting && !hidden && p.lastMerge" class="undo" @click="edit('undo', [p])">
-        <Undo2 :size="13" /> Разделить
+        <Undo2 :size="13" /> {{ t('Разделить') }}
       </button>
     </article>
   </div>
@@ -200,32 +201,32 @@ function save() {
           />
         </div>
         <p v-if="editing.action === 'undo'" class="modal-note">
-          Последнее объединение будет отменено. Новые снимки останутся в текущей группе.
+          {{ t('Последнее объединение будет отменено. Новые снимки останутся в текущей группе.') }}
         </p>
         <template v-else>
           <input
             v-model="name"
             maxlength="60"
             class="full-input"
-            aria-label="Имя человека"
-            :placeholder="editing.action === 'merge' ? 'Общее имя (необязательно)' : 'Имя'"
+            :aria-label="t('Имя человека')"
+            :placeholder="editing.action === 'merge' ? t('Общее имя (необязательно)') : t('Имя')"
             autofocus
           />
           <section v-if="editing.shared.length" class="shared">
             <p class="modal-note">
-              На общих фото отмечено самое похожее лицо. Нажмите на другое, чтобы изменить выбор.
+              {{ t('На общих фото отмечено самое похожее лицо. Нажмите на другое, чтобы изменить выбор.') }}
             </p>
             <div v-for="group in editing.shared" :key="group.photo" class="choices">
               <img
                 :src="'/api/photos/' + group.photo + '/thumb'"
-                alt="Общий снимок"
+                :alt="t('Общий снимок')"
                 loading="lazy"
               />
               <button
                 v-for="(face, index) in group.faces"
                 :key="face"
                 type="button"
-                :aria-label="'Выбрать лицо ' + (index + 1)"
+                :aria-label="t('Выбрать лицо ') + (index + 1)"
                 :aria-pressed="(editing.keep[group.photo] ?? group.keep) === face"
                 :disabled="busy"
                 @click="editing.keep[group.photo] = face"
@@ -248,7 +249,7 @@ function save() {
             error = '';
           "
         >
-          Отмена
+          {{ t('Отмена') }}
         </button>
         <button
           class="primary-button"

@@ -1,4 +1,5 @@
 <script setup>
+import { t } from './i18n.js';
 import { computed, ref } from 'vue';
 import { ChevronDown, CircleAlert, Settings, Pause, Play } from 'lucide-vue-next';
 import { analysisProgress } from './progress.js';
@@ -54,25 +55,25 @@ defineExpose({ close: () => queue.value?.close() });
         v-if="showBar"
         :value="progress.done"
         :max="progress.total"
-        aria-label="Ход анализа"
+        :aria-label="t('Ход анализа')"
       />
       <p class="task-caption">
-        {{ progress.comparing ? 'Сравнено пар' : 'Обработано' }} {{ count(progress.done) }} из
+        {{ progress.comparing ? t('Сравнено пар') : t('Обработано') }} {{ count(progress.done) }} {{ t('из') }}
         {{ count(progress.comparing ? progress.total : stats.total) }}
       </p>
       <p v-if="progress.eta" class="task-eta">{{ progress.eta }}</p>
     </template>
     <p v-if="stats.personalPending" class="task-caption">
-      Ожидают проверки по промпту · {{ count(stats.personalPending) }}
+      {{ t('Ожидают проверки по промпту ·') }} {{ count(stats.personalPending) }}
     </p>
     <p v-if="stats.offline" class="task-warning">
-      Недоступно на компьютере · {{ count(stats.offline) }}
+      {{ t('Недоступно на компьютере ·') }} {{ count(stats.offline) }}
     </p>
     <button v-if="stats.errors" class="text-button task-warning" @click="emit('errors')">
-      <CircleAlert :size="15" /> Показать ошибки ({{ count(stats.errors) }})
+      <CircleAlert :size="15" /> {{ t('Показать ошибки (') }}{{ count(stats.errors) }})
     </button>
     <p v-if="stats.visionIssue || stats.visionErrors" class="task-warning">
-      {{ stats.visionIssue || 'Ошибки сравнения · ' + stats.visionErrors }}
+      {{ stats.visionIssue || t('Ошибки сравнения · ') + stats.visionErrors }}
     </p>
     <p v-if="stats.issue" class="task-warning"><CircleAlert :size="16" />{{ stats.issue }}</p>
     <div v-if="canPause || stats.issue || stats.review" class="task-actions">
@@ -82,13 +83,13 @@ defineExpose({ close: () => queue.value?.close() });
         @click="emit('control', stats.paused ? 'resume' : 'pause')"
       >
         <component :is="stats.paused ? Play : Pause" :size="15" />
-        {{ stats.paused ? 'Продолжить' : 'Пауза' }}
+        {{ stats.paused ? t('Продолжить') : t('Пауза') }}
       </button>
       <button v-if="stats.issue && stats.desktop" class="subtle-button" @click="emit('model')">
-        <Settings :size="15" /> Настройки ИИ
+        <Settings :size="15" /> {{ t('Настройки ИИ') }}
       </button>
       <button v-else-if="stats.review" class="subtle-button" @click="emit('review')">
-        На разбор ({{ count(stats.review) }})
+        {{ t('На разбор (') }}{{ count(stats.review) }})
       </button>
     </div>
   </HeaderMenu>

@@ -4,9 +4,9 @@ import { hasReadout } from './instruments.js';
 // Backfill existing observations locally. Keep the first topic as the card label.
 const previousNames = { family: 'together', friends: 'together', pets: 'animals', work: 'tech' };
 const animal =
-  /(?:^|[^а-яё])(?:дельфин|кит[ауыое]?(?![а-яё])|морск\S+ (?:котик|лев|льв|свинк)|тюлен|карп[аыуое]?(?![а-яё])|рыб(?:к|ок|а|ы|у|ой|ами)|черепах|акул|кои(?![а-яё])|кошк|котён|котен|котят|кот(?:а|ом|у|ы|ов|ик\S*)?(?![а-яё])|собак|щен|пёс|песик|птиц|попуга|голуб[ьяеи]|утк|уток|лебед|аист|чаек|чайк|орёл|лошад|кон[ьяею]|олен|коров|енот|белк|обезьян|медвед|кролик|хомяк|животн|насеком|бабочк|ящериц|зме[яию]|пингвин)/iu;
+  /(?:^|[^а-яё])(?:дельфин|кит[ауыое]?(?![а-яё])|морск\S+ (?:котик|лев|льв|свинк)|тюлен|карп[аыуое]?(?![а-яё])|рыб(?:к|ок|а|ы|у|ой|ами)|черепах|акул|кои(?![а-яё])|кошк|котён|котен|котят|кот(?:а|ом|у|ы|ов|ик\S*)?(?![а-яё])|собак|щен|пёс|песик|птиц|попуга|голуб[ьяеи]|утк|уток|лебед|аист|чаек|чайк|орёл|лошад|кон[ьяею]|олен|коров|енот|белк|обезьян|медвед|кролик|хомяк|животн|насеком|бабочк|ящериц|зме[яию]|пингвин)|\b(?:dolphins?|whales?|seals?|fish|koi|turtles?|sharks?|cats?|kittens?|dogs?|pupp(?:y|ies)|birds?|ducks?|swans?|parrots?|pigeons?|eagles?|horses?|deer|cows?|squirrels?|monkeys?|bears?|rabbits?|hamsters?|animals?|insects?|butterfl(?:y|ies)|lizards?|snakes?|penguins?)\b/iu;
 const imitation =
-  /игруш|стату[яиэ]|скульптур|памятник|резинов|плюшев|рисун(?:ок|к)|логотип|фигурк|чучел|изображени(?:ем|[ея]) |принт|в виде |мультфильм|мем\s|мемн|скелет|муми[яиюе]|реконструкци[яиюе] .*динозавр/iu;
+  /игруш|стату[яиэ]|скульптур|памятник|резинов|плюшев|рисун(?:ок|к)|логотип|фигурк|чучел|изображени(?:ем|[ея]) |принт|в виде |мультфильм|мем\s|мемн|скелет|муми[яиюе]|реконструкци[яиюе] .*динозавр|\b(?:toys?|stuffed|statues?|sculptures?|rubber|plush|drawing|logo|figurines?|print|cartoon|meme|skeleton|taxidermy)\b/iu;
 
 // A toy beside an animal and a toy shaped like one require different verdicts.
 // Only independent visual confirmation can override the imitation filter.
@@ -15,32 +15,32 @@ export function animalBesideProp(label) {
   return Boolean(prop && animal.test(label.slice(0, prop.index)));
 }
 const party =
-  /(?:день|дн[яею]|дн[её]м) рождения|юбилей|свадьб|свадеб|именин|новогодн|новый год|выпускн|праздн|торжеств|воздушн\S* шар|со свеч|фейерверк|салют/iu;
+  /(?:день|дн[яею]|дн[её]м) рождения|юбилей|свадьб|свадеб|именин|новогодн|новый год|выпускн|праздн|торжеств|воздушн\S* шар|со свеч|фейерверк|салют|\b(?:birthday|anniversary|wedding|new year|christmas|graduation|celebration|party|balloons?|fireworks)\b/iu;
 // A possible occasion is a reason to inspect a posed portrait, never
 // proof by itself. In particular, a stage may just be a performance.
 const eventSetting =
-  /мероприяти|фотозон|выпуск|баннер|вечеринк|диплом|декор[а-яё]* арк|арк[а-яё]* с цвет|украшенн[а-яё]* [её]лк|шапк[а-яё]* сант/iu;
+  /мероприяти|фотозон|выпуск|баннер|вечеринк|диплом|декор[а-яё]* арк|арк[а-яё]* с цвет|украшенн[а-яё]* [её]лк|шапк[а-яё]* сант|\b(?:event|photo booth|banner|diploma|decorated arch|santa hat)\b/iu;
 const screen =
-  /скриншот|снимок экрана|(?:экран|дисплей|табло) тренаж[её]ра|экран[ае]? (?:ноутбука|компьютера|телефона|монитора|смартфона|телевизора)|интерфейс|(?:настройк[аи]|меню|экран|параметры) (?:bios|uefi)\b|рабочий стол windows|окно программы|результаты матча в игре/iu;
-const record = /прейскурант|меню (?:ресторана|кафе|с ценами)|меню .*цен|кассовый чек|квитанци/iu;
+  /скриншот|снимок экрана|(?:экран|дисплей|табло) тренаж[её]ра|экран[ае]? (?:ноутбука|компьютера|телефона|монитора|смартфона|телевизора)|интерфейс|(?:настройк[аи]|меню|экран|параметры) (?:bios|uefi)\b|рабочий стол windows|окно программы|результаты матча в игре|\b(?:screenshot|screen capture|computer screen|phone screen|laptop screen|user interface|windows desktop|application window)\b/iu;
+const record = /прейскурант|меню (?:ресторана|кафе|с ценами)|меню .*цен|кассовый чек|квитанци|\b(?:price list|restaurant menu|receipts?|invoices?)\b/iu;
 const landscape =
-  /(?:^|[^а-яё])(?:лес[ауе]?|лесн\S+|пруд\S*|рек(?:[аиуе]|о[йю]|ам|ами|ах)|холм(?:[аеуы]|ом|ов|ам|ами|ах|ист[а-яё]+)?|озер\S*|озёр\S*|мор[еяю]|побереж\S*|пляж\S*|гор(?:[ауы]|ой|ам|ами|ах)?|горн\S+|водопад\S*|вулкан\S*|пейзаж\S*|пол[ея]|долин\S+|скал\S*|роща|парк[аеу]?|деревь\S+|океан\S*|природ\S*|закат\S*|рассвет\S*|пальм\S*|тропическ\S+ растительност\S*|снежн\S+ склон\S*)(?![а-яё])/iu;
+  /(?:^|[^а-яё])(?:лес[ауе]?|лесн\S+|пруд\S*|рек(?:[аиуе]|о[йю]|ам|ами|ах)|холм(?:[аеуы]|ом|ов|ам|ами|ах|ист[а-яё]+)?|озер\S*|озёр\S*|мор[еяю]|побереж\S*|пляж\S*|гор(?:[ауы]|ой|ам|ами|ах)?|горн\S+|водопад\S*|вулкан\S*|пейзаж\S*|пол[ея]|долин\S+|скал\S*|роща|парк[аеу]?|деревь\S+|океан\S*|природ\S*|закат\S*|рассвет\S*|пальм\S*|тропическ\S+ растительност\S*|снежн\S+ склон\S*)(?![а-яё])|\b(?:forests?|ponds?|rivers?|hills?|lakes?|seas?|coast(?:line)?|beach|mountains?|waterfalls?|volcano|landscape|fields?|valleys?|cliffs?|parks?|trees|ocean|nature|sunset|sunrise|palm trees|meadows?)\b/iu;
 const interior =
-  /(?:^|\s)(?:в (?:комнате|квартире|офисе|спальне|ванной|помещении|гостиной|коридоре)|на кухне|за (?:рабочим столом|компьютером)|интерьер\S*|на (?:диване|кровати))(?![а-яё])/iu;
+  /(?:^|\s)(?:в (?:комнате|квартире|офисе|спальне|ванной|помещении|гостиной|коридоре)|на кухне|за (?:рабочим столом|компьютером)|интерьер\S*|на (?:диване|кровати))(?![а-яё])|\b(?:indoors|in (?:a |the )?(?:room|apartment|office|bedroom|bathroom|kitchen|living room)|interior)\b/iu;
 // A room may be the subject rather than a prepositional phrase in a caption.
 const room =
-  /(?:^|\s)(?:комната|спальня|гостиная|прихожая|кухня|диван(?:а|ом|е)?|кровать|кроватями|кроватью|гостиничный номер)(?![а-яё])/iu;
+  /(?:^|\s)(?:комната|спальня|гостиная|прихожая|кухня|диван(?:а|ом|е)?|кровать|кроватями|кроватью|гостиничный номер)(?![а-яё])|\b(?:room|bedroom|kitchen|sofa|couch|bed)\b/iu;
 const personalItem =
-  /(?:^|\s)(?:рюкзак|чемодан|сумк|кошел[её]к|обув|кроссово?к|туфл|ботино?к|стельк|одежд|куртк|пальто|футболк|флаг(?:[аиу]|ом|ов)?(?![а-яё]))/iu;
+  /(?:^|\s)(?:рюкзак|чемодан|сумк|кошел[её]к|обув|кроссово?к|туфл|ботино?к|стельк|одежд|куртк|пальто|футболк|флаг(?:[аиу]|ом|ов)?(?![а-яё]))|\b(?:backpack|suitcase|bag|wallet|shoes|boots|clothes|jacket|coat|t-shirt|flag)\b/iu;
 const workplace =
-  /(?:^|\s)(?:офис(?:а|е|ом)?(?![а-яё])|офисн\S* (?:пространств|холл|комнат|помещени)|коворкинг|переговорн\S* комнат)/iu;
+  /(?:^|\s)(?:офис(?:а|е|ом)?(?![а-яё])|офисн\S* (?:пространств|холл|комнат|помещени)|коворкинг|переговорн\S* комнат)|\b(?:office|coworking|meeting room)\b/iu;
 const cityView =
-  /(?:^|[^а-яё])(?:фасад|архитектур|небоскр[её]б|здани|башн|город|улиц|площадь|панорама|вид из окна)/iu;
+  /(?:^|[^а-яё])(?:фасад|архитектур|небоскр[её]б|здани|башн|город|улиц|площадь|панорама|вид из окна)|\b(?:facade|architecture|skyscrapers?|buildings?|tower|city|street|square|skyline|cityscape)\b/iu;
 const residential =
-  /(?:^|\s)(?:у дома|возле дома|во дворе дома|на даче|(?:частн|дачн)(?:ый дом|ого дома|ом доме))(?![-а-яё])/iu;
+  /(?:^|\s)(?:у дома|возле дома|во дворе дома|на даче|(?:частн|дачн)(?:ый дом|ого дома|ом доме))(?![-а-яё])|\b(?:backyard|private house|driveway)\b/iu;
 const landmark =
-  /музе[йяеюи]|памятник|достопримечательност|историческ|дворе?ц|храм|собор|замок|замк[аеу]|крепост/iu;
-const builtScene = /(?:^|[^а-яё])(?:мост(?:а|у|ом|ы|ов|е)?|набережн[а-яё]+|жилые дома|крыши домов|авеню|проспект|аквапарк|площад[ьи]|мечеть|церков[ьи]|колокольн[а-яё]+)(?![а-яё])/iu;
+  /музе[йяеюи]|памятник|достопримечательност|историческ|дворе?ц|храм|собор|замок|замк[аеу]|крепост|\b(?:museum|monument|landmark|palace|temple|cathedral|castle|fortress|lighthouse)\b/iu;
+const builtScene = /(?:^|[^а-яё])(?:мост(?:а|у|ом|ы|ов|е)?|набережн[а-яё]+|жилые дома|крыши домов|авеню|проспект|аквапарк|площад[ьи]|мечеть|церков[ьи]|колокольн[а-яё]+)(?![а-яё])|\b(?:bridge|avenue|mosque|church|bell tower|promenade)\b/iu;
 
 export function urbanScene(label) {
   return cityView.test(label) || landmark.test(label) || builtScene.test(label);
@@ -83,35 +83,36 @@ function groupPortrait(label, paired) {
     /(?:^|\s)(?:мать|отец|мама|папа|женщина|мужчина|девушка|парень|молодой человек)(?![а-яё])/iu.test(label) &&
     /(?: и | с |держит [^.!?]*|обнимает [^.!?]*)(?:младенц[а-яё]*|младенец|малыш[а-яё]*|реб[её]н[а-яё]*)/iu.test(label)
   ) return true;
-  return /(?:двое|трое|четверо|два|двух|три|четыре) (?:друз[а-яё]+|друга|подруг[а-яё]*|людей|человек[а-яё]*|мужчин[а-яё]*|девуш[а-яё]+|лыжник[а-яё]+)|молодож[её]н|селфи пары|муж и жена|селфи с младенцем/iu.test(label);
+  return /(?:двое|трое|четверо|два|две|двух|три|четыре) (?:друз[а-яё]+|друга|подруг[а-яё]*|людей|человек[а-яё]*|мужчин[а-яё]*|девуш[а-яё]+|лыжник[а-яё]+)|молодож[её]н|селфи пары|муж и жена|селфи с младенцем/iu.test(label);
 }
 const excursion =
-  /(?:^|[^а-яё])(?:турист|поход[аеуы]?(?![а-яё])|смотров|троп[аеыу](?![а-яё])|крепост|перевал|канатн|фуникул|экскурс)/iu;
+  /(?:^|[^а-яё])(?:турист|поход[аеуы]?(?![а-яё])|смотров|троп[аеыу](?![а-яё])|крепост|перевал|канатн|фуникул|экскурс)|\b(?:tourist|hiking|trail|excursion|cable car|viewpoint)\b/iu;
 
 // A technical object on display can be the subject of a museum visit.
 export function museumExhibit(label) {
-  if (/магазин|продаж|ценник|ремонт|поломк|поврежден|неисправ|ярмарк/iu.test(label)) return false;
-  const exhibit = /выставк|экспозиц|экспонат/iu.test(label);
-  const historic = /старинн|древн|античн|археологическ/iu.test(label);
-  return (exhibit && historic) || ((exhibit || historic) && /музе[йяеюи]/iu.test(label));
+  if (/\b(?:shop|store|repair|price tag|sale)\b|магазин|продаж|ценник|ремонт|поломк|поврежден|неисправ|ярмарк/iu.test(label)) return false;
+  const exhibit = /\b(?:exhibition|exhibit|display case)\b|выставк|экспозиц|экспонат/iu.test(label);
+  const historic = /\b(?:antique|ancient|archaeological)\b|старинн|древн|античн|археологическ/iu.test(label);
+  return (exhibit && historic) || ((exhibit || historic) && /\bmuseum\b|музе[йяеюи]/iu.test(label));
 }
-const selfie = /селфи|фотографиру(?:ет|ют) себя|снима(?:ет|ют) себя в зеркале/iu;
+const selfie = /селфи|фотографиру(?:ет|ют) себя|снима(?:ет|ют) себя в зеркале|\b(?:selfie|self-portrait)\b/iu;
 const gathering =
-  /(?:^|\s)(?:пара|вдво[её]м|группа (?:друзей|людей|детей|взрослых|девушек|женщин|мужчин|парней|мальчиков|девочек|выпускников)|(?:два|три|четыре) (?:человека|мужчины|парня|мальчика|реб[её]нка)|(?:две|три|четыре) (?:девушки|женщины|девочки)|семья)(?![а-яё])/iu;
+  /(?:^|\s)(?:пара|вдво[её]м|группа (?:друзей|людей|детей|взрослых|девушек|женщин|мужчин|парней|мальчиков|девочек|выпускников)|(?:два|три|четыре) (?:человека|мужчины|парня|мальчика|реб[её]нка)|(?:две|три|четыре) (?:девушки|женщины|девочки)|семья)(?![а-яё])|\b(?:couple|family|group of (?:friends|people|children|women|men)|(?:two|three|four) (?:[a-z-]+ ){0,2}(?:friends|people|children|women|men|girls|boys|adults))\b/iu;
 // A plural subject alone could be an incidental crowd. Require evidence
 // of a shared activity, such as a group pose or a meal at the same table.
 const pluralPeople =
-  /(?:^|\s)(?:дети|мальчики|девочки|парни|девушки|женщины|мужчины|друзья|взрослые|люди)(?![а-яё])/iu;
+  /(?:^|\s)(?:дети|мальчики|девочки|парни|девушки|женщины|мужчины|друзья|взрослые|люди)(?![а-яё])|\b(?:children|boys|girls|women|men|friends|adults|people)\b/iu;
 const sharedActivity =
-  /позируют|позировали|делают селфи|обнимаются|(?:сидят|едят|ужинают|обедают|завтракают)\s[^.!?]*за (?:одним |общим |праздничным )?столом|вместе (?:едят|обедают|ужинают|завтракают)/iu;
+  /позируют|позировали|делают селфи|обнимаются|(?:сидят|едят|ужинают|обедают|завтракают)\s[^.!?]*за (?:одним |общим |праздничным )?столом|вместе (?:едят|обедают|ужинают|завтракают)|\b(?:posing|pose|taking a selfie|hugging|eating together)\b/iu;
 const subject =
-  /(?:^|\s)(?:парень|мужчина|женщина|девушка|мальчик|девочка|реб[её]нок|мама|папа|сын|дочь|молодой человек)(?![а-яё])/iu;
+  /(?:^|\s)(?:парень|мужчина|женщина|девушка|мальчик|девочка|реб[её]нок|мама|папа|сын|дочь|молодой человек)(?![а-яё])|\b(?:man|woman|boy|girl|child|mother|father|person)\b/iu;
 const companion =
-  /\s+с\s+(?:парнем|мужчиной|женщиной|девушкой|мальчиком|девочкой|реб[её]нком|младенцем|малышом|детьми|мамой|папой|сыном|дочерью|друзьями|подругой|другом|молодым человеком)(?![а-яё])/iu;
+  /\s+с\s+(?:парнем|мужчиной|женщиной|девушкой|мальчиком|девочкой|реб[её]нком|младенцем|малышом|детьми|мамой|папой|сыном|дочерью|друзьями|подругой|другом|молодым человеком)(?![а-яё])|\b(?:with (?:a |an |the )?(?:man|woman|boy|girl|baby|child|friend))\b/iu;
 
 // Require two human roles. A selfie supplies the photographer, but a
 // generic "портрет с девушкой" alone does not imply a second person.
 function together(label) {
+  if (/\b(?:man|woman|boy|girl|mother|father)\b.{0,32}\b(?:and|with|holding|hugging) (?:a |an |the )?(?:man|woman|child|baby|boy|girl)\b/iu.test(label)) return true;
   if (gathering.test(label)) return true;
   if (pluralPeople.test(label) && sharedActivity.test(label)) return true;
   // A workshop is a shared activity even when everyone works on a
@@ -135,9 +136,12 @@ function together(label) {
     !/плакат|рисунок|картин[аыуе]|фотографи[юя]|изображени[ея]|принт/iu.test(before)
   );
 }
-const performance = /концерт|лазерн\S+ шоу|на сцене|сцена с /iu;
+const performance = /концерт|лазерн\S+ шоу|на сцене|сцена с |\b(?:concert|on stage|stage lights|laser show)\b/iu;
 // An empty stage, concert ticket or photo zone is not a live performance.
 function livePerformance(label) {
+  if (/\b(?:tickets?|poster|broadcast|on TV|on screen|empty stage)\b/iu.test(label)) return false;
+  if (/\b(?:concert|live music)\b/iu.test(label) ||
+      (/\bstage\b/iu.test(label) && /\b(?:band|singer|perform\w*|musicians?)\b/iu.test(label))) return true;
   if (/билет|афиш|плакат|реклам|трансляци|по телевизору|на экране|пустая сцена/iu.test(label))
     return false;
   return (
@@ -152,16 +156,16 @@ function livePerformance(label) {
 }
 // An event held outside does not imply natural scenery.
 const playArea =
-  /(?:^|\s)(?:(?:батутн|вер[её]вочн|игров)[а-яё]+ (?:парк|центр)[аеу]?|(?:игровой|детской) площадке)(?![а-яё])/giu;
+  /(?:^|\s)(?:(?:батутн|вер[её]вочн|игров)[а-яё]+ (?:парк|центр)[аеу]?|(?:игровой|детской) площадке)(?![а-яё])|\b(?:playground|trampoline park|play area)\b/giu;
 const amusementVenue =
-  /(?:^|\s)(?:(?:парк|центр)[аеу]? (?:развлечений|аттракционов)|развлекательн[а-яё]+ (?:парк|центр)[аеу]?)(?![а-яё])/giu;
+  /(?:^|\s)(?:(?:парк|центр)[аеу]? (?:развлечений|аттракционов)|развлекательн[а-яё]+ (?:парк|центр)[аеу]?)(?![а-яё])|\b(?:amusement park|theme park)\b/giu;
 const venue =
-  /автодром|гоночн\S+ (?:трек|трасс)|гонк\S* на (?:треке|трассе)|(?:ледов\S+|спортивн\S+) арен|на (?:открытом )?катке|стадион|аттракцион|на батуте|в спортивном зале|мероприяти\S* на (?:открытой )?площадке/iu;
+  /автодром|гоночн\S+ (?:трек|трасс)|гонк\S* на (?:треке|трассе)|(?:ледов\S+|спортивн\S+) арен|на (?:открытом )?катке|стадион|аттракцион|на батуте|в спортивном зале|мероприяти\S* на (?:открытой )?площадке|\b(?:stadium|arena|race track|skating rink|gym)\b/iu;
 
 // Only shortlist ambiguous captions. An unmentioned second person can
 // still be clearly visible and must be checked against the image.
 const humanRole =
-  /(?:^|\s)(?:младен[а-яё]*|реб[её]н[а-яё]*|малыш[а-яё]*|мальчик[а-яё]*|девочк[а-яё]*|мужчин[а-яё]*|женщин[а-яё]*|парень|парня|парнем|девушк[а-яё]*|взросл[а-яё]*|человек[а-яё]*|мать|отец|мам[а-яё]*|пап[а-яё]*)(?![а-яё])/giu;
+  /(?:^|\s)(?:младен[а-яё]*|реб[её]н[а-яё]*|малыш[а-яё]*|мальчик[а-яё]*|девочк[а-яё]*|мужчин[а-яё]*|женщин[а-яё]*|парень|парня|парнем|девушк[а-яё]*|взросл[а-яё]*|человек[а-яё]*|мать|отец|мам[а-яё]*|пап[а-яё]*)(?![а-яё])|\b(?:baby|infant|child|toddler|boy|girl|man|woman|adult|person|mother|father|mom|dad)\b/giu;
 
 export function mentionsOnePerson(label) {
   return (
@@ -181,9 +185,9 @@ export function mentionsPeople(label) {
 export function parkedVehicleCandidate(label) {
   // Model names often replace the noun in captions. A singular parking
   // verb is enough to request the same visual check, never to assign a tag.
-  if (/музе[йяеюи]|экспонат|игруш|макет|парковке стоят|стоят на парковке/iu.test(label))
+  if (/\b(?:museum|exhibit|toy|model car|parked cars)\b|музе[йяеюи]|экспонат|игруш|макет|парковке стоят|стоят на парковке/iu.test(label))
     return false;
-  if (/(?:^|\s)(?:припаркован[ао]?|стоит на (?:парковке|стоянке))(?![а-яё])/iu.test(label))
+  if (/\bparked\b|(?:^|\s)(?:припаркован[ао]?|стоит на (?:парковке|стоянке))(?![а-яё])/iu.test(label))
     return true;
   return (
     /(?:^|\s)(?:автомобиль|машина|пикап|джип|внедорожник|седан|кроссовер|грузовик|легковушка|микроавтобус|фургон|кабриолет|спорткар|лимузин)(?![а-яё])/iu.test(
@@ -240,13 +244,13 @@ export function topicsFor(category, label = '', extra = [], pose, checks = {}) {
 // Keep an independent mention ("кошка у пакета корма для кошек") intact.
 export function animalProductOnly(label) {
   const rest = label.replace(
-    /(?:^|\s)(?:для|от|против)\s+(?:домашних\s+)?(?:насеком|комар|животн|кошк|кошек|котят|котов|собак|щенк|птиц|рыб)[а-яё]*/giu,
+    /\b(?:dog|cat|pet|bird|fish) (?:food|supplies|treats)|\bfor (?:cats|dogs|pets|birds)\b|(?:^|\s)(?:для|от|против)\s+(?:домашних\s+)?(?:насеком|комар|животн|кошк|кошек|котят|котов|собак|щенк|птиц|рыб)[а-яё]*/giu,
     ' ',
   );
   return rest !== label && !animal.test(rest);
 }
 
-export const heldSubject = /(?:в руке|в руках|на ладони|на руках) человека(?![а-яё])/iu;
+export const heldSubject = /(?:в руке|в руках|на ладони|на руках) человека(?![а-яё])|\b(?:in (?:a |the )?person.s hand)\b/iu;
 
 // An unknown species is not evidence of an empty scene. Only revisit a
 // rejected primary subject, never an incidental tag or a product check.
@@ -329,7 +333,7 @@ function inferTopics(category, label, extra, pose, checks) {
   let main = previousNames[category] ?? category;
   const tags = new Set(extra.filter((key) => Object.hasOwn(categories, key) && key !== 'everyday'));
   // A toy family or a face on a product isn't a group of people.
-  const toy = /игрушечн|игрушк|плюшев/iu.test(label) &&
+  const toy = /\b(?:toy|stuffed|plush)\b|игрушечн|игрушк|плюшев/iu.test(label) &&
     !label.match(humanRole) && !pluralPeople.test(label) &&
     !/(?:группа|компания) (?:людей|друзей|детей|взрослых)|семья с (?:детьми|реб[её]нком)/iu.test(label);
   if (toy) {
@@ -364,7 +368,7 @@ function inferTopics(category, label, extra, pose, checks) {
     const wildlife =
       animal.test(label) &&
       !imitation.test(label) &&
-      !/игр[аыеу]|интерфейс|мультфильм/iu.test(label);
+      !/\b(?:game|interface|cartoon)\b|игр[аыеу]|интерфейс|мультфильм/iu.test(label);
     return wildlife ? ['screens', 'animals'] : ['screens'];
   }
   if (main === 'documents' || record.test(label)) return ['documents'];
@@ -411,7 +415,7 @@ function inferTopics(category, label, extra, pose, checks) {
     )
       main = 'everyday';
   }
-  if (/пруд|дельфин|бассейн/iu.test(label) && !/дворец|храм|город|здани/iu.test(label))
+  if (/\b(?:pond|dolphin|pool)\b|пруд|дельфин|бассейн/iu.test(label) && !/дворец|храм|город|здани/iu.test(label))
     tags.delete('travel');
   // A routine setting can otherwise promote a weak secondary travel tag
   // to the primary category when an unsupported landscape tag is removed.
@@ -444,7 +448,7 @@ function inferTopics(category, label, extra, pose, checks) {
   if (
     posedWithGear ||
     selfie.test(label) ||
-    /портрет|позиру(?:ет|ют) (?:перед камерой|для фото)/iu.test(label) ||
+    /\bportrait\b|портрет|позиру(?:ет|ют) (?:перед камерой|для фото)/iu.test(label) ||
     (pose &&
       pose !== 'not_posed' &&
       (posedAtExhibit || posedPerson || !['tech', 'food', 'animals'].includes(main)))
@@ -467,7 +471,7 @@ function inferTopics(category, label, extra, pose, checks) {
     main === 'celebrations' &&
     checks.occasion !== 'celebration' &&
     !party.test(label) &&
-    (live || /шоу|бассейн|концерт|сцене/iu.test(label))
+    (live || /\b(?:show|pool|stage|concert)\b|шоу|бассейн|концерт|сцене/iu.test(label))
   )
     main = 'everyday';
   if (imitation.test(label) && !(animalBesideProp(label) && checks.animals && checks.animals !== 'none')) {
@@ -476,7 +480,7 @@ function inferTopics(category, label, extra, pose, checks) {
   } else if (main === 'animals' || tags.has('animals') || (main !== 'food' && animal.test(label))) {
     if (main === 'outdoors' || (main === 'travel' && !/дельфин|бассейн/iu.test(label)))
       tags.add(main);
-    if (main === 'animals' || /дельфин|морск\S+ котик|тюлен/iu.test(label) || main === 'everyday')
+    if (main === 'animals' || /\b(?:dolphin|seal)\b|дельфин|морск\S+ котик|тюлен/iu.test(label) || main === 'everyday')
       main = 'animals';
     tags.add('animals');
   }

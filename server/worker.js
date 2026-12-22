@@ -45,8 +45,9 @@ db.exec(`UPDATE photos SET media_state='pending',analysis_state='pending',facts=
   score=NULL,suggested=0,analysis_model=NULL WHERE kind='video' AND media_state='ready' AND codec IS NULL`);
 let photoModel = workerData.photoModel;
 upgradeObservations(db);
-let modelService = ollama(ollamaUrl);
-const geographicLookup = loadGeography(geography).catch(() => null);
+const language = () => getSetting(db, 'language', 'ru');
+let modelService = ollama(ollamaUrl, language);
+const geographicLookup = loadGeography(geography, language).catch(() => null);
 const watchers = new Map();
 let currentScan;
 let scanAgain;
@@ -593,9 +594,10 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
         `SELECT label,category,analysis_model,private,score,suggested,facts
       FROM photos WHERE digest=? AND kind=? AND analysis_state='ready' AND analysis_model=?
       AND present=1 AND manual_private IS NULL AND manual_category IS NULL
+      AND coalesce(json_extract(facts,'$.language'),'ru')=?
       AND json_type(facts,'$.selection') IS NOT NULL LIMIT 1`,
       )
-      .get(photo.digest, photo.kind, name);
+      .get(photo.digest, photo.kind, name, language());
     if (exact) return exact;
   }
   // On replay, a failed optional check must not invalidate a ready clip.
@@ -809,7 +811,7 @@ parentPort.on('message', ({ type, removed = [], photoModel: model, ollamaUrl: ho
   }
   if (type === 'profile') {
     controller?.abort();
-    modelService = ollama(host);
+    modelService = ollama(host, language);
     photoModel = model;
     costs.video.length = costs.photo.length = 0;
     waitUntil = 0;

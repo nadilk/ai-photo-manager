@@ -120,7 +120,7 @@ function personalScene(row, facts) {
   return (
     [row.category, ...(facts.extraTopics ?? [])].some((topic) =>
       ['portraits', 'together', 'celebrations', 'concerts', 'animals'].includes(topic),
-    ) || /реб[её]н|дети|младен|малыш|друзь|семь[яёй]|люди за столом/iu.test(row.label)
+    ) || /\b(?:child|children|baby|toddler|friends|family)\b|реб[её]н|дети|младен|малыш|друзь|семь[яёй]|люди за столом/iu.test(row.label)
   );
 }
 

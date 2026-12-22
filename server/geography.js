@@ -3,6 +3,7 @@ import path from 'node:path';
 import { unzipSync, strFromU8 } from 'fflate';
 import pointInPolygon from '@turf/boolean-point-in-polygon';
 
+const countriesEn = new Intl.DisplayNames('en', { type: 'region' });
 const countriesRu = new Intl.DisplayNames('ru', { type: 'region' });
 const radians = Math.PI / 180;
 
@@ -15,7 +16,7 @@ export function distance(lat, lon, otherLat, otherLon) {
   return 12742 * Math.asin(Math.sqrt(Math.min(1, angle)));
 }
 
-export async function loadGeography(directory) {
+export async function loadGeography(directory, language = () => 'ru') {
   const [boundaries, archive] = await Promise.all([
     readFile(path.join(directory, 'countries.geojson'), 'utf8'),
     readFile(path.join(directory, 'cities1000.zip')),
@@ -29,6 +30,7 @@ export async function loadGeography(directory) {
       if (fields[7] === 'PPLX') return [];
       return [
         {
+          english: fields[2] || fields[1],
           name:
             fields[3].split(',').find((alias) => /^[А-ЯЁ][А-ЯЁа-яё .-]+$/.test(alias)) || fields[1],
           lat: Number(fields[4]),
@@ -61,6 +63,10 @@ export async function loadGeography(directory) {
       }
     }
     const region = /^[A-Z]{2}$/.test(code) ? code : closest?.code;
-    return { country: region ? countriesRu.of(region) : null, city: closest?.name ?? null };
+    const en = language() === 'en';
+    return {
+      country: region ? (en ? countriesEn : countriesRu).of(region) : null,
+      city: (en ? closest?.english : closest?.name) ?? null,
+    };
   };
 }

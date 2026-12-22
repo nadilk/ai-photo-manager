@@ -74,9 +74,9 @@ export async function videoGroup(images, detect, signal, target = 'together') {
 // A visor can obscure the face detector. Ask about the subject only when the
 // caption describes someone wearing the equipment, not the item on its own.
 const wornEquipment =
-  /(?:^|\s)в (?:[а-яё-]+ ){0,2}(?:шлеме|каске|маске|забрале|респираторе|очках)(?![а-яё])/iu;
+  /(?:^|\s)в (?:[а-яё-]+ ){0,2}(?:шлеме|каске|маске|забрале|респираторе|очках)(?![а-яё])|\b(?:helmet|mask|visor|respirator|goggles)\b/iu;
 const athlete =
-  /(?:^|\s)(?:спортсмен|хоккеист|футболист|лыжник|сноубордист|велосипедист|вратарь|гонщик|бокс[её]р)(?:ка)?(?![а-яё])/iu;
+  /(?:^|\s)(?:спортсмен|хоккеист|футболист|лыжник|сноубордист|велосипедист|вратарь|гонщик|бокс[её]р)(?:ка)?(?![а-яё])|\b(?:athlete|skier|snowboarder|cyclist|goalkeeper|racer|boxer)\b/iu;
 
 // A back view and a pose looking over a shoulder can have the same caption.
 // Check a visible, prominent face before asking for a second opinion.
@@ -85,7 +85,7 @@ export function standingFace([face, second]) {
 }
 
 const paving =
-  /брусчатк|мостов(?:ая|ой|ую)|асфальт|(?:тротуарн|каменн)[а-яё]+ (?:плит|доро|троп)|(?:мощ[её]н|вымощен)[а-яё]* (?:площад|доро|улиц)|дорожн[а-яё]+ покрыти/iu;
+  /брусчатк|мостов(?:ая|ой|ую)|асфальт|(?:тротуарн|каменн)[а-яё]+ (?:плит|доро|троп)|(?:мощ[её]н|вымощен)[а-яё]* (?:площад|доро|улиц)|дорожн[а-яё]+ покрыти|\b(?:pavement|cobblestones|asphalt|stone tiles)\b/iu;
 
 // Always start with the model's own tags. Re-running the rules on already
 // filtered tags would lose evidence and could make a past rejection permanent.
@@ -116,7 +116,7 @@ function observation(row, facts) {
   // shortlists candidates. Require visible layout or phone controls.
   if (isPublic && row.kind === 'photo' && !facts.topicChecks?.mobile &&
       !['screens', 'documents'].includes(topics[0]) &&
-      /игруш|упаковк|с изображением|с надписью/iu.test(row.label) &&
+      /\b(?:toy|packaging|printed|inscription)\b|игруш|упаковк|с изображением|с надписью/iu.test(row.label) &&
       row.width > 0 && row.width <= 1080 && row.height >= row.width * 1.7)
     pending.unshift('mobile');
   if (
@@ -127,7 +127,7 @@ function observation(row, facts) {
   ) {
     // A physical card may just be underneath the actual subject.
     const greeting =
-      /^(?:поздравительная открытка|открытка с (?:надписью|поздравлени)|поздравление с |с (?:рождением |дн[её]м |новым годом|праздником))| на фоне текста(?![а-яё])/iu.test(
+      /^(?:a )?(?:greeting card|birthday card|invitation)|^(?:поздравительная открытка|открытка с (?:надписью|поздравлени)|поздравление с |с (?:рождением |дн[её]м |новым годом|праздником))| на фоне текста(?![а-яё])/iu.test(
         row.label,
       );
     const group = topics.includes('together') && row.width > 0 && row.width <= 1080;
@@ -172,9 +172,9 @@ function observation(row, facts) {
     if (
       topics.includes('travel') &&
       !facts.topicChecks?.painting &&
-      /^портрет /iu.test(row.label) &&
+      /^(?:a )?portrait |^портрет /iu.test(row.label) &&
       ((row.width > 0 && Math.max(row.width, row.height) <= 1600) ||
-        /нимб|историческ|в раме|полотно|живопис|в музее/iu.test(row.label))
+        /\b(?:halo|historical|frame|canvas|painting|museum)\b|нимб|историческ|в раме|полотно|живопис|в музее/iu.test(row.label))
     )
       pending.unshift('painting');
     if (
@@ -196,7 +196,7 @@ function observation(row, facts) {
     facts.issues?.includes('framing') &&
     facts.scores?.composition <= 5 &&
     (!facts.selection || facts.selection.purpose === 'memory') &&
-    /логотип|маркировк|этикетк|наклейк|фурнитур|креплени/iu.test(row.label)
+    /\b(?:logo|markings?|label|sticker|fastener)\b|логотип|маркировк|этикетк|наклейк|фурнитур|креплени/iu.test(row.label)
   )
     pending.push('productDetail');
   if (
@@ -206,7 +206,7 @@ function observation(row, facts) {
     topics[0] === 'tech' &&
     !facts.topicChecks?.equipmentPortrait &&
     (wornEquipment.test(row.label) || (pose === 'clear' && athlete.test(row.label))) &&
-    !/игруш|мультяш|рисунк|изображени|манекен/iu.test(row.label)
+    !/\b(?:toy|cartoon|drawing|mannequin)\b|игруш|мультяш|рисунк|изображени|манекен/iu.test(row.label)
   )
     pending.push('equipmentPortrait');
   if (
@@ -219,7 +219,7 @@ function observation(row, facts) {
     facts.scores?.composition >= 6 &&
     !facts.issues?.length &&
     mentionsOnePerson(row.label) &&
-    /(?:^|\s)(?:стоит|позирует)(?![а-яё])/iu.test(row.label)
+    /\b(?:stands?|standing|posing)\b|(?:^|\s)(?:стоит|позирует)(?![а-яё])/iu.test(row.label)
   )
     pending.push('standingPortrait');
   if (
@@ -239,7 +239,7 @@ function observation(row, facts) {
     !facts.topicChecks?.screenPortrait &&
     !pending.includes('medium') &&
     ([primary, ...extras].includes('portraits') ||
-      /смотрит на экран|у экрана|(?:перед|на фоне) (?:экран|монитор|телевизор)/iu.test(row.label))
+      /\b(?:looking at|in front of) (?:a |the )?(?:screen|monitor|tv)\b|смотрит на экран|у экрана|(?:перед|на фоне) (?:экран|монитор|телевизор)/iu.test(row.label))
   )
     pending.push('screenPortrait');
   // A phone browser may display a useful document. Preserve both the content
@@ -272,7 +272,7 @@ function observation(row, facts) {
     ![primary, ...extras].includes('screens') &&
     !facts.topicChecks?.medium &&
     !facts.topicChecks?.desktop &&
-    /^(?:скриншот|снимок экрана)/iu.test(row.label)
+    /^(?:a )?screenshot|^(?:скриншот|снимок экрана)/iu.test(row.label)
   )
     pending.push('medium');
   if (
@@ -305,7 +305,7 @@ function observation(row, facts) {
     row.kind === 'video' &&
     topics[0] === 'everyday' &&
     !facts.topicChecks?.park &&
-    /(?:детской|игровой) площадке|на скамейке|на лавочке/iu.test(row.label)
+    /\b(?:playground|bench)\b|(?:детской|игровой) площадке|на скамейке|на лавочке/iu.test(row.label)
   )
     pending.push('park');
   if (
@@ -353,7 +353,7 @@ function observation(row, facts) {
     topics[0] === 'together' &&
     !topics.includes('portraits') &&
     !facts.topicChecks?.groupPose &&
-    /(?:^|\s)(?:сидят|стоят)(?![а-яё])/iu.test(row.label)
+    /\b(?:sitting|standing)\b|(?:^|\s)(?:сидят|стоят)(?![а-яё])/iu.test(row.label)
   )
     pending.push('groupPose');
   if (
@@ -476,6 +476,7 @@ export async function refineTopics(row, check) {
   delete facts.pendingTopics;
   facts.observedTopics = [primary, ...extras];
   let label = row.label;
+  const english = facts.language === 'en';
   if (facts.topicChecks.medium?.scene === 'physical') {
     facts.observedLabel ??= label;
     label = facts.topicChecks.medium.caption;
@@ -484,19 +485,21 @@ export async function refineTopics(row, check) {
   facts.extraTopics = other;
   if (facts.topicChecks.food === 'cleaning') {
     facts.observedLabel ??= label;
-    label = 'Средство для уборки или мытья посуды';
+    label = english ? 'Cleaning product or dish soap' : 'Средство для уборки или мытья посуды';
   }
   const result = { ...row, label, category };
   const medium = Object.keys(mediaLabels).find((key) => facts.topicChecks[key] === key);
   if (medium) {
     facts.observedLabel ??= label;
-    result.label = mediaLabels[medium];
+    result.label = english
+      ? { editor: 'Photo editor screenshot', article: 'Article with a photo', painting: 'Framed portrait' }[medium]
+      : mediaLabels[medium];
   } else if (facts.topicChecks.mobile === 'mobile' && primary !== 'documents') {
     facts.observedLabel ??= label;
-    result.label = 'Снимок экрана телефона';
+    result.label = english ? 'Phone screenshot' : 'Снимок экрана телефона';
   } else if (facts.topicChecks.textCard === 'card') {
     facts.observedLabel ??= label;
-    result.label = 'Иллюстрация с текстом';
+    result.label = english ? 'Illustration with text' : 'Иллюстрация с текстом';
   }
   reviewScreenPortrait(result, facts);
   // A printed or overlaid animal face must not keep a motion exemption

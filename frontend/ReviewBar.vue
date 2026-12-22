@@ -1,4 +1,5 @@
 <script setup>
+import { t, locale } from './i18n.js';
 import { ref, shallowRef, computed, onMounted, onBeforeUnmount } from 'vue';
 import { Check, ListMinus, Trash2, Undo2, CheckSquare, X } from 'lucide-vue-next';
 import { reviewRequest } from './review.js';
@@ -80,17 +81,17 @@ async function send(action) {
         : await reviewRequest(privateView.value, action, list, filter);
     pending.value = null;
     const message = {
-      recycle: 'В корзине',
-      discard: 'Добавлено в список на удаление',
-      keep: 'Оставлено',
-      restore: 'Возвращено',
+      recycle: t('В корзине'),
+      discard: t('Добавлено в список на удаление'),
+      keep: t('Оставлено'),
+      restore: t('Возвращено'),
     }[action];
     const failed = new Set(result.failedIds);
     if (failed.size)
       error.value =
-        'Остались в списке на удаление · ' +
+        t('Остались в списке на удаление · ') +
         [...failed].length +
-        '. Проверьте доступность файлов и сохранённых копий.';
+        t('. Проверьте доступность файлов и сохранённых копий.');
     const removed =
       series.value && action === 'keep'
         ? []
@@ -103,15 +104,15 @@ async function send(action) {
       message +
         ' · ' +
         result.changed +
-        (failed.size ? ' · Не удалось переместить ' + failed.size : '') +
-        (result.stopped ? ' · Не обработано ' + result.stopped : ''),
+        (failed.size ? t(' · Не удалось переместить ') + failed.size : '') +
+        (result.stopped ? t(' · Не обработано ') + result.stopped : ''),
       removed,
       result,
     );
   } catch (e) {
     if (action === 'recycle') {
       pending.value = null;
-      emit('complete', e.message + ' Проверьте оставшиеся файлы.', [], {});
+      emit('complete', e.message + t(' Проверьте оставшиеся файлы.'), [], {});
     } else error.value = e.message;
   } finally {
     saving.value = false;
@@ -124,14 +125,14 @@ async function send(action) {
       <button
         class="subtle-button cancel-selection"
         :disabled="busy"
-        aria-label="Снять выбор"
-        title="Снять выбор (Esc)"
+        :aria-label="t('Снять выбор')"
+        :title="t('Снять выбор (Esc)')"
         @click="emit('selection', [])"
       >
         <X :size="16" />
       </button>
       <strong role="status"
-        >Выбрано {{ chosen.length.toLocaleString('ru') }} · {{ bytes(chosen) }}</strong
+        >{{ t('Выбрано') }} {{ chosen.length.toLocaleString(locale) }} · {{ bytes(chosen) }}</strong
       >
     </template>
     <button
@@ -140,24 +141,24 @@ async function send(action) {
       :disabled="busy"
       :title="
         series
-          ? 'Кроме лучших кадров, избранного и оставленных'
-          : 'Все файлы по текущим фильтрам, включая ещё не загруженные (Ctrl+A)'
+          ? t('Кроме лучших кадров, избранного и оставленных')
+          : t('Все файлы по текущим фильтрам, включая ещё не загруженные (Ctrl+A)')
       "
       @click="emit('select-all')"
     >
       <CheckSquare :size="15" />
       {{
         selecting
-          ? 'Выбираем…'
+          ? t('Выбираем…')
           : series
-            ? 'Выбрать остальные'
-            : 'Выбрать все · ' + total.toLocaleString('ru')
+            ? t('Выбрать остальные')
+            : t('Выбрать все · ') + total.toLocaleString(locale)
       }}
     </button>
     <template v-if="chosen.length">
       <button class="subtle-button" :disabled="busy" @click="send(discarded ? 'restore' : 'keep')">
         <component :is="discarded ? Undo2 : Check" :size="15" />{{
-          discarded ? 'Вернуть' : 'Оставить'
+          discarded ? t('Вернуть') : t('Оставить')
         }}
       </button>
       <button
@@ -166,7 +167,7 @@ async function send(action) {
         @click="discarded ? ((previewPage = 0), (pending = chosen)) : send('discard')"
       >
         <component :is="discarded ? Trash2 : ListMinus" :size="15" />{{
-          discarded ? 'В корзину…' : 'На удаление'
+          discarded ? t('В корзину…') : t('На удаление')
         }}
       </button>
     </template>
@@ -174,30 +175,29 @@ async function send(action) {
   <p v-if="error && !pending" role="alert" class="error-box">{{ error }}</p>
   <Modal
     v-if="pending"
-    :title="saving ? 'Перенос в корзину Windows' : 'Переместить оригиналы в корзину Windows?'"
+    :title="saving ? t('Перенос в корзину Windows') : t('Переместить оригиналы в корзину Windows?')"
     :busy="busy"
     @close="!busy && (pending = null)"
   >
     <div class="modal-body">
       <p>{{ fileCount(pending.length) }} · {{ bytes(pending) }}</p>
       <p class="modal-note">
-        Файлы исчезнут из исходных папок. Если они в OneDrive, удаление синхронизируется на других
-        устройствах.
+        {{ t('Файлы исчезнут из исходных папок. Если они в OneDrive, удаление синхронизируется на других устройствах.') }}
       </p>
-      <p v-if="stopping && saving" class="modal-note">Остановимся после текущей группы файлов.</p>
+      <p v-if="stopping && saving" class="modal-note">{{ t('Остановимся после текущей группы файлов.') }}</p>
       <div v-if="saving" role="status" class="recycle-progress">
-        <progress :value="processed" :max="pending.length" aria-label="Обработано файлов" />
-        <span>{{ processed.toLocaleString('ru') }} из {{ pending.length.toLocaleString('ru') }}</span>
+        <progress :value="processed" :max="pending.length" :aria-label="t('Обработано файлов')" />
+        <span>{{ processed.toLocaleString(locale) }} {{ t('из') }} {{ pending.length.toLocaleString(locale) }}</span>
       </div>
       <div v-else-if="pending.length > previewSize" class="confirm-pages">
-        <button class="subtle-button" :disabled="!previewPage" @click="previewPage--">Назад</button>
-        <span aria-live="polite">{{ previewPage * previewSize + 1 }}–{{ previewPage * previewSize + preview.length }} из {{ pending.length }}</span>
+        <button class="subtle-button" :disabled="!previewPage" @click="previewPage--">{{ t('Назад') }}</button>
+        <span aria-live="polite">{{ previewPage * previewSize + 1 }}–{{ previewPage * previewSize + preview.length }} {{ t('из') }} {{ pending.length }}</span>
         <button
           class="subtle-button"
           :disabled="(previewPage + 1) * previewSize >= pending.length"
           @click="previewPage++"
         >
-          Дальше
+          {{ t('Дальше') }}
         </button>
       </div>
       <div v-if="!saving" :key="previewPage" class="confirm-grid">
@@ -207,12 +207,12 @@ async function send(action) {
     </div>
     <footer class="modal-footer">
       <button v-if="saving" class="subtle-button" :disabled="stopping" @click="stopping = true">
-        {{ stopping ? 'Останавливаем…' : 'Остановить' }}
+        {{ stopping ? t('Останавливаем…') : t('Остановить') }}
       </button>
-      <button v-else class="subtle-button" @click="pending = null">Отмена</button>
+      <button v-else class="subtle-button" @click="pending = null">{{ t('Отмена') }}</button>
       <button v-if="!saving" class="primary-button" :disabled="busy" @click="send('recycle')">
         {{
-          'Переместить в корзину' + (pending.length > 1 ? ' · ' + pending.length : '')
+          t('Переместить в корзину') + (pending.length > 1 ? ' · ' + pending.length : '')
         }}
       </button>
     </footer>

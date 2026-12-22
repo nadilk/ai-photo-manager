@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { api, fileCount } from './library.js';
 
 export function reviewRequest(privateView, action, rows, filter) {
@@ -11,12 +12,12 @@ export function reviewRequest(privateView, action, rows, filter) {
 export function undoTitle(step) {
   if (!step) return '';
   const label = {
-    keep: 'Оставить',
-    discard: 'На удаление',
-    restore: 'Вернуть',
-    copies: 'Разбор копий',
+    keep: t('Оставить'),
+    discard: t('На удаление'),
+    restore: t('Вернуть'),
+    copies: t('Разбор копий'),
   }[step.action];
-  return 'Отменить «' + label + '» · ' + fileCount(step.count) + ' (Ctrl+Z)';
+  return t('Отменить «') + label + '» · ' + fileCount(step.count) + ' (Ctrl+Z)';
 }
 
 // Keep one public bookmark on this device, never filenames or free text.

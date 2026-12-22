@@ -1,9 +1,10 @@
+import { message } from './messages.js';
 import express from 'express';
 import { localRequest } from './local-request.js';
 import { createInterface } from 'node:readline';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdir, stat } from 'node:fs/promises';
+import { mkdir, stat, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import sharp from 'sharp';
 import { learningStatus, reviewExample, setLearning } from './review-learning.js';
@@ -42,6 +43,14 @@ const ffmpeg =
 const sample = path.join(root, 'photos');
 await mkdir(previews, { recursive: true });
 const db = openDatabase(database);
+// Keep the analysis language of libraries created before language selection.
+if (!getSetting(db, 'language', '')) {
+  const existing = db.prepare('SELECT 1 FROM sources LIMIT 1').get();
+  const locale = Intl.DateTimeFormat().resolvedOptions().locale;
+  setSetting(db, 'language', existing || locale.startsWith('ru') ? 'ru' : 'en');
+}
+const language = () => getSetting(db, 'language', 'ru');
+const translate = value => message(value, language());
 const notifications = notificationCenter(db);
 db.function('fold', { deterministic: true }, (value) =>
   value.normalize('NFKC').toLocaleLowerCase('ru'),
@@ -141,11 +150,17 @@ app.get('/api/status', async (_req, res) => {
     indexActive: Boolean(status.scanning || status.preparing),
     paused: getSetting(db, 'paused', '0') === '1',
     personalPending: preferences(db).pending,
+    language: language(),
     selectedModel: profile.model,
     embedded: desktop && profile.embedded,
     desktop,
   };
-  const items = notifications.active(stats);
+  const items = notifications.active(stats).map(item => ({
+    ...item, title: message(item.title, stats.language), message: message(item.message, stats.language),
+  }));
+  for (const source of stats.sources) if (source.warning) source.warning = message(source.warning, stats.language);
+  if (stats.issue) stats.issue = message(stats.issue, stats.language);
+  if (stats.visionIssue) stats.visionIssue = message(stats.visionIssue, stats.language);
   if (stats.modelProblem && items[0]?.urgent) stats.issue = items[0].title;
   res.json({
     ...stats,
@@ -225,7 +240,7 @@ app.get('/api/folders', async (req, res) => {
     const dirs = await Promise.all(
       candidates.map(async (file, i) =>
         (await stat(file).catch(() => null))?.isDirectory()
-          ? { path: file, name: i ? file : 'Домашняя папка' }
+          ? { path: file, name: i ? file : translate('Домашняя папка') }
           : null,
       ),
     );
@@ -444,10 +459,13 @@ app.get('/api/models', async (_req, res) => {
 });
 
 if (desktop) {
-  app.get('/api/settings/models', (_req, res) => res.json(modelSettings.get()));
+  const localize = state => ({
+    ...state, stage: translate(state.stage), error: translate(state.error),
+  });
+  app.get('/api/settings/models', (_req, res) => res.json(localize(modelSettings.get())));
   app.post('/api/settings/models', (req, res) => {
     if (!req.is('application/json')) throw invalid('Ожидается JSON.');
-    res.json(modelSettings.command(req.body ?? {}));
+    res.json(localize(modelSettings.command(req.body ?? {})));
   });
 }
 
@@ -457,6 +475,14 @@ app.put('/api/settings/learning', (req, res) => {
   worker.postMessage({ type: 'groups' });
   announce();
   res.json(saved);
+});
+
+app.put('/api/settings/language', (req, res) => {
+  const value = req.body?.language;
+  if (!['en', 'ru'].includes(value)) throw invalid('Unsupported language');
+  setSetting(db, 'language', value);
+  announce();
+  res.status(204).end();
 });
 
 app.get('/api/settings/prompt', (_req, res) => res.json(preferences(db)));
@@ -502,21 +528,22 @@ app.get('/api/errors', (_req, res) =>
 `,
       )
       .all()
-      .map(({ name, kind, error }) => ({ name, error: mediaMessage(error, kind) })),
+      .map(({ name, kind, error }) => ({ name, error: translate(mediaMessage(error, kind)) })),
   ),
 );
 
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Маршрут не найден.' }));
 app.use(express.static(path.join(root, 'dist'), { etag: true, maxAge: '1h', index: false }));
-app.get('/', (_req, res) =>
-  res.set('Cache-Control', 'no-store').sendFile(path.join(root, 'dist', 'index.html')),
-);
+app.get('/', async (_req, res) => {
+  const page = await readFile(path.join(root, 'dist', 'index.html'), 'utf8');
+  res.set('Cache-Control', 'no-store').send(page.replace('lang="ru"', 'lang="' + language() + '"'));
+});
 app.use((error, _req, res, _next) => {
   const code = error.statusCode ?? error.status ?? 500;
   if (code >= 500) console.error(error);
   res
     .status(code)
-    .json({ error: code >= 500 ? 'Внутренняя ошибка AI Photo Manager.' : error.message });
+    .json({ error: translate(code >= 500 ? 'Внутренняя ошибка AI Photo Manager.' : error.message) });
 });
 
 server.listen(parsedPort, '127.0.0.1', () => {

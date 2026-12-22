@@ -1,21 +1,22 @@
-const numbers = new Intl.NumberFormat('ru');
-const plurals = new Intl.PluralRules('ru');
+import { t, locale } from './i18n.js';
+const numbers = new Intl.NumberFormat(locale);
+const plurals = new Intl.PluralRules(locale);
 export const count = (number) => numbers.format(number ?? 0);
 export function fileCount(n, folder = false) {
   const forms = folder
-    ? { one: 'папка', few: 'папки', many: 'папок' }
-    : { one: 'файл', few: 'файла', many: 'файлов' };
-  return count(n) + ' ' + forms[plurals.select(n ?? 0)];
+    ? { one: t('папка'), few: t('папки'), many: t('папок') }
+    : { one: t('файл'), few: t('файла'), many: t('файлов') };
+  return count(n) + ' ' + (forms[plurals.select(n ?? 0)] ?? forms.many);
 }
 export function formatBytes(n) {
-  if (!n) return '0 Б';
-  if (n < 1024) return count(n) + ' Б';
-  if (n < 1048576) return count(Math.round(n / 1024)) + ' КБ';
-  if (n < 1073741824) return count(Math.round(n / 1048576)) + ' МБ';
-  return score(n / 1073741824) + ' ГБ';
+  if (!n) return t('0 Б');
+  if (n < 1024) return count(n) + t(' Б');
+  if (n < 1048576) return count(Math.round(n / 1024)) + t(' КБ');
+  if (n < 1073741824) return count(Math.round(n / 1048576)) + t(' МБ');
+  return score(n / 1073741824) + t(' ГБ');
 }
 export function duration(seconds) {
-  if (!seconds) return 'Видео';
+  if (!seconds) return t('Видео');
   const n = Math.max(1, Math.floor(seconds));
   const hours = Math.floor(n / 3600);
   const minutes = Math.floor(n / 60) % 60;
@@ -23,16 +24,16 @@ export function duration(seconds) {
   return (hours ? hours + ':' + pad(minutes) : minutes) + ':' + pad(n % 60);
 }
 export const score = (number) =>
-  new Intl.NumberFormat('ru', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(
+  new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(
     number,
   );
-const monthLabel = new Intl.DateTimeFormat('ru', { month: 'long', year: 'numeric' });
-const dayLabel = new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'long', year: 'numeric' });
+const monthLabel = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' });
+const dayLabel = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', year: 'numeric' });
 export function dateLabel(value) {
-  if (!value) return 'Дата неизвестна';
+  if (!value) return t('Дата неизвестна');
   const monthly = value.length === 7;
   const date = new Date((monthly ? value + '-01' : value.slice(0, 10)) + 'T12:00:00');
-  if (!Number.isFinite(date.getTime())) return 'Дата неизвестна';
+  if (!Number.isFinite(date.getTime())) return t('Дата неизвестна');
   return monthly
     ? monthLabel.format(date).replace(/^./, (x) => x.toUpperCase())
     : dayLabel.format(date);
@@ -82,9 +83,14 @@ export async function api(url, options = {}) {
   });
   if (!response.ok) {
     const problem = await response.json().catch(() => ({}));
-    throw new Error(problem.error || 'AI Photo Manager не отвечает. Проверьте локальный сервер.');
+    throw new Error(problem.error || t('AI Photo Manager не отвечает. Проверьте локальный сервер.'));
   }
-  if (response.status !== 204 && response.status !== 202) return response.json();
+  if (response.status !== 204 && response.status !== 202) {
+    const data = await response.json();
+    if (url.startsWith('/collections/category') && Array.isArray(data))
+      for (const album of data) album.title = t(album.title);
+    return data;
+  }
 }
 
 export function readRoute() {

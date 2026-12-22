@@ -1,4 +1,5 @@
 <script setup>
+import { t } from './i18n.js';
 import { computed, ref } from 'vue';
 import { Bell, ChevronRight, CircleAlert, Info } from 'lucide-vue-next';
 import HeaderMenu from './HeaderMenu.vue';
@@ -6,7 +7,7 @@ import { api } from './library.js';
 
 const props = defineProps({ items: { type: Array, default: () => [] } });
 const emit = defineEmits(['model', 'folders', 'errors', 'error', 'read']);
-const labels = { folders: 'Папки библиотеки', errors: 'Показать файлы', model: 'Настройки ИИ' };
+const labels = { folders: t('Папки библиотеки'), errors: t('Показать файлы'), model: t('Настройки ИИ') };
 const menu = ref();
 const unread = computed(() => props.items.filter((item) => !item.read));
 function act(action) {
@@ -29,15 +30,15 @@ async function markRead() {
   <HeaderMenu
     ref="menu"
     button-class="bell"
-    :label="'Уведомления, новых ' + unread.length"
+    :label="t('Уведомления, новых ') + unread.length"
     @open="markRead"
   >
     <template #button>
       <Bell :size="18" />
       <span v-if="unread.length" class="unread">{{ unread.length }}</span>
     </template>
-    <div class="task-heading"><strong>Уведомления</strong></div>
-    <p v-if="!items.length" class="modal-note">Всё в порядке. Новых уведомлений нет.</p>
+    <div class="task-heading"><strong>{{ t('Уведомления') }}</strong></div>
+    <p v-if="!items.length" class="modal-note">{{ t('Всё в порядке. Новых уведомлений нет.') }}</p>
     <ul v-else class="incidents">
       <li v-for="item in items" :key="item.id">
         <component

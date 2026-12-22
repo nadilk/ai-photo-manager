@@ -1,4 +1,5 @@
 <script setup>
+import { t, locale } from './i18n.js';
 import { ref, onMounted, computed, watch } from 'vue';
 import { api } from './library.js';
 import ModelSettings from './ModelSettings.vue';
@@ -59,10 +60,32 @@ async function save() {
     saving.value = false;
   }
 }
+async function changeLanguage(event) {
+  const field = event.target;
+  field.disabled = true;
+  try {
+    await api('/settings/language', { method: 'PUT', body: { language: field.value } });
+    location.reload();
+  } catch (e) {
+    field.value = locale;
+    field.disabled = false;
+    error.value = e.message;
+  }
+}
 </script>
 
 <template>
   <div class="settings-page">
+    <section class="settings-section">
+      <header>
+        <h2><label for="language">{{ t('Язык') }} · {{ locale === 'ru' ? 'Language' : 'Язык' }}</label></h2>
+        <select id="language" :value="locale" :disabled="dirty || saving" @change="changeLanguage">
+          <option value="ru">Русский</option>
+          <option value="en">English</option>
+        </select>
+      </header>
+      <p>{{ t('Интерфейс и новые описания. Сохранённые записи останутся на прежнем языке.') }}</p>
+    </section>
     <ModelSettings
       v-if="stats.desktop != null"
       :desktop="stats.desktop"
@@ -73,42 +96,37 @@ async function save() {
     />
     <section class="settings-section">
       <header>
-        <h2><label for="learn-review">Учитывать мои решения</label></h2>
+        <h2><label for="learn-review">{{ t('Учитывать мои решения') }}</label></h2>
         <input id="learn-review" type="checkbox" role="switch" :disabled="!learning || learningBusy"
           :checked="learning?.enabled" @change="updateLearning($event.target.checked)" />
       </header>
-      <p>«Оставить» и «На удаление» в ленте и на разборе помогают подобрать похожие фото и видео.
-        Отметка на удаление весит вдвое меньше, чем перенос в корзину. Оценки и оригиналы сохраняются.</p>
+      <p>{{ t('«Оставить» и «На удаление» в ленте и на разборе помогают подобрать похожие фото и видео. Отметка на удаление весит вдвое меньше, чем перенос в корзину. Оценки и оригиналы сохраняются.') }}</p>
       <template v-if="learning?.enabled">
         <p v-if="learning.kept + learning.marked + learning.recycled" role="status">
-          Оставлено {{ learning.kept }} · На удаление {{ learning.marked }} · В корзине {{ learning.recycled }}
+          {{ t('Оставлено') }} {{ learning.kept }} {{ t('· На удаление') }} {{ learning.marked }} {{ t('· В корзине') }} {{ learning.recycled }}
         </p>
         <p v-if="learning.added || learning.spared">
-          Дополнительно на разборе {{ learning.added }} · Снято с разбора {{ learning.spared }}
+          {{ t('Дополнительно на разборе') }} {{ learning.added }} {{ t('· Снято с разбора') }} {{ learning.spared }}
         </p>
-        <p v-else>Пока действует обычный отбор. Нужны похожие решения минимум за пять разных дней съёмки.</p>
+        <p v-else>{{ t('Пока действует обычный отбор. Нужны похожие решения минимум за пять разных дней съёмки.') }}</p>
       </template>
-      <p v-else-if="learning">Обычный отбор. Новые примеры не собираются. Прежние решения можно снова учесть.</p>
+      <p v-else-if="learning">{{ t('Обычный отбор. Новые примеры не собираются. Прежние решения можно снова учесть.') }}</p>
       <details>
-        <summary>Как меняются рекомендации</summary>
-        <p>Приложение сравнивает тему, сюжет, назначение, резкость, свет, композицию, момент и дефекты.
-          Кадры из серий сравниваются отдельно. Каждый день съёмки даёт максимум один голос.
-          Для изменения рекомендации нужно пять голосов и согласие от 80%.</p>
-        <p>Массовые действия, точные копии и приватные файлы исключены. Отмена решения убирает его вклад.
-          Личный промпт и ручной выбор важнее рекомендаций. Всё обрабатывается на этом компьютере.</p>
+        <summary>{{ t('Как меняются рекомендации') }}</summary>
+        <p>{{ t('Приложение сравнивает тему, сюжет, назначение, резкость, свет, композицию, момент и дефекты. Кадры из серий сравниваются отдельно. Каждый день съёмки даёт максимум один голос. Для изменения рекомендации нужно пять голосов и согласие от 80%.') }}</p>
+        <p>{{ t('Массовые действия, точные копии и приватные файлы исключены. Отмена решения убирает его вклад. Личный промпт и ручной выбор важнее рекомендаций. Всё обрабатывается на этом компьютере.') }}</p>
       </details>
       <p v-if="learningError" class="error-box" role="alert">
         {{ learningError }}
-        <button class="text-button" @click="updateLearning()">Повторить</button>
+        <button class="text-button" @click="updateLearning()">{{ t('Повторить') }}</button>
       </p>
     </section>
     <form class="settings-section" @submit.prevent="save">
       <header>
-        <h2><label for="personal-prompt">Личный промпт</label></h2>
+        <h2><label for="personal-prompt">{{ t('Личный промпт') }}</label></h2>
       </header>
       <p id="prompt-help">
-        Какие кадры предлагать на удаление, а какие оставлять? Правило применяется ко всей
-        библиотеке. Ваши решения и приватность сохранятся.
+        {{ t('Какие кадры предлагать на удаление, а какие оставлять? Правило применяется ко всей библиотеке. Ваши решения и приватность сохранятся.') }}
       </p>
       <textarea
         id="personal-prompt"
@@ -118,23 +136,23 @@ async function save() {
         rows="5"
         :disabled="saving || original === null"
         aria-describedby="prompt-help"
-        placeholder="Например, предлагай на удаление фото показаний счётчиков. Оставляй снимки с концертов, даже если они тёмные."
+        :placeholder="t('Например, предлагай на удаление фото показаний счётчиков. Оставляй снимки с концертов, даже если они тёмные.')"
       />
       <div class="counter">
         <button type="button" class="text-button" :disabled="saving || !draft" @click="draft = ''">
-          Очистить
+          {{ t('Очистить') }}
         </button>
         <span>{{ draft?.length || 0 }} / 1 500</span>
       </div>
-      <p v-if="stats.paused">Проверка начнётся после снятия паузы.</p>
+      <p v-if="stats.paused">{{ t('Проверка начнётся после снятия паузы.') }}</p>
       <p v-if="error" class="error-box" role="alert">
         {{ error }}
         <button v-if="original === null" type="button" class="text-button" @click="load">
-          Повторить
+          {{ t('Повторить') }}
         </button>
       </p>
       <div class="settings-actions">
-        <span v-if="dirty" class="unsaved" role="status">Есть несохранённые изменения</span>
+        <span v-if="dirty" class="unsaved" role="status">{{ t('Есть несохранённые изменения') }}</span>
         <button
           type="button"
           v-if="dirty"
@@ -142,10 +160,10 @@ async function save() {
           :disabled="saving"
           @click="draft = original"
         >
-          Отменить
+          {{ t('Отменить') }}
         </button>
         <button class="primary-button" :disabled="saving || !dirty">
-          {{ saving ? 'Сохраняем…' : 'Сохранить правило' }}
+          {{ saving ? t('Сохраняем…') : t('Сохранить правило') }}
         </button>
       </div>
     </form>
@@ -221,6 +239,14 @@ async function save() {
 }
 .settings-section textarea:focus {
   outline: 1px solid var(--accent);
+}
+.settings-section select {
+  font: inherit;
+  background: var(--panel, #181b21);
+  color: inherit;
+  border: 1px solid var(--line, #555);
+  border-radius: 8px;
+  padding: 7px 12px;
 }
 .settings-section .counter {
   color: var(--muted);

@@ -13,6 +13,12 @@ namespace PhotoManager
     static class LibraryTab
     {
         const string Title = "AI Photo Manager · Библиотека";
+        static bool Matches(string title) {
+            foreach (var label in new[] { Title, "AI Photo Manager · Library" })
+                if (title == label || title.StartsWith(label + " - ", StringComparison.Ordinal)
+                    || title.StartsWith(label + " — ", StringComparison.Ordinal)) return true;
+            return false;
+        }
         delegate bool Visit(IntPtr handle, IntPtr state);
         [DllImport("user32.dll")] static extern bool EnumWindows(Visit visit, IntPtr state);
         [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr handle);
@@ -52,8 +58,7 @@ namespace PhotoManager
             var text = new StringBuilder(512);
             GetWindowText(handle, text, text.Capacity);
             string title = text.ToString();
-            return title == Title || title.StartsWith(Title + " - ", StringComparison.Ordinal)
-                || title.StartsWith(Title + " — ", StringComparison.Ordinal);
+            return Matches(title);
         }
 
         static bool SelectTab(IntPtr handle, CancellationToken token)
@@ -67,7 +72,7 @@ namespace PhotoManager
             foreach (AutomationElement tab in tabs) {
                 if (token.IsCancellationRequested) return false;
                 string title = tab.Current.Name;
-                if (title != Title && !title.StartsWith(Title + " - ", StringComparison.Ordinal)) continue;
+                if (!Matches(title)) continue;
                 object pattern;
                 if (!tab.TryGetCurrentPattern(SelectionItemPattern.Pattern, out pattern)) continue;
                 if (token.IsCancellationRequested) return false;

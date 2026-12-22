@@ -1,4 +1,5 @@
 <script setup>
+import { t } from './i18n.js';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { retryThumbnail } from './thumbnails.js';
 import { watchLibrary } from './library-updates.js';
@@ -34,7 +35,7 @@ import {
   Undo2,
   Copy,
 } from 'lucide-vue-next';
-import { categories, reviewReason } from '../shared/library.js';
+import { categories, reviewReason } from './i18n.js';
 import AnalysisMenu from './AnalysisMenu.vue';
 import { albumPage, filterAlbums } from './albums.js';
 import MoreAlbums from './MoreAlbums.vue';
@@ -66,24 +67,24 @@ import {
 
 const nav = [
   {
-    title: 'Библиотека',
+    title: t('Библиотека'),
     items: [
-      { id: 'all', label: 'Все снимки', icon: Images, count: 'public' },
-      { id: 'videos', label: 'Видео', icon: Film },
-      { id: 'favourites', label: 'Избранное', icon: Heart, count: 'favourites' },
-      { id: 'review', label: 'На разбор', icon: ListChecks, count: 'review' },
-      { id: 'discarded', label: 'На удаление', icon: ListMinus, count: 'discarded' },
-      { id: 'private', label: 'Приватное', icon: Shield },
+      { id: 'all', label: t('Все снимки'), icon: Images, count: 'public' },
+      { id: 'videos', label: t('Видео'), icon: Film },
+      { id: 'favourites', label: t('Избранное'), icon: Heart, count: 'favourites' },
+      { id: 'review', label: t('На разбор'), icon: ListChecks, count: 'review' },
+      { id: 'discarded', label: t('На удаление'), icon: ListMinus, count: 'discarded' },
+      { id: 'private', label: t('Приватное'), icon: Shield },
     ],
   },
   {
-    title: 'Коллекции',
+    title: t('Коллекции'),
     items: [
-      { id: 'categories', label: 'Темы', icon: Tag },
-      { id: 'events', label: 'События', icon: CalendarDays },
-      { id: 'people', label: 'Люди', icon: Users },
-      { id: 'places', label: 'Места', icon: MapPin },
-      { id: 'series-list', label: 'Серии', icon: Layers },
+      { id: 'categories', label: t('Темы'), icon: Tag },
+      { id: 'events', label: t('События'), icon: CalendarDays },
+      { id: 'people', label: t('Люди'), icon: Users },
+      { id: 'places', label: t('Места'), icon: MapPin },
+      { id: 'series-list', label: t('Серии'), icon: Layers },
     ],
   },
 ];
@@ -95,30 +96,30 @@ const collectionTypes = {
   'series-list': 'series',
 };
 const back = {
-  person: ['people', 'Люди'],
-  'private-discarded': ['private', 'Приватное'],
-  category: ['categories', 'Темы'],
-  event: ['events', 'События'],
-  story: ['events', 'События'],
-  'private-review': ['private', 'Приватное'],
-  place: ['places', 'Места'],
-  series: ['series-list', 'Серии'],
-  pending: ['all', 'Все снимки'],
+  person: ['people', t('Люди')],
+  'private-discarded': ['private', t('Приватное')],
+  category: ['categories', t('Темы')],
+  event: ['events', t('События')],
+  story: ['events', t('События')],
+  'private-review': ['private', t('Приватное')],
+  place: ['places', t('Места')],
+  series: ['series-list', t('Серии')],
+  pending: ['all', t('Все снимки')],
 };
 const descriptions = {
-  categories: 'Совместные селфи входят в «Пары и группы».',
-  review: 'Отметьте ненужные кадры. Перед удалением вы сможете проверить весь список.',
-  'private-review': 'Предложения по приватным снимкам видны только здесь.',
+  categories: t('Совместные селфи входят в «Пары и группы».'),
+  review: t('Отметьте ненужные кадры. Перед удалением вы сможете проверить весь список.'),
+  'private-review': t('Предложения по приватным снимкам видны только здесь.'),
   discarded:
-    'Оригиналы в своих папках. Выберите файлы, чтобы вернуть их в ленту или переместить в корзину Windows.',
+    t('Оригиналы в своих папках. Выберите файлы, чтобы вернуть их в ленту или переместить в корзину Windows.'),
   'private-discarded':
-    'Здесь только приватные файлы. Оригиналы остаются на диске до подтверждения.',
-  private: 'Снимки, скрытые из общей ленты и коллекций.',
-  pending: 'Эти файлы ещё ждут проверки приватности.',
-  places: 'Страны и города по координатам из снимков.',
+    t('Здесь только приватные файлы. Оригиналы остаются на диске до подтверждения.'),
+  private: t('Снимки, скрытые из общей ленты и коллекций.'),
+  pending: t('Эти файлы ещё ждут проверки приватности.'),
+  places: t('Страны и города по координатам из снимков.'),
   'series-list':
-    'Один сюжет с разных ракурсов. В длинных сериях отмечено до четырёх удачных вариантов.',
-  people: 'Подпишите портрет, чтобы искать снимки по имени.',
+    t('Один сюжет с разных ракурсов. В длинных сериях отмечено до четырёх удачных вариантов.'),
+  people: t('Подпишите портрет, чтобы искать снимки по имени.'),
 };
 
 const route = ref(readRoute());
@@ -200,20 +201,20 @@ const searchValue = computed({
 const searchHint = computed(
   () =>
     ({
-      categories: 'Найти тему',
-      people: 'Поиск по имени',
-      events: 'Событие, место или год',
-      places: 'Страна или город',
-      'series-list': 'Город или дата',
-    })[view.value] || 'Поиск по фото…',
+      categories: t('Найти тему'),
+      people: t('Поиск по имени'),
+      events: t('Событие, место или год'),
+      places: t('Страна или город'),
+      'series-list': t('Город или дата'),
+    })[view.value] || t('Поиск по фото…'),
 );
 function promptSaved({ prompt, pending }) {
   notify(
     !prompt
-      ? 'Личный промпт отключён'
+      ? t('Личный промпт отключён')
       : pending && !stats.value.paused
-        ? 'Промпт сохранён. Обновляем рекомендации'
-        : 'Личный промпт сохранён',
+        ? t('Промпт сохранён. Обновляем рекомендации')
+        : t('Личный промпт сохранён'),
   );
   void refresh();
 }
@@ -225,7 +226,7 @@ const modelName = computed(
       'qwen3.5:9b': 'Qwen 3.5 9B',
       'qwen3-vl:8b-instruct': 'Qwen3-VL 8B',
       'qwen3-vl:4b-instruct': 'Qwen3-VL 4B',
-    })[stats.value.selectedModel] || 'Локальная модель',
+    })[stats.value.selectedModel] || t('Локальная модель'),
 );
 const errors = ref(null);
 const detail = ref(null);
@@ -255,13 +256,13 @@ const title = computed(
     route.value.title ||
     nav.flatMap((group) => group.items).find(({ id }) => id === view.value)?.label ||
     {
-      settings: 'Настройки ИИ',
-      person: 'Фото с этим человеком',
-      pending: 'На проверке',
-      'private-discarded': 'Приватное · на удаление',
-      'private-review': 'Приватное · на разбор',
+      settings: t('Настройки ИИ'),
+      person: t('Фото с этим человеком'),
+      pending: t('На проверке'),
+      'private-discarded': t('Приватное · на удаление'),
+      'private-review': t('Приватное · на разбор'),
     }[view.value] ||
-    'Все снимки',
+    t('Все снимки'),
 );
 const activeNav = computed(() => back[view.value]?.[0] || view.value);
 const titleNote = computed(() => descriptions[view.value] || '');
@@ -320,7 +321,7 @@ const collectionIcon = computed(
 const sourceLabel = computed(() =>
   stats.value.sources.length
     ? fileCount(stats.value.sources.length, true) + ' · ' + fileCount(stats.value.total)
-    : 'Подключите папку',
+    : t('Подключите папку'),
 );
 
 function notify(message, excludedId = null) {
@@ -458,7 +459,7 @@ async function selectAll() {
       signal: request.signal,
     });
     if (request.signal.aborted) return;
-    if (!items.length) return notify('Нет доступных файлов для выбора');
+    if (!items.length) return notify(t('Нет доступных файлов для выбора'));
     selectionAnchor = null;
     selection.value = items;
   } catch (error) {
@@ -639,10 +640,10 @@ async function more() {
 async function control(action) {
   try {
     await api('/control', { method: 'POST', body: { action } });
-    if (action === 'scan') notify('Проверка папок запланирована');
+    if (action === 'scan') notify(t('Проверка папок запланирована'));
     if (action === 'retry') {
       errors.value = null;
-      notify('Файлы возвращены в очередь');
+      notify(t('Файлы возвращены в очередь'));
     }
     await refresh();
   } catch (failure) {
@@ -691,7 +692,7 @@ async function restoreSeries() {
   undoSeries.value = null;
   try {
     await api('/photos/' + id, { method: 'PATCH', body: { series_excluded: false } });
-    notify('Автоматическая группировка включена');
+    notify(t('Автоматическая группировка включена'));
   } catch (e) {
     notify(e.message);
   }
@@ -738,7 +739,7 @@ function decided(photo, action, result) {
       remember(null);
       savedReview.value = null;
     }
-    notify(action === 'discard' ? 'Файл добавлен в список на удаление' : 'Файл оставлен');
+    notify(action === 'discard' ? t('Файл добавлен в список на удаление') : t('Файл оставлен'));
     void refresh();
   }
 }
@@ -765,7 +766,7 @@ async function undoReview() {
     if (routeAtStart !== route.value) return;
     const focus = photos.value.find((p) => p.id === result.focus);
     if (inViewer && focus) detail.value = focus;
-    else notify('Решение отменено · ' + fileCount(result.changed));
+    else notify(t('Решение отменено · ') + fileCount(result.changed));
   } catch (e) {
     if (routeAtStart === route.value) {
       undoError.value = e.message;
@@ -785,7 +786,7 @@ function copyDone(result) {
   photos.value = [];
   setSelection([]);
   undo.value = result.undo;
-  notify('В список на удаление добавлено · ' + fileCount(result.discarded));
+  notify(t('В список на удаление добавлено · ') + fileCount(result.discarded));
   void refresh();
 }
 function completeReview(message, removed, result) {
@@ -807,7 +808,7 @@ function updatePhoto(photo, previousVisibility) {
   if (view.value === 'series' && photo.series_excluded) {
     if (current) detail.value = null;
     if (index >= 0) photos.value.splice(index, 1);
-    notify('Снимок убран из серии и остался в библиотеке', photo.id);
+    notify(t('Снимок убран из серии и остался в библиотеке'), photo.id);
     void refresh();
     return;
   }
@@ -824,11 +825,11 @@ function updatePhoto(photo, previousVisibility) {
     notify(
       photo.visibility !== previousVisibility
         ? photo.visibility === 1
-          ? 'Перемещено в «Приватное»'
-          : 'Перемещено в общую ленту'
+          ? t('Перемещено в «Приватное»')
+          : t('Перемещено в общую ленту')
         : photo.decision === 'discard'
-          ? 'Файл добавлен в список на удаление'
-          : 'Решение сохранено',
+          ? t('Файл добавлен в список на удаление')
+          : t('Решение сохранено'),
     );
   } else {
     if (current) detail.value = photo;
@@ -952,15 +953,15 @@ onBeforeUnmount(() => {
     <button
       v-if="sidebarOpen"
       class="mobile-overlay"
-      aria-label="Закрыть меню"
+      :aria-label="t('Закрыть меню')"
       @click="sidebarOpen = false"
     ></button>
     <aside class="sidebar" :class="{ 'sidebar-open': sidebarOpen }">
-      <button class="brand" aria-label="AI Photo Manager, все снимки" @click="go('all')">
+      <button class="brand" :aria-label="t('AI Photo Manager, все снимки')" @click="go('all')">
         <span class="brand-mark"><Aperture :size="24" :stroke-width="1.8" /></span>
-        <span><strong>AI Photo Manager</strong><small>Личный фотоархив</small></span>
+        <span><strong>AI Photo Manager</strong><small>{{ t('Личный фотоархив') }}</small></span>
       </button>
-      <nav aria-label="Разделы">
+      <nav :aria-label="t('Разделы')">
         <div v-for="group in nav" :key="group.title" class="nav-group">
           <h2>{{ group.title }}</h2>
           <button
@@ -988,7 +989,7 @@ onBeforeUnmount(() => {
         >
           <span class="source-icon"><HardDrive :size="17" /></span>
           <span
-            ><strong>Папки библиотеки</strong><small>{{ sourceLabel }}</small></span
+            ><strong>{{ t('Папки библиотеки') }}</strong><small>{{ sourceLabel }}</small></span
           >
           <ChevronRight :size="15" />
         </button>
@@ -1000,8 +1001,8 @@ onBeforeUnmount(() => {
         >
           <Settings :size="18" :stroke-width="1.75" />
           <span
-            >Настройки ИИ<small
-              >{{ stats.embedded ? 'Встроенная' : 'Ollama' }} · {{ modelName }}</small
+            >{{ t('Настройки ИИ') }}<small
+              >{{ stats.embedded ? t('Встроенная') : 'Ollama' }} · {{ modelName }}</small
             ></span
           >
         </button>
@@ -1012,7 +1013,7 @@ onBeforeUnmount(() => {
       <header class="topbar">
         <button
           class="icon-button mobile-menu"
-          aria-label="Открыть меню"
+          :aria-label="t('Открыть меню')"
           @click="sidebarOpen = true"
           :aria-expanded="sidebarOpen"
         >
@@ -1025,12 +1026,12 @@ onBeforeUnmount(() => {
             v-model="searchValue"
             type="search"
             :placeholder="searchHint"
-            :aria-label="collection ? searchHint : 'Поиск по фото'"
+            :aria-label="collection ? searchHint : t('Поиск по фото')"
           />
           <button
             v-if="searchValue"
             class="clear-search"
-            aria-label="Очистить поиск"
+            :aria-label="t('Очистить поиск')"
             @click="searchValue = ''"
           >
             <X :size="15" />
@@ -1038,7 +1039,7 @@ onBeforeUnmount(() => {
           <kbd v-else>Ctrl K</kbd>
         </div>
         <div v-else class="header-location">
-          <span>{{ view === 'settings' ? 'Настройки' : 'Библиотека' }}</span>
+          <span>{{ view === 'settings' ? t('Настройки') : t('Библиотека') }}</span>
         </div>
         <div class="top-actions">
           <NotificationMenu
@@ -1060,19 +1061,19 @@ onBeforeUnmount(() => {
           <button
             v-if="exposed && !requiredReveal"
             class="subtle-button top-add"
-            aria-label="Скрыть снимки"
-            title="Скрыть снимки"
+            :aria-label="t('Скрыть снимки')"
+            :title="t('Скрыть снимки')"
             @click="conceal"
           >
-            <Shield :size="17" /><span>Скрыть</span>
+            <Shield :size="17" /><span>{{ t('Скрыть') }}</span>
           </button>
           <button
             v-else
             class="primary-button top-add"
-            aria-label="Добавить папку"
+            :aria-label="t('Добавить папку')"
             @click="folderDialog = 'add'"
           >
-            <Plus :size="19" /><span>Добавить папку</span>
+            <Plus :size="19" /><span>{{ t('Добавить папку') }}</span>
           </button>
         </div>
       </header>
@@ -1087,7 +1088,7 @@ onBeforeUnmount(() => {
             <p v-if="titleNote">{{ titleNote }}</p>
             <p v-else-if="view === 'all' && stats.pending">
               <button class="text-button" @click="go('pending')">
-                На проверке ({{ count(stats.pending) }})
+                {{ t('На проверке (') }}{{ count(stats.pending) }})
               </button>
             </p>
           </div>
@@ -1096,11 +1097,11 @@ onBeforeUnmount(() => {
               v-if="undo"
               class="subtle-button"
               :disabled="undoBusy"
-              aria-label="Отменить решение"
+              :aria-label="t('Отменить решение')"
               :title="undoTitle(undo)"
               @click="undoReview"
             >
-              <Undo2 :size="15" />Отменить <span v-if="undo.count > 1">· {{ undo.count }}</span>
+              <Undo2 :size="15" />{{ t('Отменить') }} <span v-if="undo.count > 1">· {{ undo.count }}</span>
             </button>
             <button
               v-if="reviewing && photos.length"
@@ -1108,11 +1109,11 @@ onBeforeUnmount(() => {
               class="primary-button"
               @click="startReview"
             >
-              <Play :size="15" />{{ canResume ? 'Продолжить разбор' : 'Начать разбор' }}
+              <Play :size="15" />{{ canResume ? t('Продолжить разбор') : t('Начать разбор') }}
             </button>
           </div>
           <button v-if="view === 'person'" class="subtle-button" @click="editPerson">
-            Изменить
+            {{ t('Изменить') }}
           </button>
           <button
             v-if="view === 'event' || view === 'story'"
@@ -1122,12 +1123,12 @@ onBeforeUnmount(() => {
               rename = true;
             "
           >
-            Переименовать
+            {{ t('Переименовать') }}
           </button>
         </div>
 
         <p v-if="error" class="error-box" role="alert">
-          {{ error }} <button class="text-button" @click="refresh">Повторить</button>
+          {{ error }} <button class="text-button" @click="refresh">{{ t('Повторить') }}</button>
         </p>
 
         <div
@@ -1137,24 +1138,24 @@ onBeforeUnmount(() => {
           class="timeline-tools"
         >
           <div v-if="view !== 'videos'" class="switch-filter">
-            <button :aria-pressed="!best" @click="best = false">Все кадры</button>
-            <button :aria-pressed="best" @click="best = true"><Star :size="14" /> Лучшие</button>
+            <button :aria-pressed="!best" @click="best = false">{{ t('Все кадры') }}</button>
+            <button :aria-pressed="best" @click="best = true"><Star :size="14" /> {{ t('Лучшие') }}</button>
           </div>
           <select
             v-if="view !== 'videos'"
             v-model="mediaKind"
             class="sort-order"
-            aria-label="Тип файла"
+            :aria-label="t('Тип файла')"
           >
-            <option value="">Фото и видео</option>
-            <option value="photo">Только фото</option>
-            <option value="video">Только видео</option>
+            <option value="">{{ t('Фото и видео') }}</option>
+            <option value="photo">{{ t('Только фото') }}</option>
+            <option value="video">{{ t('Только видео') }}</option>
           </select>
-          <select v-if="view !== 'story'" v-model="year" class="sort-order" aria-label="Год съёмки">
-            <option value="">Все годы</option>
+          <select v-if="view !== 'story'" v-model="year" class="sort-order" :aria-label="t('Год съёмки')">
+            <option value="">{{ t('Все годы') }}</option>
             <option v-for="y in stats.years" :key="y">{{ y }}</option>
           </select>
-          <small v-if="best">По одному кадру из серии, без временных снимков и дублей</small>
+          <small v-if="best">{{ t('По одному кадру из серии, без временных снимков и дублей') }}</small>
         </div>
         <div v-if="view === 'review' || view === 'discarded'" class="review-tabs">
           <button
@@ -1162,31 +1163,31 @@ onBeforeUnmount(() => {
             :class="{ active: view === 'review' }"
             @click="go('review')"
           >
-            Предложения
+            {{ t('Предложения') }}
           </button>
           <button
             :aria-pressed="view === 'discarded'"
             :class="{ active: view === 'discarded' }"
             @click="go('discarded')"
           >
-            На удаление <span>· {{ count(deletionCount) }}</span>
+            {{ t('На удаление') }} <span>· {{ count(deletionCount) }}</span>
           </button>
           <button @click="go(view === 'discarded' ? 'private-discarded' : 'private-review')">
-            <Shield :size="14" /> Приватное
+            <Shield :size="14" /> {{ t('Приватное') }}
           </button>
         </div>
         <div v-if="privateView && !requiredReveal" class="review-tabs">
           <button :class="{ active: view === 'private' }" @click="go('private')">
-            Все приватные
+            {{ t('Все приватные') }}
           </button>
           <button :class="{ active: reviewing }" @click="go('private-review')">
-            На разбор · {{ count(stats.privateReview) }}
+            {{ t('На разбор ·') }} {{ count(stats.privateReview) }}
           </button>
           <button
             :class="{ active: view === 'private-discarded' }"
             @click="go('private-discarded')"
           >
-            На удаление <span>· {{ count(deletionCount) }}</span>
+            {{ t('На удаление') }} <span>· {{ count(deletionCount) }}</span>
           </button>
         </div>
         <ReviewReasons
@@ -1197,25 +1198,25 @@ onBeforeUnmount(() => {
         />
 
         <div v-if="queueView && !requiredReveal" class="queue-filters">
-          <select v-model="mediaKind" class="sort-order" aria-label="Тип файла">
-            <option value="">Фото и видео</option>
-            <option value="photo">Только фото</option>
-            <option value="video">Только видео</option>
+          <select v-model="mediaKind" class="sort-order" :aria-label="t('Тип файла')">
+            <option value="">{{ t('Фото и видео') }}</option>
+            <option value="photo">{{ t('Только фото') }}</option>
+            <option value="video">{{ t('Только видео') }}</option>
           </select>
-          <select v-if="!privateView" v-model="year" class="sort-order" aria-label="Год съёмки">
-            <option value="">Все годы</option>
+          <select v-if="!privateView" v-model="year" class="sort-order" :aria-label="t('Год съёмки')">
+            <option value="">{{ t('Все годы') }}</option>
             <option v-for="y in stats.years" :key="y">{{ y }}</option>
           </select>
           <button
             v-if="videoSummary && !mediaKind && reason !== 'copies'"
             class="text-button largest-video"
-            title="Показать сначала самые большие видео"
+            :title="t('Показать сначала самые большие видео')"
             @click="
               mediaKind = 'video';
               sortOrder = 'size';
             "
           >
-            <Film :size="14" />Видео · {{ count(videoSummary.n) }} ·
+            <Film :size="14" />{{ t('Видео ·') }} {{ count(videoSummary.n) }} ·
             {{ formatBytes(videoSummary.bytes) }}
           </button>
           <button
@@ -1231,14 +1232,14 @@ onBeforeUnmount(() => {
             class="subtle-button"
             @click="copyDialog = true"
           >
-            <Copy :size="15" />Сравнить копии
+            <Copy :size="15" />{{ t('Сравнить копии') }}
           </button>
           <button
             v-if="(mediaKind || year || reason || query) && photos.length"
             class="text-button"
             @click="clearFilters"
           >
-            Сбросить фильтры
+            {{ t('Сбросить фильтры') }}
           </button>
         </div>
         <AiSettings
@@ -1252,17 +1253,17 @@ onBeforeUnmount(() => {
         <div v-else-if="requiredReveal" class="empty-panel">
           <span class="empty-icon"><Shield :size="30" :stroke-width="1.55" /></span>
           <h2>
-            {{ privateView ? 'Приватные снимки скрыты' : 'Возможны приватные снимки' }}
+            {{ privateView ? t('Приватные снимки скрыты') : t('Возможны приватные снимки') }}
           </h2>
           <p>
             {{
               privateView
-                ? 'Откройте раздел, когда вам удобно просмотреть его содержимое.'
-                : 'Модель ещё не успела проверить эти файлы.'
+                ? t('Откройте раздел, когда вам удобно просмотреть его содержимое.')
+                : t('Модель ещё не успела проверить эти файлы.')
             }}
           </p>
           <button class="primary-button" @click="exposed = revealScope">
-            {{ privateView ? 'Показать приватное' : 'Показать без проверки' }}
+            {{ privateView ? t('Показать приватное') : t('Показать без проверки') }}
           </button>
         </div>
 
@@ -1309,7 +1310,7 @@ onBeforeUnmount(() => {
                 :data-album="country"
                 @click="go('place', country, country)"
               >
-                Вся страна <ChevronRight :size="15" />
+                {{ t('Вся страна') }} <ChevronRight :size="15" />
               </button>
             </div>
             <div class="album-grid">
@@ -1322,14 +1323,14 @@ onBeforeUnmount(() => {
                   go(
                     'place',
                     album.key,
-                    album.city || country + ' · регион без города',
+                    album.city || country + t(' · регион без города'),
                     album.city || 'unknown',
                   )
                 "
               >
                 <img :src="image({ id: album.cover })" alt="" loading="lazy" />
                 <span class="album-label"
-                  ><strong>{{ album.city || 'Регион без города' }}</strong
+                  ><strong>{{ album.city || t('Регион без города') }}</strong
                   ><small>{{ fileCount(album.count) }}</small></span
                 >
               </button>
@@ -1353,7 +1354,7 @@ onBeforeUnmount(() => {
                 }}</strong
                 ><small
                   >{{ fileCount(album.count) }}
-                  <template v-if="album.picks"> · Выбрано {{ album.picks }}</template>
+                  <template v-if="album.picks"> {{ t('· Выбрано') }} {{ album.picks }}</template>
                   <template v-if="album.latest && album.city"
                     >· {{ dateLabel(album.latest) }}</template
                   ></small
@@ -1371,7 +1372,7 @@ onBeforeUnmount(() => {
         <template v-else-if="!collection && photos.length">
           <div class="gallery-toolbar" :class="{ 'review-toolbar': batchView }">
             <span v-if="!selection.length"
-              >{{ query ? 'Найдено · ' : '' }}{{ fileCount(total)
+              >{{ query ? t('Найдено · ') : '' }}{{ fileCount(total)
               }}<small v-if="queueView && resultBytes" class="queue-size">{{
                 formatBytes(resultBytes)
               }}</small></span
@@ -1393,18 +1394,18 @@ onBeforeUnmount(() => {
                 v-if="view !== 'series'"
                 v-model="sortOrder"
                 class="sort-order"
-                aria-label="Сортировка"
+                :aria-label="t('Сортировка')"
               >
-                <option value="new">Сначала новые</option>
-                <option value="old">Сначала старые</option>
-                <option value="score">По оценке</option>
-                <option value="low">Низкие оценки</option>
-                <option value="size">Самые большие</option>
+                <option value="new">{{ t('Сначала новые') }}</option>
+                <option value="old">{{ t('Сначала старые') }}</option>
+                <option value="score">{{ t('По оценке') }}</option>
+                <option value="low">{{ t('Низкие оценки') }}</option>
+                <option value="size">{{ t('Самые большие') }}</option>
               </select>
-              <div class="grid-switch" aria-label="Размер карточек">
+              <div class="grid-switch" :aria-label="t('Размер карточек')">
                 <button
                   :class="{ chosen: grid === 'normal' }"
-                  aria-label="Крупная сетка"
+                  :aria-label="t('Крупная сетка')"
                   :aria-pressed="grid === 'normal'"
                   @click="grid = 'normal'"
                 >
@@ -1412,7 +1413,7 @@ onBeforeUnmount(() => {
                 </button>
                 <button
                   :class="{ chosen: grid === 'compact' }"
-                  aria-label="Компактная сетка"
+                  :aria-label="t('Компактная сетка')"
                   :aria-pressed="grid === 'compact'"
                   @click="grid = 'compact'"
                 >
@@ -1449,7 +1450,7 @@ onBeforeUnmount(() => {
                   />
                   <span v-if="view === 'series' && photo.series_pick" class="best-label"
                     ><Star :size="13" />{{
-                      photo.series_pick === 1 ? 'Лучший в серии' : 'Другой ракурс'
+                      photo.series_pick === 1 ? t('Лучший в серии') : t('Другой ракурс')
                     }}</span
                   >
                   <span v-if="photo.kind === 'video'" class="video-label"
@@ -1473,7 +1474,7 @@ onBeforeUnmount(() => {
                   <span v-else class="photo-caption"
                     ><strong>{{ photo.name }}</strong
                     ><small>{{
-                      categories[photo.category] || (photo.kind === 'video' ? 'Видео' : '')
+                      categories[photo.category] || (photo.kind === 'video' ? t('Видео') : '')
                     }}</small></span
                   >
                 </button>
@@ -1484,9 +1485,9 @@ onBeforeUnmount(() => {
                   :disabled="savingStars.has(photo.id)"
                   :aria-pressed="!!photo.favourite"
                   :aria-label="
-                    (photo.favourite ? 'Убрать из избранного · ' : 'В избранное · ') + photo.name
+                    (photo.favourite ? t('Убрать из избранного · ') : t('В избранное · ')) + photo.name
                   "
-                  :title="photo.favourite ? 'Убрать из избранного' : 'В избранное'"
+                  :title="photo.favourite ? t('Убрать из избранного') : t('В избранное')"
                   @click="toggleFavourite(photo)"
                 >
                   <Heart :size="16" :fill="photo.favourite ? 'currentColor' : 'none'" />
@@ -1494,9 +1495,9 @@ onBeforeUnmount(() => {
                 <button
                   v-if="batchView && !photo.favourite"
                   class="tile-check"
-                  :aria-label="'Выбрать ' + photo.name"
+                  :aria-label="t('Выбрать ') + photo.name"
                   :aria-pressed="selectionById.has(photo.id)"
-                  title="Выбрать кадр · Shift для диапазона"
+                  :title="t('Выбрать кадр · Shift для диапазона')"
                   @click="toggleSelected(photo.id, $event)"
                 >
                   <Check :size="15" />
@@ -1506,9 +1507,9 @@ onBeforeUnmount(() => {
           </section>
           <div v-if="photos.length < total" ref="sentinel" class="load-more">
             <button v-if="appendFailed" class="subtle-button" @click="more">
-              Повторить загрузку
+              {{ t('Повторить загрузку') }}
             </button>
-            <span v-else role="status">{{ appending ? 'Загрузка…' : '' }}</span>
+            <span v-else role="status">{{ appending ? t('Загрузка…') : '' }}</span>
           </div>
         </template>
 
@@ -1530,16 +1531,16 @@ onBeforeUnmount(() => {
           <h2>
             {{
               reason && !searchValue && !year && !mediaKind && !best
-                ? 'В этой группе больше нет предложений'
+                ? t('В этой группе больше нет предложений')
                 : searchValue || year || best || reason || mediaKind
-                  ? 'Ничего не нашлось'
+                  ? t('Ничего не нашлось')
                   : !stats.sources.length
-                    ? 'Добавьте папку с фотографиями'
+                    ? t('Добавьте папку с фотографиями')
                     : collection
-                      ? 'Коллекция пока пуста'
+                      ? t('Коллекция пока пуста')
                       : view === 'all'
-                        ? 'Здесь появятся снимки'
-                        : 'Здесь пока пусто'
+                        ? t('Здесь появятся снимки')
+                        : t('Здесь пока пусто')
             }}
           </h2>
           <button
@@ -1548,31 +1549,31 @@ onBeforeUnmount(() => {
             @click="clearFilters"
           >
             {{
-              reason && !year && !mediaKind && !searchValue ? 'Все предложения' : 'Сбросить фильтры'
+              reason && !year && !mediaKind && !searchValue ? t('Все предложения') : t('Сбросить фильтры')
             }}
           </button>
           <p v-else-if="view === 'favourites' && stats.sources.length">
-            Нажмите на сердечко в углу миниатюры или откройте снимок и нажмите «В избранное».
+            {{ t('Нажмите на сердечко в углу миниатюры или откройте снимок и нажмите «В избранное».') }}
           </p>
           <p v-else-if="view === 'review' && stats.sources.length">
-            Сейчас нет снимков, требующих решения.
+            {{ t('Сейчас нет снимков, требующих решения.') }}
           </p>
           <p v-else-if="view.endsWith('discarded') && stats.sources.length">
-            Нажмите «На удаление» при просмотре, чтобы добавить сюда файл. Он останется на диске.
+            {{ t('Нажмите «На удаление» при просмотре, чтобы добавить сюда файл. Он останется на диске.') }}
           </p>
           <p v-else-if="!stats.sources.length">
-            Выберите папку на компьютере. AI Photo Manager соберёт библиотеку и запустит анализ.
+            {{ t('Выберите папку на компьютере. AI Photo Manager соберёт библиотеку и запустит анализ.') }}
           </p>
           <p v-else-if="collection || view === 'all'">
             {{
               stats.total
-                ? 'Результаты будут появляться по мере обработки.'
-                : 'Проверьте подключённые папки.'
+                ? t('Результаты будут появляться по мере обработки.')
+                : t('Проверьте подключённые папки.')
             }}
           </p>
           <div v-if="!stats.sources.length" class="empty-actions">
             <button class="primary-button" @click="folderDialog = 'add'">
-              <FolderPlus :size="18" /> Выбрать папку
+              <FolderPlus :size="18" /> {{ t('Выбрать папку') }}
             </button>
             <button
               v-if="stats.sample"
@@ -1583,12 +1584,12 @@ onBeforeUnmount(() => {
                   .catch((failure) => notify(failure.message))
               "
             >
-              Подключить photos
+              {{ t('Подключить photos') }}
             </button>
           </div>
         </div>
         <div v-else-if="loading" class="initial-loading" aria-live="polite">
-          <RefreshCw :size="17" /> Загружаем библиотеку…
+          <RefreshCw :size="17" /> {{ t('Загружаем библиотеку…') }}
         </div>
       </main>
     </div>
@@ -1628,12 +1629,11 @@ onBeforeUnmount(() => {
     @updated="updatePhoto"
     @browse="go"
   />
-  <Modal v-if="errors" title="Файлы с ошибками" @close="errors = null">
+  <Modal v-if="errors" :title="t('Файлы с ошибками')" @close="errors = null">
     <div class="modal-body">
-      <p v-if="!errors.length" class="modal-note">Сейчас ошибок нет.</p>
+      <p v-if="!errors.length" class="modal-note">{{ t('Сейчас ошибок нет.') }}</p>
       <p v-else-if="errors.length < stats.errors" class="modal-note">
-        Показаны последние {{ errors.length }} из {{ count(stats.errors) }}. Повторная обработка
-        затронет все файлы с ошибками.
+        {{ t('Показаны последние') }} {{ errors.length }} {{ t('из') }} {{ count(stats.errors) }}{{ t('. Повторная обработка затронет все файлы с ошибками.') }}
       </p>
       <ul class="errors-list">
         <li v-for="(item, i) in errors" :key="i">
@@ -1643,13 +1643,13 @@ onBeforeUnmount(() => {
     </div>
     <footer v-if="errors.length" class="modal-footer">
       <button class="primary-button" @click="control('retry')">
-        <RefreshCw :size="16" /> Повторить обработку
+        <RefreshCw :size="16" /> {{ t('Повторить обработку') }}
       </button>
     </footer>
   </Modal>
   <Modal
     v-if="rename"
-    :title="view === 'person' ? 'Портрет' : 'Название события'"
+    :title="view === 'person' ? t('Портрет') : t('Название события')"
     @close="rename = false"
   >
     <form @submit.prevent="nameEvent">
@@ -1657,29 +1657,29 @@ onBeforeUnmount(() => {
         <input
           v-model="titleInput"
           class="full-input"
-          aria-label="Название"
+          :aria-label="t('Название')"
           :maxlength="view === 'person' ? 60 : 90"
-          :placeholder="view === 'person' ? 'Как зовут человека?' : ''"
+          :placeholder="view === 'person' ? t('Как зовут человека?') : ''"
           autofocus
         />
         <template v-if="view === 'person'">
           <button type="button" class="text-button" @click="startMerge">
-            Объединить с другими портретами
+            {{ t('Объединить с другими портретами') }}
           </button>
           <button type="button" class="text-button" @click="personEdit({ hidden: true })">
-            Скрыть из списка людей
+            {{ t('Скрыть из списка людей') }}
           </button>
         </template>
       </div>
       <footer class="modal-footer">
-        <button class="primary-button" :disabled="!titleInput.trim()">Сохранить</button>
+        <button class="primary-button" :disabled="!titleInput.trim()">{{ t('Сохранить') }}</button>
       </footer>
     </form>
   </Modal>
   <div v-if="notice" class="toast" role="status">
     {{ notice }}
-    <button v-if="undoSeries" class="text-button" @click="restoreSeries">Отменить</button>
-    <button class="clear-search" aria-label="Закрыть уведомление" @click="notice = ''">
+    <button v-if="undoSeries" class="text-button" @click="restoreSeries">{{ t('Отменить') }}</button>
+    <button class="clear-search" :aria-label="t('Закрыть уведомление')" @click="notice = ''">
       <X :size="17" />
     </button>
   </div>

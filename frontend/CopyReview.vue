@@ -1,4 +1,5 @@
 <script setup>
+import { t } from './i18n.js';
 import { computed, ref, onMounted } from 'vue';
 import { Check } from 'lucide-vue-next';
 import Modal from './Modal.vue';
@@ -47,11 +48,10 @@ async function submit() {
 }
 </script>
 <template>
-  <Modal title="Какую копию оставить?" :busy="busy" @close="emit('close')" class="copy-review">
+  <Modal :title="t('Какую копию оставить?')" :busy="busy" @close="emit('close')" class="copy-review">
     <div class="copy-summary">
       <p>
-        Отметьте файл, который останется в библиотеке. Остальные попадут в список на удаление. На диске
-        ничего не изменится.
+        {{ t('Отметьте файл, который останется в библиотеке. Остальные попадут в список на удаление. На диске ничего не изменится.') }}
       </p>
       <label v-if="plan?.groups.length"
         ><input
@@ -61,28 +61,28 @@ async function submit() {
           :disabled="busy"
           @change="plan.groups.forEach((g) => (g.enabled = $event.target.checked))"
         />
-        Все группы · {{ selected.length }} из {{ plan.groups.length }}</label
+        {{ t('Все группы ·') }} {{ selected.length }} {{ t('из') }} {{ plan.groups.length }}</label
       >
       <p v-if="plan?.groups.length === 500">
-        Показаны первые 500 групп. Следующие будут доступны после разбора.
+        {{ t('Показаны первые 500 групп. Следующие будут доступны после разбора.') }}
       </p>
     </div>
     <div class="copy-list">
-      <p v-if="!plan && !error" role="status">Проверяем совпадения…</p>
-      <p v-if="plan && !plan.groups.length">Нет доступных пар. Проверьте подключение папок.</p>
+      <p v-if="!plan && !error" role="status">{{ t('Проверяем совпадения…') }}</p>
+      <p v-if="plan && !plan.groups.length">{{ t('Нет доступных пар. Проверьте подключение папок.') }}</p>
       <article v-for="group in plan?.groups" :key="group.files[0].id">
         <label
           ><input
             type="checkbox"
             v-model="group.enabled"
             :disabled="busy"
-            :aria-label="'Разобрать группу ' + group.files[0].path"
+            :aria-label="t('Разобрать группу ') + group.files[0].path"
           />
           <img :src="image(group.files[0])" loading="lazy" alt="" />
         </label>
         <div>
           <small
-            >{{ fileCount(group.files.length) }} · совпадают байт в байт · по
+            >{{ fileCount(group.files.length) }} {{ t('· совпадают байт в байт · по') }}
             {{ formatBytes(group.files[0].size) }}</small
           >
           <label
@@ -100,18 +100,18 @@ async function submit() {
             {{ file.path }}
             <Check v-if="group.enabled && file.id === group.keep" :size="15" />
           </label>
-          <small v-if="group.fixed">Оставляем защищённый файл по вашему прежнему выбору.</small>
+          <small v-if="group.fixed">{{ t('Оставляем защищённый файл по вашему прежнему выбору.') }}</small>
         </div>
       </article>
     </div>
     <p v-if="error" role="alert" class="error-box">
-      {{ error }} <button class="text-button" @click="load">Обновить</button>
+      {{ error }} <button class="text-button" @click="load">{{ t('Обновить') }}</button>
     </p>
     <footer class="modal-footer">
       <span v-if="copies">{{ formatBytes(bytes) }}</span>
-      <button class="subtle-button" @click="emit('close')" :disabled="busy">Отмена</button>
+      <button class="subtle-button" @click="emit('close')" :disabled="busy">{{ t('Отмена') }}</button>
       <button class="primary-button" :disabled="!copies || busy || !!error" @click="submit">
-        В список на удаление · {{ fileCount(copies) }}
+        {{ t('В список на удаление ·') }} {{ fileCount(copies) }}
       </button>
     </footer>
   </Modal>

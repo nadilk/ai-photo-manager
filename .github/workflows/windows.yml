@@ -1,0 +1,70 @@
+name: Windows
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Prepare isolated test directory and video tools
+        run: |
+          "PHOTO_DATA_DIR=$env:RUNNER_TEMP\apm-tests" >> $env:GITHUB_ENV
+          "PHOTO_QUALITY_DIR=$env:RUNNER_TEMP\apm-quality" >> $env:GITHUB_ENV
+          .\setup-video.ps1
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check
+      - run: npm run test:ui
+      - name: Build desktop installer
+        run: .\desktop\build.ps1
+      - name: Install, restart, upgrade and uninstall without Ollama
+        run: .\quality\clean-windows.ps1 -Installer (Resolve-Path release\AI-Photo-Manager-Setup.exe)
+      - name: Prepare release files
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_NAME -ne "v$version") { throw 'Tag does not match package.json' }
+          Set-Location release
+          $file = 'AI-Photo-Manager-Setup.exe'
+          "$((Get-FileHash $file).Hash.ToLowerInvariant())  $file" | Set-Content SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: installer
+          path: |
+            release/AI-Photo-Manager-Setup.exe
+            release/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installer
+      - name: Create a draft for manual review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" AI-Photo-Manager-Setup.exe SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes

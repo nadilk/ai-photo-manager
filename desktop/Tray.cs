@@ -11,7 +11,7 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("AI Photo Manager")]
 [assembly: System.Reflection.AssemblyProduct("AI Photo Manager")]
-[assembly: System.Reflection.AssemblyVersion("2.4.47.0")]
+[assembly: System.Reflection.AssemblyVersion("2.5.0.0")]
 
 namespace PhotoManager
 {
@@ -26,9 +26,9 @@ namespace PhotoManager
         };
         readonly NotifyIcon icon;
         readonly ContextMenuStrip menu = new ContextMenuStrip();
-        readonly ToolStripMenuItem progress = new ToolStripMenuItem("Запуск…") { Enabled = false };
-        readonly ToolStripMenuItem pause = new ToolStripMenuItem("Приостановить анализ") { Enabled = false };
-        readonly ToolStripMenuItem startup = new ToolStripMenuItem("Запускать при входе в Windows");
+        readonly ToolStripMenuItem progress = new ToolStripMenuItem(Ui.Text("Запуск…", "Starting…")) { Enabled = false };
+        readonly ToolStripMenuItem pause = new ToolStripMenuItem(Ui.Text("Приостановить анализ", "Pause analysis")) { Enabled = false };
+        readonly ToolStripMenuItem startup = new ToolStripMenuItem(Ui.Text("Запускать при входе в Windows", "Start at Windows sign-in"));
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 300 };
         readonly EventWaitHandle show, stop;
         readonly Runtime runtime;
@@ -40,6 +40,7 @@ namespace PhotoManager
 
         sealed class State
         {
+            public string language {get;set;}
             public int total {get;set;}
             public int analyzed {get;set;}
             public bool paused {get;set;}
@@ -114,14 +115,14 @@ namespace PhotoManager
             pendingPage = launch ? "" : null;
             menu.ShowImageMargin = false;
             menu.ShowCheckMargin = true;
-            var open = menu.Items.Add("Открыть " + Name, null, (s,e) => Open(""));
+            var open = menu.Items.Add(Ui.Text("Открыть ", "Open ") + Name, null, (s,e) => Open(""));
             open.Font = new Font(menu.Font, FontStyle.Bold);
-            menu.Items.Add("На разбор", null, (s,e) => Open("#view=review"));
-            menu.Items.Add("На удаление", null, (s,e) => Open("#view=discarded"));
+            menu.Items.Add(Ui.Text("На разбор", "Review"), null, (s,e) => Open("#view=review"));
+            menu.Items.Add(Ui.Text("На удаление", "Marked for removal"), null, (s,e) => Open("#view=discarded"));
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(progress);
             menu.Items.Add(pause);
-            menu.Items.Add("Настройки ИИ", null, (s,e) => Open("#view=settings"));
+            menu.Items.Add(Ui.Text("Настройки ИИ", "AI settings"), null, (s,e) => Open("#view=settings"));
             pause.Click += async (s,e) => await ToggleAnalysis();
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(startup);
@@ -137,7 +138,7 @@ namespace PhotoManager
                     }
                 } catch (Exception ex) { Report(ex.Message); }
             };
-            menu.Items.Add("Выход и остановка сервера", null, (s,e) => ExitThread());
+            menu.Items.Add(Ui.Text("Выход и остановка сервера", "Quit and stop server"), null, (s,e) => ExitThread());
             icon = new NotifyIcon {
                 Text = Name, Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath),
                 ContextMenuStrip = menu, Visible = true
@@ -151,7 +152,7 @@ namespace PhotoManager
                 if (show.WaitOne(0)) Open("");
                 if (busy || DateTime.UtcNow < nextPoll) return;
                 if (!runtime.Active) {
-                    progress.Text = "Сервер остановлен";
+                    progress.Text = Ui.Text("Сервер остановлен", "Server stopped");
                     ready = false;
                     pause.Enabled = false;
                     nextPoll = DateTime.UtcNow.AddSeconds(20);
@@ -199,11 +200,20 @@ namespace PhotoManager
                 var json = await api.GetStringAsync("api/status");
                 if (closing) return;
                 var state = new JavaScriptSerializer().Deserialize<State>(json);
+                if (state.language != null && Ui.Language != state.language) {
+                    Ui.Language = state.language;
+                    menu.Items[0].Text = Ui.Text("Открыть ", "Open ") + Name;
+                    menu.Items[1].Text = Ui.Text("На разбор", "Review");
+                    menu.Items[2].Text = Ui.Text("На удаление", "Marked for removal");
+                    menu.Items[6].Text = Ui.Text("Настройки ИИ", "AI settings");
+                    startup.Text = Ui.Text("Запускать при входе в Windows", "Start at Windows sign-in");
+                    menu.Items[9].Text = Ui.Text("Выход и остановка сервера", "Quit and stop server");
+                }
                 ready = true;
                 paused = state.paused;
                 pause.Enabled = true;
-                pause.Text = paused ? "Продолжить анализ" : "Приостановить анализ";
-                string label = paused ? "Пауза" : state.issue != null ? "Ожидание модели" : "Обработано";
+                pause.Text = paused ? Ui.Text("Продолжить анализ", "Resume analysis") : Ui.Text("Приостановить анализ", "Pause analysis");
+                string label = paused ? Ui.Text("Пауза", "Pause") : state.issue != null ? Ui.Text("Ожидание модели", "Waiting for model") : Ui.Text("Обработано", "Processed");
                 progress.Text = String.Format("{0} · {1:N0} / {2:N0}", label, state.analyzed, state.total);
                 icon.Text = Name + "\n" + progress.Text;
                 if (state.issue != null && DateTime.UtcNow > nextModelCheck) {
@@ -223,7 +233,7 @@ namespace PhotoManager
                 if (ready) runtime.Log(ex.Message);
                 ready = false;
                 pause.Enabled = false;
-                progress.Text = "Подключение к серверу…";
+                progress.Text = Ui.Text("Подключение к серверу…", "Connecting to server…");
             } finally {
                 nextPoll = DateTime.UtcNow.AddSeconds(ready ? 10 : 1);
                 busy = false;

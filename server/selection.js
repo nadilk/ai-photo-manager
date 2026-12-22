@@ -40,13 +40,13 @@ export function temporaryPurpose(purpose) {
 }
 
 const valuableScreen =
-  /(?:^|[^а-яё])чат[а-яё]*|переписк|мессенджер|сообщени|редактор[а-яё]* кода|квитанци|кассовый чек|банк|плат[её]ж|договор|презентаци|урок|инструкци/iu;
+  /(?:^|[^а-яё])чат[а-яё]*|переписк|мессенджер|сообщени|редактор[а-яё]* кода|квитанци|кассовый чек|банк|плат[её]ж|договор|презентаци|урок|инструкци|\b(?:chat|messages?|code editor|receipt|bank|payment|contract|presentation|lesson|instructions)\b/iu;
 
 // Positive evidence of an activity or a keepsake. Merely mentioning a
 // person, an item of clothing or a body part is deliberately insufficient.
-const activity = /(?:реб[её]нок|малыш|девочк[аи]|мальчик|дети).{0,48}(?:рису[ею]т|игра[ею]т|леп[ия]т|танцу[ею]т|обнима|сме[ею]т)|держит на руках (?:младен|реб[её]н|малыш)|вручение подар|задува[ею]т свеч/iu;
-const keepsake = /(?:^|[^а-яё])(?:букет|открытк|подарок|подарочн|граффити|маникюр|вышитым именем|ручная работа|детск[а-яё]+ рисунк|кольц[оа] на .{0,16}пальце|кольцом на .{0,16}пальце|экспонат|коллекция|образец минерала)/iu;
-const practical = /ценник|этикетк|штрихкод|поврежд|поломк|царапин|измерени|инструкци|показани|экран компьютер/iu;
+const activity = /(?:реб[её]нок|малыш|девочк[аи]|мальчик|дети).{0,48}(?:рису[ею]т|игра[ею]т|леп[ия]т|танцу[ею]т|обнима|сме[ею]т)|держит на руках (?:младен|реб[её]н|малыш)|вручение подар|задува[ею]т свеч|\b(?:(?:child|baby|girl|boy|children).{0,48}(?:drawing|playing|dancing|hugging|laughing)|holding a baby|blowing out candles)\b/iu;
+const keepsake = /(?:^|[^а-яё])(?:букет|открытк|подарок|подарочн|граффити|маникюр|вышитым именем|ручная работа|детск[а-яё]+ рисунк|кольц[оа] на .{0,16}пальце|кольцом на .{0,16}пальце|экспонат|коллекция|образец минерала)|\b(?:bouquet|gift|graffiti|manicure|handmade|exhibit|collection|greeting card)\b/iu;
+const practical = /ценник|этикетк|штрихкод|поврежд|поломк|царапин|измерени|инструкци|показани|экран компьютер|\b(?:price tag|label|barcode|damage|scratch|measurement|instructions|readings|computer screen)\b/iu;
 
 export function needsDetailCheck(photo, facts) {
   const { purpose, original } = facts.selection ?? {};
@@ -67,12 +67,12 @@ export function needsFaceCropCheck(photo, facts) {
   return photo.kind === 'photo' && (photo.manual_private ?? photo.private) === 0 &&
     photo.category === 'portraits' && facts.pose === 'not_posed' && !photo.truncated &&
     !facts.faceCrop && !photo.suggested && facts.selection?.purpose === 'memory' &&
-    /крупный план|близкий план|лиц[ао]|улыбается в камер/iu.test(photo.label);
+    /\b(?:close[- ]up|face|smiling at the camera)\b|крупный план|близкий план|лиц[ао]|улыбается в камер/iu.test(photo.label);
 }
 
 export function temporaryFood(photo, facts) {
   return photo.kind === 'photo' && photo.category === 'food' &&
-    /остатк[иа] (?:ед|пищ)|недоеден/iu.test(photo.label) &&
+    /\b(?:leftovers|half-eaten)\b|остатк[иа] (?:ед|пищ)|недоеден/iu.test(photo.label) &&
     !facts.event && facts.pose === 'not_posed' && facts.issues?.includes('framing') &&
     facts.scores?.composition <= 5;
 }
@@ -115,7 +115,7 @@ export function resolvePurpose(photo, observed, facts = {}) {
     if (observed === 'inspection') {
       if (photo.category === 'screens' && valuableScreen.test(photo.label)) return 'record';
       if (
-        /выполня[а-яё]* упражнен|тренируетс|тренируются|танцуют|играют вместе/iu.test(photo.label)
+        /\b(?:exercising|training|dancing|playing together)\b|выполня[а-яё]* упражнен|тренируетс|тренируются|танцуют|играют вместе/iu.test(photo.label)
       )
         return 'memory';
     }

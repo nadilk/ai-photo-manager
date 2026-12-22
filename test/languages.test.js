@@ -1,0 +1,83 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { readFileSync, readdirSync } from 'node:fs';
+import { ollama } from '../server/model.js';
+import { topicsFor, browseTopics, mentionsOnePerson } from '../server/topics.js';
+import { matchPreferences } from '../server/personal.js';
+import { message } from '../server/messages.js';
+import english from '../frontend/english.js';
+
+test('all translated UI literals have a matching English string', () => {
+  for (const file of readdirSync('frontend').filter(name => /\.(vue|js)$/.test(name))) {
+    const source = readFileSync('frontend/' + file, 'utf8');
+    for (const [, text] of source.matchAll(/\bt\('([^'\n]+)'\)/gu)) {
+      assert.ok(english[text], file + ' ' + text);
+      assert.doesNotMatch(english[text], /[а-яё]/iu);
+    }
+  }
+  assert.equal(message('Модель не найдена', 'ru'), 'Модель не найдена');
+  assert.equal(message('Модель не найдена', 'en'), 'Model missing');
+  assert.equal(message('Файлов вне устройства — 3. Для анализа сохраните их на компьютер.', 'en'),
+    'Offline files · 3. Download them to this computer to enable analysis.');
+});
+
+test('English topics distinguish live shows, group portraits, real animals and scenery', () => {
+  for (const [category, label, extras, expected] of [
+    ['celebrations', 'A band performs on a brightly lit stage.', [], 'concerts'],
+    ['portraits', 'Two smiling women posing for a selfie.', [], 'together'],
+    ['animals', 'A dog running on the beach', ['outdoors'], 'outdoors'],
+    ['food', 'A birthday cake with lit candles', ['celebrations'], 'celebrations'],
+    ['everyday', 'Fish swimming in a pond', [], 'animals'],
+
+  ]) assert.ok(topicsFor(category, label, extras).includes(expected), label);
+  assert.deepEqual(JSON.parse(browseTopics('["portraits"]', 'Две подруги делают селфи')), ['together']);
+  assert.ok(!topicsFor('animals', 'A stuffed toy dog').includes('animals'));
+  assert.ok(!topicsFor('everyday', 'A concert poster').includes('concerts'));
+  assert.equal(mentionsOnePerson('Woman smiling on a trail'), true);
+  assert.deepEqual(JSON.parse(browseTopics('["travel","outdoors"]', 'Mountain lake')), ['outdoors']);
+});
+
+test('English lexical candidates still need literal evidence and explicit decisions', async () => {
+  const rows = ['A dog on a sofa', 'Sandy beach', 'A cat'].map(label => ({ label, kind: 'photo' }));
+  const answers = [{ matches: [] }, { evidence: 'dog', action: 'review' },
+    { evidence: 'ocean', action: 'keep' }];
+  const result = await matchPreferences('local', { prompt: 'Review dogs. Keep beach photos.', rows },
+    async body => {
+      assert.doesNotMatch(body.messages[0].content, /[а-яё]/iu);
+      return answers.shift();
+    }, undefined, true);
+  assert.deepEqual(result, { item0: 'review', item1: 'default', item2: 'default' });
+  assert.equal(answers.length, 0);
+});
+
+test('model requests use the selected language directly, including retries and story names', async t => {
+  const messages = [];
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    messages.push(JSON.parse(body).messages);
+    const data = {
+      title: 'Walk', caption: 'Lake', event: '', category: 'outdoors', extraTopics: [],
+      privacy: 'public', portrait: 'not_posed', issues: [],
+      scores: { sharpness: 8, lighting: 7, composition: 7, moment: 8 },
+    };
+    res.end(JSON.stringify({ done: true, message: { content: JSON.stringify(data) } }));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  let lang = 'ru';
+  const service = ollama('http://127.0.0.1:' + server.address().port, () => lang);
+  for (lang of ['ru', 'en', 'ru']) {
+    const result = await service.analyze('local', ['synthetic'], 'video', undefined, true);
+    assert.equal(JSON.parse(result.facts).language ?? 'ru', lang);
+    await service.nameStory('local', []);
+    const [analysis, story] = messages.splice(0);
+    assert.match(analysis[0].content, lang === 'ru' ? /Russian sentence/ : /English sentence/);
+    assert.match(analysis[1].content, lang === 'ru' ? /Russian caption/ : /English caption/);
+    assert.match(story[0].content, lang === 'ru' ? /русское название/ : /English album title/);
+    if (lang === 'en') assert.doesNotMatch(JSON.stringify(analysis), /Russian|[а-яё]/iu);
+  }
+});

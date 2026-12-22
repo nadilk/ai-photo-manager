@@ -59,9 +59,9 @@ namespace PhotoManager
                     } else {
                         var parts = command.Split(' ');
                         if (parts.Length != 3 || parts[0] != "apply" || revision != parts[1] || options == null)
-                            throw new InvalidOperationException("Обновите список моделей и повторите выбор.");
+                            throw new InvalidOperationException(Ui.Text("Обновите список моделей и повторите выбор.", "Refresh the models and select again."));
                         var choice = options.SingleOrDefault(x => x.Id == parts[2]);
-                        if (choice == null) throw new InvalidOperationException("Модель недоступна.");
+                        if (choice == null) throw new InvalidOperationException(Ui.Text("Модель недоступна.", "Model unavailable."));
                         // Do not silently change a local copy to a network download.
                         // A different plan requires a new explicit choice.
                         var agreed = plan;
@@ -71,7 +71,7 @@ namespace PhotoManager
                             (choice.Embedded && (agreed.NeedEngine != plan.NeedEngine ||
                             agreed.NeedModel != plan.NeedModel || agreed.Download != plan.Download ||
                             agreed.Space != plan.Space)))
-                            throw new InvalidOperationException("Список моделей изменился. Проверьте выбранный вариант.");
+                            throw new InvalidOperationException(Ui.Text("Список моделей изменился. Проверьте выбранный вариант.", "The list changed. Check your selection."));
                         var last = "";
                         Action<string,int> progress = (stage, percent) => {
                             string key = stage + percent;
@@ -82,11 +82,11 @@ namespace PhotoManager
                         if (choice.Embedded) await Task.Run(() => plan.Prepare(token, progress));
                         token.ThrowIfCancellationRequested();
                         await runtime.Activate(choice, choice.Embedded && plan.Pull, token, progress);
-                        message = "Модель проверена и готова к работе";
+                        message = Ui.Text("Модель проверена и готова к работе", "Model verified and ready");
                         if (choice.Embedded && (plan.NeedEngine || plan.NeedModel)) await Inspect();
                     }
                 } catch (Exception e) {
-                    if (token.IsCancellationRequested) message = "Настройка отменена";
+                    if (token.IsCancellationRequested) message = Ui.Text("Настройка отменена", "Setup canceled");
                     else { error = e.Message; runtime.Log(e.ToString()); }
                 } finally {
                     operation = null;

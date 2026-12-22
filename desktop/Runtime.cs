@@ -158,7 +158,7 @@ namespace PhotoManager
 
         public void Start()
         {
-            if (Listening(4318)) throw new Exception("Порт 4318 занят. Закройте ранее запущенный сервер.");
+            if (Listening(4318)) throw new Exception(Ui.Text("Порт 4318 занят. Закройте ранее запущенный сервер.", "Port 4318 is in use. Close the previous server."));
             EnsureModel();
             server = Spawn(Path.Combine(home, "node.exe"), "server/main.js", null);
         }
@@ -182,7 +182,7 @@ namespace PhotoManager
             var candidate = Choice.Id == choice.Id && Choice.Engine == choice.Engine ? session : new ModelSession(choice);
             try {
                 StartModel(candidate);
-                if (candidate.Child == null) throw new IOException("Движок Ollama не найден.");
+                if (candidate.Child == null) throw new IOException(Ui.Text("Движок Ollama не найден.", "Ollama engine not found."));
                 await AiSetup.Verify(candidate.Host, choice.Model, pull, token, report);
                 token.ThrowIfCancellationRequested();
                 choice.Save();

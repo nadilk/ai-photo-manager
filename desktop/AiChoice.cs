@@ -5,6 +5,14 @@ using Microsoft.Win32;
 
 namespace PhotoManager
 {
+    static class Ui
+    {
+        public static volatile string Language = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
+        public static string Text(string ru, string en) {
+            return Language == "ru" ? ru : en;
+        }
+    }
+
     sealed class AiChoice
     {
         public const string DefaultModel = "qwen3.5:9b";
@@ -20,7 +28,7 @@ namespace PhotoManager
         public string Id { get { return Embedded ? "embedded" : Model; } }
         public string Name { get { return Names[Model]; } }
         public override string ToString() {
-            return Embedded ? "Встроенная  ·  " + Name + "  —  Рекомендуется" : "Системная Ollama  ·  " + Name;
+            return Embedded ? Ui.Text("Встроенная  ·  ", "Built-in  ·  ") + Name + Ui.Text("  —  Рекомендуется", "  —  Recommended") : Ui.Text("Системная Ollama  ·  ", "System Ollama  ·  ") + Name;
         }
 
         AiChoice(string root, string tag) {

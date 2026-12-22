@@ -6,8 +6,8 @@ import { modelImage } from './media.js';
 // Stored in series_checks.scene. A change of comparison type invalidates
 // the previous votes even when the two files themselves have not changed.
 const modes = ['people', 'scene', 'page', 'vehicle', 'workspace', 'link'];
-const cabin = /автомобил|салон[ае]? машин|приборн\S* панел|рулев\S* колес|панель управлени\S* климат/iu;
-const workspace = /офис|коворкинг|переговорн\S* комнат/iu;
+const cabin = /автомобил|салон[ае]? машин|приборн\S* панел|рулев\S* колес|панель управлени\S* климат|\b(?:car interior|dashboard|steering wheel|climate control)\b/iu;
+const workspace = /офис|коворкинг|переговорн\S* комнат|\b(?:office|coworking|meeting room)\b/iu;
 function sceneMode(a, b) {
   if ([a, b].every((p) => p.topics.includes('documents'))) return 'page';
   if ([a, b].every((p) => p.topics.includes('tech') && cabin.test(p.label))) return 'vehicle';
@@ -86,7 +86,7 @@ function compatibleViews(a, b, faces) {
     p.topics.some((t) => ['screens', 'documents', 'together'].includes(t));
   if (excluded(a) || excluded(b)) return false;
   // Adjacent products in a display often have nearly identical colours.
-  const inventory = /на складе|на витрине|на стеллаже|на полке магазина/iu;
+  const inventory = /на складе|на витрине|на стеллаже|на полке магазина|\b(?:in a warehouse|on a store shelf)\b/iu;
   if (inventory.test(a.label) && inventory.test(b.label)) return false;
   const first = faces.get(a.id), second = faces.get(b.id);
   if (!first?.length || !second?.length) return true;

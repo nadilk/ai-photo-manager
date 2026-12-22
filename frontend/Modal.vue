@@ -1,4 +1,5 @@
 <script setup>
+import { t } from './i18n.js';
 import { onMounted, ref } from 'vue';
 import { X } from 'lucide-vue-next';
 
@@ -51,7 +52,7 @@ function dismiss(event) {
           class="icon-button"
           type="button"
           :disabled="busy"
-          aria-label="Закрыть"
+          :aria-label="t('Закрыть')"
           @click="emit('close')"
         >
           <X :size="20" />

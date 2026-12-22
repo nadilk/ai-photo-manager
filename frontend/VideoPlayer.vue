@@ -1,4 +1,5 @@
 <script setup>
+import { t } from './i18n.js';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { Maximize, Minimize, Pause, Play, RotateCcw, Volume2, VolumeX } from 'lucide-vue-next';
 
@@ -16,7 +17,7 @@ const muted = ref(false);
 const speed = ref(1);
 const speeds = [1, 1.25, 1.5, 2, 0.5, 0.75];
 const playLabel = computed(() =>
-  ended.value ? 'Сначала' : paused.value ? 'Воспроизвести' : 'Пауза',
+  ended.value ? t('Сначала') : paused.value ? t('Воспроизвести') : t('Пауза'),
 );
 let hideTimer, clickTimer;
 
@@ -136,12 +137,12 @@ onBeforeUnmount(() => {
       @error="emit('error')"
     />
     <span v-if="buffering" class="video-wait" role="status">{{
-      convert ? 'Готовим видео…' : 'Загрузка…'
+      convert ? t('Готовим видео…') : t('Загрузка…')
     }}</span>
     <button v-else-if="paused" class="stage-play" :aria-label="playLabel" @click="toggle">
       <component :is="ended ? RotateCcw : Play" :size="26" />
     </button>
-    <div class="transport" role="group" aria-label="Управление видео">
+    <div class="transport" role="group" :aria-label="t('Управление видео')">
       <input
         type="range"
         class="seek"
@@ -151,20 +152,20 @@ onBeforeUnmount(() => {
         :value="current"
         :disabled="!length"
         :style="{ '--fill': (100 * current) / (length || 1) + '%' }"
-        aria-label="Перемотка"
+        :aria-label="t('Перемотка')"
         :aria-valuetext="clock(current)"
         @input="seek($event.target.valueAsNumber)"
       />
       <div class="video-row">
-        <button :aria-label="playLabel" :title="playLabel + ' · Пробел'" @click="toggle">
+        <button :aria-label="playLabel" :title="playLabel + t(' · Пробел')" @click="toggle">
           <component :is="paused ? Play : Pause" :size="19" fill="currentColor" />
         </button>
         <output
           >{{ clock(current) }} <span>/ {{ clock(length) }}</span></output
         >
         <button
-          :aria-label="muted ? 'Включить звук' : 'Выключить звук'"
-          title="Звук · M"
+          :aria-label="muted ? t('Включить звук') : t('Выключить звук')"
+          :title="t('Звук · M')"
           @click="mute"
         >
           <component :is="muted ? VolumeX : Volume2" :size="19" />
@@ -177,20 +178,20 @@ onBeforeUnmount(() => {
           step="0.01"
           :value="muted ? 0 : volume"
           :style="{ '--fill': (muted ? 0 : 100 * volume) + '%' }"
-          aria-label="Громкость"
+          :aria-label="t('Громкость')"
           @input="sound($event.target.valueAsNumber)"
         />
         <button
           class="speed"
-          title="Скорость воспроизведения"
-          :aria-label="'Скорость ' + speed"
+          :title="t('Скорость воспроизведения')"
+          :aria-label="t('Скорость ') + speed"
           @click="faster"
         >
           {{ speed }}×
         </button>
         <button
-          :aria-label="full ? 'Выйти из полноэкранного режима' : 'На весь экран'"
-          title="Во весь экран · F"
+          :aria-label="full ? t('Выйти из полноэкранного режима') : t('На весь экран')"
+          :title="t('Во весь экран · F')"
           @click="emit('fullscreen')"
         >
           <component :is="full ? Minimize : Maximize" :size="18" />
