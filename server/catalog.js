@@ -17,11 +17,11 @@ const review =
   "(p.for_review=1 OR (p.duplicate_of IS NOT NULL AND p.personal IS NOT 'keep')) AND p.decision IS NULL AND p.favourite=0";
 const reason = `CASE WHEN p.duplicate_of IS NOT NULL THEN 'copies'
   WHEN p.learned_review=1 THEN 'learned'
-  WHEN p.personal='review' OR json_extract(p.facts,'$.selection.purpose') IN ('inspection','diagnostic','fragment','accidental') THEN 'utility' ELSE 'quality' END`;
+  WHEN p.personal='review' OR p.utility_reason IS NOT NULL OR json_extract(p.facts,'$.selection.purpose') IN ('inspection','diagnostic','fragment','accidental') THEN 'utility' ELSE 'quality' END`;
 const selected = `
   p.id,p.name,p.kind,p.taken,p.modified,p.width,p.height,p.country,p.city,p.album_score AS score,p.favourite,p.decision,
   p.label,p.series_id,p.series_pick,p.event_id,p.media_state,p.analysis_state,p.duplicate_of,p.for_review AS suggested,p.learned_review,p.personal,CASE WHEN p.personal IN ('keep','review') THEN p.personal_reason END AS personalReason,p.size,p.duration,p.codec,p.video_color,
-  json_extract(p.facts,'$.selection.purpose') AS purpose,json_extract(p.facts,'$.issues[0]') AS issue,
+  p.utility_reason AS utilityReason,json_extract(p.facts,'$.selection.purpose') AS purpose,json_extract(p.facts,'$.issues[0]') AS issue,
   json_extract(${topics},'$[0]') AS category,${visibility} AS visibility
 `;
 const ranking = 'coalesce(p.album_score, 0) DESC, coalesce(p.focus, 0) DESC, p.id ASC';

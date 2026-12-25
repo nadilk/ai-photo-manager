@@ -20,6 +20,8 @@ The tray icon opens the library. Right-click it to pause analysis, disable start
 
 ## Understanding a recommendation
 
+You may have taken several photos of an appliance to compare models or show a repair. The app looks for similar views taken close together, product labels and signs of damage. It can suggest these shots for **Review** even when they are sharp. Choose **Keep** or add a favorite to restore the full album rating for these suggestions.
+
 The four scores describe sharpness, lighting, composition and timing. The album score can be lower for documents, screenshots, temporary shots or clear defects. A low priority does not by itself mean you should delete a photo. Check the image and the explanation in the detail view.
 
 In **AI settings → My selection rules**, describe what to keep and what to review. **Check photos and video frames directly** uses the image and sampled video frames. Turn it off for faster caption matching. Existing rules keep their previous mode on upgrade.

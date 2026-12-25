@@ -74,6 +74,7 @@ export async function fixture(page) {
     taken: '2024-05-11',
     suggested: true,
   }));
+  Object.assign(photos[0], { utilityReason: 'objectSet', score: 3.5, visualScore: 8 });
   photos[5].kind = 'video';
   photos[5].name = 'Клип.webm';
   const models = {

@@ -36,6 +36,9 @@ export const defects = {
 };
 
 export const selectionReasons = {
+  marking: 'В кадре маркировка или серийный номер. Проверьте, нужны ли ещё эти данные.',
+  condition: 'Похоже, здесь снимали повреждение или ремонт. Нужен ли ещё этот кадр?',
+  objectSet: 'Вы сняли один предмет несколько раз. Возможно, эти кадры нужны были для сравнения.',
   diagnostic: 'На видео виден технический журнал программы',
   inspection: 'Временный снимок для проверки деталей или замеров',
   fragment: 'В кадре только фрагмент без самостоятельного сюжета',
@@ -43,6 +46,9 @@ export const selectionReasons = {
 };
 
 const reviewLabels = {
+  marking: 'Маркировка товара',
+  condition: 'Состояние предмета',
+  objectSet: 'Несколько кадров одного предмета',
   diagnostic: 'Журнал программы',
   inspection: 'Временный снимок',
   fragment: 'Фрагмент без сюжета',
@@ -53,5 +59,5 @@ export function reviewReason(photo) {
   if (photo.duplicate_of) return defects.duplicate;
   if (photo.personal === 'review') return photo.label || 'По вашему правилу';
   if (photo.learned_review === 1) return 'По вашим решениям';
-  return reviewLabels[photo.purpose] || defects[photo.issue] || '';
+  return reviewLabels[photo.utilityReason ?? photo.purpose] || defects[photo.issue] || '';
 }

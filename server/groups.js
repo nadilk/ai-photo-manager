@@ -3,6 +3,7 @@ import { distance } from './geography.js';
 import { getSetting, transaction, visibility } from './db.js';
 import { topicsFor, completeAnimalSequence } from './topics.js';
 import { learnReview } from './review-learning.js';
+import { objectReview } from './object-review.js';
 import { checkSeriesFocus } from './portrait-quality.js';
 
 const minute = 60000;
@@ -220,7 +221,9 @@ export function rebuildGroups(db) {
   const photos = db
     .prepare(
       `
-    SELECT p.id, p.kind, p.digest, p.signature, p.width, p.height, p.taken, p.taken_ms, p.truncated,
+    SELECT p.id, p.kind, p.source_id, p.duration, p.digest, p.signature, p.width, p.height, p.taken, p.taken_ms, p.truncated,
+      p.utility_reason, CASE WHEN coalesce(p.manual_category,p.category) IN ('tech','everyday') THEN
+        EXISTS (SELECT 1 FROM faces f WHERE f.photo=p.id) END AS hasFace,
       p.lat, p.lon, p.city, p.country, p.series_id, p.event_id, p.series_excluded,
       p.facts,p.label,p.category,p.manual_category,p.topics AS oldTopics,
       CASE WHEN p.category='together' THEN EXISTS (
@@ -262,13 +265,18 @@ export function rebuildGroups(db) {
   const checked = reviewSeries(db, grouped.series, sceneCandidate, eligible, possibleLink);
   grouped.series = checked.series;
   const saveFocus = checkSeriesFocus(db, grouped.series, photos);
+  const utility = objectReview(photos);
+  // Let learned keep votes override practical shots just like other suggestions.
+  // Only change the grouping snapshot, never the model's stored measurements.
+  for (const p of photos)
+    if (utility.has(p.id) && !p.favourite && !p.decision) p.suggested = 1;
   const saveReview = learnReview(db, photos, grouped.series);
   const picks = new Map();
   for (const series of grouped.series) {
     completeAnimalSequence(series);
     const candidates = series.map((p) =>
       p.personal === 'review' || p.personal === 'keep'
-        ? { ...p, score: p.album_score, suggested: p.for_review }
+        ? { ...p, score: p.album_score, suggested: Number(p.personal === 'review') }
         : p.learned_review == null ? p : { ...p, suggested: p.learned_review },
     );
     choosePicks(candidates).forEach((p, i) => picks.set(p.id, i + 1));
@@ -312,6 +320,8 @@ export function rebuildGroups(db) {
       'UPDATE photos SET duplicate_of = ? WHERE id = ? AND duplicate_of IS NOT ?',
     );
     const updatePick = db.prepare('UPDATE photos SET series_pick=? WHERE id=?');
+    const updateUtility = db.prepare(`UPDATE photos AS p SET utility_reason=? WHERE id=? AND facts IS ?
+      AND manual_category IS ? AND ${visibility}=? AND present AND available`);
     const updateTopics = db.prepare(
       'UPDATE photos SET topics=?,category=? WHERE id=? AND facts IS ?',
     );
@@ -322,6 +332,9 @@ export function rebuildGroups(db) {
       if (row.series_pick !== rank) updatePick.run(rank, row.id);
       const id = row.duplicate_of ?? null;
       if (row.old_duplicate !== id) updateDuplicate.run(id, row.id, id);
+      const reason = utility.get(row.id) ?? null;
+      if (row.utility_reason !== reason)
+        updateUtility.run(reason, row.id, row.facts, row.manual_category, row.visible);
     }
     saveReview();
   });

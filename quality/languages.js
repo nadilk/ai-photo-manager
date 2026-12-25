@@ -48,6 +48,8 @@ try {
     await button('Connect folder').click();
     await page.locator('.photo-card').first().click();
     await button('Next photo').waitFor();
+    await page.getByText(/You captured the same object/).waitFor();
+    await page.getByText(/restore the full album rating/).waitFor();
     await page.keyboard.press('Escape');
     await nav('Review');
     await button('Start review').click();

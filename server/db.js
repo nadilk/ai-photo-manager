@@ -164,26 +164,30 @@ export function openDatabase(file) {
     );
   // Album ranking is separate from quality and never sets a review flag.
   // Replacing a virtual column leaves the measured scores intact.
-  if (getSetting(db, 'albumRanking') !== '2') transaction(db, () => {
-    if (getSetting(db, 'albumRanking') === '2') return;
-    if (columns.has('album_score')) db.exec('ALTER TABLE photos DROP COLUMN album_score');
+  if (!columns.has('utility_reason')) transaction(db, () => {
+    const current = new Set(db.prepare('PRAGMA table_xinfo(photos)').all().map(c => c.name));
+    if (current.has('utility_reason')) return;
+    if (!current.has('learned_review')) {
+      db.exec('ALTER TABLE photos ADD COLUMN learned_review INTEGER CHECK(learned_review IN (0,1))');
+      db.exec('DROP TRIGGER IF EXISTS clear_review_example');
+    }
+    if (current.has('for_review')) db.exec('ALTER TABLE photos DROP COLUMN for_review');
+    if (current.has('album_score')) db.exec('ALTER TABLE photos DROP COLUMN album_score');
+    db.exec(`ALTER TABLE photos ADD COLUMN utility_reason TEXT;
+      ALTER TABLE photos ADD COLUMN for_review INTEGER GENERATED ALWAYS AS
+      (CASE personal WHEN 'review' THEN 1 WHEN 'keep' THEN 0
+        ELSE coalesce(learned_review, max(suggested,
+          utility_reason IS NOT NULL AND decision IS NULL AND favourite=0)) END) VIRTUAL;`);
     db.exec(`ALTER TABLE photos ADD COLUMN album_score REAL GENERATED ALWAYS AS
       (CASE WHEN personal='review' AND decision IS NULL AND favourite=0 THEN min(score,3.5)
+        WHEN utility_reason IS NOT NULL AND for_review AND decision IS NULL AND favourite=0
+          THEN min(score,3.5)
         WHEN kind='photo' AND coalesce(manual_private,private)=0
           AND coalesce(manual_category,category) IN ('documents','screens')
           AND favourite=0 AND decision IS NOT 'keep' AND personal IS NOT 'keep'
           THEN min(score,6.5)
         ELSE score END) VIRTUAL`);
-    setSetting(db, 'albumRanking', '2');
-  });
-  if (!columns.has('learned_review')) transaction(db, () => {
-    if (db.prepare("SELECT 1 FROM pragma_table_info('photos') WHERE name='learned_review'").get()) return;
-    if (columns.has('for_review')) db.exec('ALTER TABLE photos DROP COLUMN for_review');
-    db.exec(`ALTER TABLE photos ADD COLUMN learned_review INTEGER CHECK(learned_review IN (0,1));
-      ALTER TABLE photos ADD COLUMN for_review INTEGER GENERATED ALWAYS AS
-      (CASE personal WHEN 'review' THEN 1 WHEN 'keep' THEN 0
-        ELSE coalesce(learned_review, suggested) END) VIRTUAL;
-      DROP TRIGGER IF EXISTS clear_review_example;`);
+    setSetting(db, 'albumRanking', '3');
   });
   if (!columns.has('video_color')) db.exec('ALTER TABLE photos ADD COLUMN video_color TEXT');
   if (!columns.has('topics')) {
@@ -199,7 +203,17 @@ export function openDatabase(file) {
   // imply rejection: confirmation is recorded by the successful recycle path.
   if (!columns.has('review_example'))
     db.exec('ALTER TABLE photos ADD COLUMN review_example TEXT');
-  db.exec(`CREATE INDEX IF NOT EXISTS by_review_example ON photos(review_example)
+  db.exec(`CREATE TRIGGER IF NOT EXISTS invalidate_utility
+    AFTER UPDATE OF size,modified,manual_private,private,manual_category,category,
+      facts,label,present,available,suggested ON photos
+    WHEN NEW.utility_reason IS NOT NULL AND (
+      OLD.size != NEW.size OR OLD.modified != NEW.modified OR
+      coalesce(NEW.manual_private,NEW.private,-1) != 0 OR
+      OLD.manual_category IS NOT NEW.manual_category OR OLD.category IS NOT NEW.category OR
+      OLD.facts IS NOT NEW.facts OR OLD.label IS NOT NEW.label OR
+      NOT NEW.present OR NOT NEW.available OR NEW.suggested)
+    BEGIN UPDATE photos SET utility_reason=NULL WHERE id=NEW.id; END;
+    CREATE INDEX IF NOT EXISTS by_review_example ON photos(review_example)
       WHERE review_example IS NOT NULL;
     CREATE TRIGGER IF NOT EXISTS clear_review_example
     AFTER UPDATE OF size,modified,manual_private,private,present ON photos

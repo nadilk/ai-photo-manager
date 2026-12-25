@@ -153,6 +153,8 @@ async function audit(page, url, width, state) {
   await search.fill('нет');
   await click('Сбросить фильтры');
   await card.click();
+  await page.getByText(/Вы сняли один предмет/).waitFor();
+  await page.getByText(/вернёт полную оценку для альбома/).waitFor();
   await checkBackdrop(page, dialog);
   await card.click();
   await click('На весь экран');

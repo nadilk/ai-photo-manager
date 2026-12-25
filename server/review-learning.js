@@ -73,7 +73,7 @@ function words(p) {
   );
 }
 
-function sameSubject(a, b) {
+export function sameSubject(a, b) {
   let dot = 0;
   if (a.visual?.length && a.visual.length === b.visual?.length) {
     for (let i = 0; i < a.visual.length; i++) dot += a.visual[i] * b.visual[i];

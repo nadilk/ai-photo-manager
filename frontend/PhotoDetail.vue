@@ -137,8 +137,8 @@ const reasons = computed(() => [
     : entry.value.learned_review === 0
       ? [t('Вы часто оставляли похожие кадры')]
       : []),
-  ...(entry.value.suggested && selectionReasons[entry.value.purpose]
-    ? [selectionReasons[entry.value.purpose]]
+  ...(entry.value.suggested && selectionReasons[entry.value.utilityReason ?? entry.value.purpose]
+    ? [selectionReasons[entry.value.utilityReason ?? entry.value.purpose]]
     : []),
   ...(entry.value.duplicate_of ? [defects.duplicate] : []),
   ...(entry.value.facts?.issues || [])
@@ -152,6 +152,7 @@ watch(
     () => props.photo.visibility,
     () => props.photo.modified,
     () => props.photo.purpose,
+    () => props.photo.utilityReason,
     () => props.photo.personal,
     () => props.photo.learned_review,
     () => props.photo.score,
@@ -360,6 +361,9 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscr
           class="modal-note"
         >
           {{ t('Оценка для альбома учитывает ваше правило.') }}
+        </p>
+        <p v-else-if="entry.utilityReason && entry.visualScore > entry.score" class="modal-note">
+          {{ t('Техническая оценка —') }} {{ score(entry.visualScore) }}{{ t('. «Оставить» или добавление в избранное вернёт полную оценку для альбома.') }}
         </p>
         <p v-else-if="entry.visualScore > entry.score" class="modal-note">
           {{ t('Техническая оценка —') }} {{ score(entry.visualScore) }}{{ t('. У документов и снимков экрана ниже приоритет в альбоме. «Оставить» или добавление в избранное снимет ограничение.') }}
