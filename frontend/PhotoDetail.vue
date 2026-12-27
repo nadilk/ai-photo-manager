@@ -65,7 +65,7 @@ const decisionBusy = ref(false);
 const locked = computed(() => busy.value || props.undoBusy || decisionBusy.value);
 async function decide(action) {
   if (locked.value) return;
-  const photo = props.photo;
+  const photo = entry.value;
   decisionBusy.value = true;
   error.value = '';
   try {
@@ -151,15 +151,17 @@ watch(
     () => props.photo.id,
     () => props.photo.visibility,
     () => props.photo.modified,
+    () => props.photo.edit_revision,
     () => props.photo.purpose,
     () => props.photo.utilityReason,
     () => props.photo.personal,
     () => props.photo.learned_review,
     () => props.photo.score,
   ],
-  async ([id, visibility, modified], previous, onCleanup) => {
+  async ([id, visibility, modified, revision], previous, onCleanup) => {
     const controller = new AbortController();
     onCleanup(() => controller.abort());
+    if (revision !== previous[3]) detail.value = null;
     if (id !== previous[0] || visibility !== previous[1] || modified !== previous[2]) {
       info.value?.scrollTo(0, 0);
       detail.value = null;
@@ -175,7 +177,9 @@ watch(
         !controller.signal.aborted &&
         id === props.photo.id &&
         visibility === props.photo.visibility &&
-        modified === props.photo.modified
+        modified === props.photo.modified &&
+        result.modified === modified &&
+        (revision == null || result.edit_revision === revision)
       ) {
         detail.value = result;
       }
@@ -194,7 +198,7 @@ async function edit(values) {
   try {
     const result = await api('/photos/' + photo.id + access(photo), {
       method: 'PATCH',
-      body: values,
+      body: { ...values, edit_revision: photo.edit_revision },
     });
     if (photo.id === props.photo.id) detail.value = result;
     emit('updated', result, photo.visibility);

@@ -10,6 +10,8 @@ const streams = new Set();
 let name = 'Первая версия';
 let opened = 0;
 let originPending = 2;
+let originDeferred = 0;
+let appVersion;
 app.get('/api/events', (req, res) => {
   assert.equal(req.query.shared, '1');
   res.type('text/event-stream');
@@ -23,7 +25,7 @@ app.get('/api/status', (_, res) =>
     sources: [{}],
     total: 1,
     analyzed: 1,
-    originTotal: 2, originPending, checkingVideos: originPending > 0,
+    appVersion, originTotal: 2, originPending, originDeferred, checkingVideos: originPending > 0,
     review: 0,
     years: [],
     notifications: [],
@@ -77,6 +79,15 @@ try {
   assert.equal(opened, 2);
   assert.equal(streams.size, 1);
   originPending = 0;
+  originDeferred = 1;
+  appVersion = '99.1.2';
+  await change('Ожидание повторной проверки');
+  await Promise.all(pages.map(async page => {
+    await page.getByText('Обновить вкладку').waitFor();
+    await page.locator('.status-button').filter({ hasText: 'Видео отложены' }).filter({ hasText: '50%' }).waitFor();
+  }));
+  originDeferred = 0;
+  appVersion = undefined;
   await change('Новый владелец соединения');
   await Promise.all(pages.map(page => page.locator('.status-button').filter({ hasText: '100%' }).waitFor()));
   // The foreground page need not own the stream. Simulate focus explicitly

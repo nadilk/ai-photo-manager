@@ -7,7 +7,7 @@ import { applyDecisions, conflict } from './review-history.js';
 export function copyPlan(db) {
   const rows = db
     .prepare(
-      `SELECT p.id,p.path,p.digest,p.size,p.modified,p.decision,p.copy_keeper,
+      `SELECT p.id,p.edit_revision,p.path,p.digest,p.size,p.modified,p.decision,p.copy_keeper,
     p.duplicate_of,p.favourite,p.personal FROM photos p
     WHERE p.present AND p.available AND p.media_state='ready' AND ${visibility}=0
       AND p.decision IS NOT 'discard' AND length(p.digest)=64
@@ -44,7 +44,7 @@ export function previewCopies(db) {
   };
 }
 
-export function stageCopies(db, body) {
+export function stageCopies(db, body, busy = new Set()) {
   const { revision, keep } = body;
   if (
     !Array.isArray(keep) ||
@@ -63,6 +63,7 @@ export function stageCopies(db, body) {
     for (const { fixed, files } of plan.groups) {
       const survivor = files.find((p) => selected.has(p.id));
       if (!survivor) continue;
+      if (files.some(p => busy.has(p.id))) conflict('Эти файлы уже обрабатываются.');
       if (fixed && survivor !== files[0]) conflict('Защищённую фотографию нельзя отметить на удаление.');
       count++;
       for (const photo of files) {

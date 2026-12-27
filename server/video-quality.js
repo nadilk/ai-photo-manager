@@ -163,13 +163,14 @@ export async function reviewVideoMoments(photo, result, loadFrames) {
   return { ...result, suggested: enough ? 0 : result.suggested, facts: JSON.stringify(facts) };
 }
 
-function coversClip(duration, images, times) {
+export function coversClip(duration, images, times, minimum = 3) {
   return (
-    images.length >= 3 &&
+    Array.isArray(images) && Array.isArray(times) && Number.isFinite(duration) &&
+    images.length >= minimum &&
     images.length === times.length &&
     duration > 0 &&
     times[0] <= duration * 0.15 &&
     times.at(-1) >= duration * 0.85 &&
-    times.every((t, i) => t >= 0 && t <= duration && (!i || times[i - 1] < t))
+    times.every((t, i) => Number.isFinite(t) && t >= 0 && t <= duration && (!i || times[i - 1] < t))
   );
 }

@@ -76,9 +76,10 @@ export function reuseRows(current, incoming, key) {
 }
 
 export async function api(url, options = {}) {
+  const { onProgress } = options;
   const response = await fetch('/api' + url, {
     ...options,
-    headers: options.body ? { 'Content-Type': 'application/json' } : undefined,
+    headers: options.body ? { 'Content-Type': 'application/json', ...(onProgress && { Accept: 'application/x-ndjson' }) } : undefined,
     body: options.body && JSON.stringify(options.body),
   });
   if (!response.ok) {
@@ -86,6 +87,19 @@ export async function api(url, options = {}) {
     throw new Error(problem.error || t('AI Photo Manager не отвечает. Проверьте локальный сервер.'));
   }
   if (response.status !== 204 && response.status !== 202) {
+    if (onProgress && response.headers.get('content-type')?.includes('application/x-ndjson')) {
+      let tail = '';
+      for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+        const lines = (tail + chunk).split('\n');
+        tail = lines.pop();
+        for (const line of lines) {
+          const event = JSON.parse(line);
+          if (event.result) return event.result;
+          onProgress(event);
+        }
+      }
+      throw new Error(t('Исход переноса неизвестен. Проверьте Корзину и обновите список.'));
+    }
     const data = await response.json();
     if (url.startsWith('/collections/category') && Array.isArray(data))
       for (const album of data) if (!album.custom) album.title = t(album.title);

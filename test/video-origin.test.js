@@ -11,7 +11,7 @@ import { analysisProgress } from '../frontend/progress.js';
 
 const frames = { images: ['first','last'], times: [1,19] };
 const facts = JSON.stringify({ selection: { purpose: 'memory' }, extraTopics: [] });
-const row = { kind: 'video', visible: 0, topics: ['portraits'], facts, analysis_state: 'ready' };
+const row = { kind: 'video', duration: 20, visible: 0, topics: ['portraits'], facts, analysis_state: 'ready' };
 
 test('require both playback and physical display evidence over the clip', async () => {
   for (const [scene, evidence, reason] of [
@@ -48,7 +48,7 @@ test('resume after restart and protect prior decisions on two connections', t =>
     VALUES (1,?,'x','video','ready','ready',1,1,0,20,'portraits',8,?,?,?,?)`);
   for (const [id,decision,fav,personal] of [[1,null,0,null],[2,'keep',0,null],
     [3,'discard',0,null],[4,null,1,null],[5,null,0,'keep']]) add.run(String(id),facts,decision,fav,personal);
-  const result = {scene:'playback', evidence:'display'};
+  const result = {scene:'playback', evidence:'display', times:frames.times};
   let queue = videoQueue(db);
   const first = queue.next();
   assert.equal(queue.commit(first,result),1);
@@ -77,4 +77,43 @@ test('resume after restart and protect prior decisions on two connections', t =>
   assert.equal(queue.next(),undefined);
   tab.exec("DELETE FROM photos WHERE id=1");
   assert.equal(libraryStatus(db).originDeferred,0);
+});
+
+test('invalid timeline never reaches inference, including an unknown or audio-only tail', async () => {
+  for (const [duration, times] of [[null,[0,2]], [0,[0,0]], [2,[0,3]], [2,[2,0]],
+    [2,[NaN,2]], [2,[0,1]], [2,[0,1,2]], [2,[0,0]]]) {
+    const r = await inspectVideoOrigin({images:frames.images,times},duration,assert.fail);
+    assert.equal(r.scene,'insufficient');
+    assert.equal(r.evidence,null);
+  }
+});
+
+test('skip protected videos, resume after edits and cache only compatible exact copies', t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  db.exec("INSERT INTO sources(path) VALUES('lib')");
+  for (const path of ['a','b'])
+    db.prepare(`INSERT INTO photos(source_id,path,name,kind,media_state,analysis_state,size,
+      modified,private,duration,category,score,facts,digest)
+      VALUES(1,?,'x','video','ready','ready',1,1,0,20,'portraits',8,?,'same')`).run(path,facts);
+  const queue = videoQueue(db);
+  const first = queue.next();
+  const result = {version:1,scene:'playback',evidence:'display',model:'v',times:frames.times};
+  db.exec('UPDATE photos SET manual_private=1');
+  assert.equal(queue.commit(first,result),0);
+  assert.equal(queue.next(),undefined);
+  assert.equal(libraryStatus(db).originSkipped,2);
+  db.exec('UPDATE photos SET manual_private=0');
+  db.prepare('INSERT INTO video_origin VALUES(?,?,NULL)').run(first.id,'{"version":0}');
+  assert.equal(queue.commit(queue.next(), result),1);
+  const second = queue.next();
+  assert.deepEqual(queue.cached(second,'v'),result);
+  assert.ok(!queue.cached(second,'other'));
+  assert.ok(!queue.cached({...second,duration:5},'v'));
+  assert.equal(queue.commit(second,null),1);
+  const stats = libraryStatus(db);
+  assert.equal(analysisProgress(stats).percent,50);
+  assert.equal(analysisProgress(stats).label,'Видео отложены');
+  assert.equal(analysisProgress({...stats,originPending:1,originDeferred:0,checkingVideos:true,
+    indexActive:true,scanning:true}).label,'Проверка видео');
 });

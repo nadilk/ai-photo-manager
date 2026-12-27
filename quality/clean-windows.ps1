@@ -28,7 +28,7 @@ try {
       [Reflection.AssemblyName]::GetAssemblyName($exe).Version.ToString(3) -ne $version) {
     throw 'Installer, tray and package versions must match.'
   }
-  foreach ($file in 'node.exe','setup-video.ps1','dist\index.html','licenses\npm-notices.txt','resources\tools\clip.onnx','resources\geography\cities1000.zip') {
+  foreach ($file in 'node.exe','Recycle.exe','shared\progress.js','setup-video.ps1','dist\index.html','licenses\npm-notices.txt','resources\tools\clip.onnx','resources\geography\cities1000.zip') {
     if (!(Test-Path (Join-Path $root $file))) { throw "Missing $file" }
   }
   Write-Result 'Installed'
@@ -37,7 +37,7 @@ try {
     Start-Sleep -Milliseconds 500
     try { $status = Invoke-RestMethod "$base/status" -TimeoutSec 3; break } catch {}
   }
-  if (!$status.desktop -or $status.total -ne 0 -or $status.sources.Count -ne 0 -or
+  if (!$status.desktop -or $status.appVersion -ne $version -or $status.progress.stage -ne 'empty' -or $status.total -ne 0 -or $status.sources.Count -ne 0 -or
       (Invoke-RestMethod "$base/settings/prompt").prompt -or (Invoke-RestMethod "$base/settings/learning").kept) {
     throw 'First run must open an empty desktop library.'
   }

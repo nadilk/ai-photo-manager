@@ -240,7 +240,7 @@ test(
     assert.equal((await request('/photos/' + restricted.id + '/thumb?access=private')).status, 200);
     const released = await update(
       '/photos/' + restricted.id + '?access=private',
-      { manual_private: false },
+      { manual_private: false, edit_revision: restricted.edit_revision },
       'PATCH',
     );
     assert.equal(released.status, 200);
@@ -248,7 +248,10 @@ test(
     assert.equal((await json('/photos?q=' + encodeURIComponent('ПЕРВЫЙ'))).count, 1);
 
     // The gallery edits via PATCH rather than the bulk review endpoint.
-    const galleryChoice = (decision) => update('/photos/' + restricted.id, { decision }, 'PATCH');
+    const galleryChoice = async (decision) => update('/photos/' + restricted.id,
+      { decision, edit_revision: (await json('/photos/' + restricted.id)).edit_revision }, 'PATCH');
+    assert.equal((await update('/photos/' + restricted.id,
+      { decision: 'keep', edit_revision: restricted.edit_revision }, 'PATCH')).status, 409);
     assert.equal((await galleryChoice('discard')).status, 200);
     assert.equal((await json('/settings/learning')).marked, 1);
     assert.equal((await update('/settings/language', { language: 'xx' }, 'PUT')).status, 400);

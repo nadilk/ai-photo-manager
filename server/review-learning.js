@@ -1,3 +1,4 @@
+import { originOutcome } from './video-origin.js';
 import { criteria } from '../shared/library.js';
 import { getSetting, setSetting, transaction, visibility } from './db.js';
 
@@ -50,7 +51,8 @@ function describe(p, series) {
   const facts = JSON.parse(p.facts);
   const scores = facts?.portrait?.originalScores ?? facts?.scores;
   const purpose = facts?.selection?.purpose;
-  const topic = p.manual_category ?? p.category;
+  const topic = p.kind === 'video' && originOutcome(p.origin, p.duration) === 'playback'
+    ? 'playback' : p.manual_category ?? p.category;
   if (!topic || !purpose || !dimensions.every((k) => Number.isFinite(scores?.[k]))) return;
   const issues = [...new Set(facts.issues ?? [])]
     .filter((k) => k !== 'blur' || !facts.portrait?.motionCap).sort().join(',');
@@ -106,6 +108,8 @@ export function archiveDecision(db, p) {
       (p.manual_private ?? p.private) !== 0 || p.duplicate_of || p.truncated ||
       !p.taken || !p.facts || p.analysis_state !== 'ready' || ['keep','review'].includes(p.personal) ||
       db.prepare('SELECT 1 FROM photos WHERE digest=? AND id!=? AND present').get(p.digest, p.id)) return;
+  if (p.kind === 'video')
+    p.origin = db.prepare('SELECT result FROM video_origin WHERE photo=?').get(p.id)?.result;
   const item = describe(p, p.series_id != null || p.review_example.endsWith(':series'));
   if (!item) return;
   const vector = db.prepare('SELECT embedding FROM vision WHERE photo=?').get(p.id)?.embedding;
@@ -123,7 +127,8 @@ function trainingIndex(db) {
     index.get(context).push({ values: JSON.parse(scores), day, label, digest, vote: 1,
       visual: embedding && new Float32Array(embedding.buffer, embedding.byteOffset, embedding.byteLength / 4) });
   }
-  const rows = db.prepare(`SELECT p.kind,p.category,p.manual_category,p.taken,p.facts,p.label,p.series_id,
+  const rows = db.prepare(`SELECT p.kind,p.duration,p.category,p.manual_category,p.taken,p.facts,p.label,p.series_id,
+    (SELECT result FROM video_origin WHERE photo=p.id) AS origin,
     p.digest,p.review_example,(SELECT embedding FROM vision WHERE photo=p.id) AS vector
     ${examples}`).iterate();
   for (const row of rows) {

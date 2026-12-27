@@ -84,18 +84,20 @@ test('recycling requires an explicit second decision and rejects content replace
       `insert into photos(source_id,path,name,size,modified,kind,media_state,private,digest)
  values(1,?,'test',8,?,'photo','ready',0,?)`,
     ).run(file, modified, await sha256(file));
-    const item = { id: 1, size: 8, modified, decision: null };
+    const item = { id: 1, size: 8, modified, edit_revision: 0, decision: null };
     const request = { items: [item], action: 'recycle', confirm: 'windows-recycle' };
     let calls = 0;
     const simulate = async ([src], options) => {
       assert.equal(options.glob, false);
       calls++;
       await rename(src, src + '.staged');
+      return new Set([1]);
     };
     await assert.rejects(reviewBatch(db, request, 0, simulate));
     await reviewBatch(db, { ...request, action: 'discard' }, 0, simulate);
     const feedback = () => db.prepare('SELECT review_example FROM photos WHERE id=1').get().review_example;
     assert.equal(feedback(), 'discard');
+    item.edit_revision++;
     item.decision = 'discard';
     await assert.rejects(reviewBatch(db, { ...request, confirm: '' }, 0, simulate));
     await assert.rejects(reviewBatch(db, request, 1, simulate));
@@ -175,7 +177,7 @@ test('a freshly indexed private photo can be moved immediately and only a succes
       .jpeg().toBuffer();
     await writeFile(file, jpeg);
     const modified = Math.trunc((await stat(file)).mtimeMs);
-    const item = { id: 1, size: jpeg.length, modified, decision: null };
+    const item = { id: 1, size: jpeg.length, modified, edit_revision: 0, decision: null };
     const photo = { ...item, root, path: file, name: 'fresh.jpg', kind: 'photo' };
     const { digest } = await prepareMedia(photo, { previews: root });
     const previews = ['.webp', '.jpg'].map(suffix => path.join(root, previewKey(photo) + suffix));
@@ -183,6 +185,7 @@ test('a freshly indexed private photo can be moved immediately and only a succes
     db.prepare(`INSERT INTO photos(source_id,path,name,size,modified,kind,media_state,private,digest)
       VALUES(1,?,?,?,?, 'photo','ready',1,?)`).run(file, photo.name, item.size, modified, digest);
     await reviewBatch(db, { items: [item], action: 'discard' }, 1);
+    item.edit_revision++;
     item.decision = 'discard';
     const request = { items: [item], action: 'recycle', confirm: 'windows-recycle' };
     const blocked = async () => { throw new Error('busy'); };
@@ -190,7 +193,7 @@ test('a freshly indexed private photo can be moved immediately and only a succes
     for (const preview of previews) assert.ok((await stat(preview)).size > 0);
     assert.equal(db.prepare('SELECT decision FROM photos WHERE id=1').get().decision, 'discard');
     const staged = file + '.staged';
-    const move = ([src]) => rename(src, staged);
+    const move = async ([src]) => { await rename(src, staged); return new Set([1]); };
     assert.equal((await reviewBatch(db, request, 1, move, root)).changed, 1);
     assert.deepEqual(await readFile(staged), jpeg);
     // Windows permits renaming a memory-mapped JPEG, but shrinking it fails

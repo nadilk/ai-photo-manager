@@ -1,10 +1,10 @@
 import { locale, t } from './i18n.js';
 import { api, fileCount } from './library.js';
 
-export function reviewRequest(privateView, action, rows, filter) {
-  const items = rows.map(({ id, size, modified, decision }) => ({ id, size, modified, decision }));
+export function reviewRequest(privateView, action, rows, filter, onProgress) {
+  const items = rows.map(({ id, size, modified, decision, edit_revision }) => ({ id, size, modified, decision, edit_revision }));
   return api('/review' + (privateView ? '?access=private' : ''), {
-    method: 'POST',
+    method: 'POST', onProgress,
     body: { items, action, filter, confirm: action === 'recycle' ? 'windows-recycle' : action === 'unhide' ? 'show-in-library' : undefined },
   });
 }

@@ -1,7 +1,7 @@
 import { privateAssessment } from './selection.js';
 import { archiveDecision } from './review-learning.js';
 import { removePreviews } from './playback.js';
-import trash from 'trash';
+import { recycleFiles } from './recycle.js';
 import { stat } from 'node:fs/promises';
 import { assertSource, confirmedMissing } from './files.js';
 import { sha256 } from './media.js';
@@ -15,9 +15,26 @@ import { stageCopies } from './review-copies.js';
 const inFlight = new Set();
 export const recycling = () => inFlight.size > 0;
 
-export function privateRevision(photo) {
+export function assertEditable(photo, revision) {
+  if (inFlight.has(photo.id)) conflict('Эти файлы уже обрабатываются.');
+  if (photo.edit_revision !== revision) conflict('Решения изменились. Обновите список.');
+}
+
+export function privateRevision(photo, hide = true) {
   const facts = typeof photo.facts === 'string' ? JSON.parse(photo.facts) : photo.facts;
-  return facts && !facts.issues?.includes('truncated') ? privateAssessment(facts, photo) : null;
+  if (!facts || facts.issues?.includes('truncated')) return null;
+  if (!hide) {
+    const { publicAssessment, ...original } = facts;
+    if (!publicAssessment) return null;
+    original.selection.purpose = publicAssessment.purpose;
+    return { ...publicAssessment, facts: JSON.stringify(original) };
+  }
+  if (facts.publicAssessment) return null;
+  const revised = privateAssessment(facts, photo);
+  if (!revised) return null;
+  const publicAssessment = { score: photo.score, suggested: photo.suggested,
+    purpose: facts.selection.purpose };
+  return { ...revised, facts: JSON.stringify({ ...JSON.parse(revised.facts), publicAssessment }) };
 }
 
 // The cleanup queue holds only the numeric preview key, never a source path.
@@ -40,7 +57,7 @@ export async function cleanRecycled(db, previews) {
   }
 }
 
-function clearHistory(db, ids) {
+export function clearHistory(db, ids) {
   db.prepare(
     `DELETE FROM review_history WHERE EXISTS (
        SELECT 1 FROM json_each(changes) WHERE json_extract(value,'$.id') IN (SELECT value FROM json_each(?))
@@ -79,11 +96,11 @@ export function migrateRecycled(db) {
   });
 }
 
-export async function reviewBatch(db, body, access, remove = trash, previews) {
+export async function reviewBatch(db, body, access, remove = recycleFiles, previews, progress = () => {}) {
   const { items, action } = body ?? {};
   if (action === 'undo' && [0, 1].includes(access))
     return undoDecision(db, access, body.undoId, inFlight);
-  if (action === 'copies' && access === 0) return stageCopies(db, body);
+  if (action === 'copies' && access === 0) return stageCopies(db, body, inFlight);
   const moving = (action === 'hide' && access === 0 && body.filter?.scope === 'all') ||
     (action === 'unhide' && access === 1 && body.filter?.scope === 'private' &&
       body.confirm === 'show-in-library');
@@ -103,6 +120,7 @@ export async function reviewBatch(db, body, access, remove = trash, previews) {
     const row = Number.isSafeInteger(item?.id) && read.get(item.id, access);
     if (
       !row ||
+      row.edit_revision !== item.edit_revision ||
       row.size !== item.size ||
       row.modified !== item.modified ||
       row.decision !== item.decision ||
@@ -127,10 +145,10 @@ export async function reviewBatch(db, body, access, remove = trash, previews) {
     return transaction(db, () => {
       const rows = checkedRows();
       const move = db.prepare('UPDATE photos SET manual_private=? WHERE id=?');
-      const revise = db.prepare('UPDATE photos SET manual_private=1,score=?,suggested=?,facts=? WHERE id=?');
+      const revise = db.prepare('UPDATE photos SET manual_private=?,score=?,suggested=?,facts=? WHERE id=?');
       for (const row of rows) {
-        const revised = !access && privateRevision(row);
-        if (revised) revise.run(revised.score, revised.suggested, revised.facts, row.id);
+        const revised = privateRevision(row, !access);
+        if (revised) revise.run(1 - access, revised.score, revised.suggested, revised.facts, row.id);
         else move.run(1 - access, row.id);
       }
       return { changed: rows.length };
@@ -154,6 +172,8 @@ export async function reviewBatch(db, body, access, remove = trash, previews) {
   if ([...locked].some(id => inFlight.has(id))) conflict('Эти файлы уже обрабатываются.');
   for (const id of locked) inFlight.add(id);
   const moved = new Set();
+  const uncertain = [];
+  let processed = 0, checked = 0;
   try {
     for (const group of recycleGroups(rows)) {
       const keepers = new Map();
@@ -174,6 +194,8 @@ export async function reviewBatch(db, body, access, remove = trash, previews) {
           if (!keepers.has(keeper.id)) keepers.set(keeper.id, verify(keeper));
           return { p, keeper: await keepers.get(keeper.id) };
         }));
+        checked += results.length;
+        progress({ processed, checked });
         for (const result of results) if (result.status === 'fulfilled') verified.push(result.value);
       }
       // Check sources and decisions again after the slow reads, immediately
@@ -199,15 +221,27 @@ export async function reviewBatch(db, body, access, remove = trash, previews) {
               current.copy_keeper === p.copy_keeper) batch.push(p);
         } catch { /* Selection changed during verification. */ }
       }
-      if (!batch.length) continue;
-      try {
-        await remove(batch.map(p => p.path), { glob: false });
-      } catch {
-        // Windows may already have moved some items. Reconcile each path.
+      if (!batch.length) {
+        processed += group.length;
+        progress({processed, checked});
+        continue;
       }
-      const gone = await Promise.all(batch.map(p => stat(p.path).then(
-        () => false, e => e.code === 'ENOENT',
-      )));
+      let receipts;
+      let reported = 0;
+      try {
+        receipts = await remove(batch.map(p => p.path), { glob: false, rows: batch,
+          receipt: () => progress({ processed: processed + ++reported, checked }) });
+      } catch {
+        receipts = new Set();
+      }
+      const missing = new Set(await confirmedMissing(batch));
+      const gone = batch.map(p => missing.has(p) && receipts?.has(p.id));
+      for (const [i, p] of batch.entries()) {
+        if (!gone[i] && (missing.has(p) || !await stat(p.path).catch(() => null)))
+          uncertain.push(p.id);
+      }
+      processed += group.length;
+      progress({ processed, checked });
       transaction(db, () => {
         const original = db.prepare('SELECT * FROM photos WHERE id=? AND digest=? AND path=? AND size=? AND modified=?');
         batch.forEach((p, i) => {
@@ -221,13 +255,14 @@ export async function reviewBatch(db, body, access, remove = trash, previews) {
         });
         if (gone.some(Boolean)) clearHistory(db, batch.filter((_, i) => gone[i]).map(p => p.id));
       });
+      if (uncertain.length) break;
     }
   } finally {
     for (const id of locked) inFlight.delete(id);
   }
   if (previews && moved.size) await cleanRecycled(db, previews);
   const failed = rows.filter(p => !moved.has(p.id));
-  return { changed: moved.size, failed: failed.map(p => p.name), failedIds: failed.map(p => p.id) };
+  return { changed: moved.size, uncertain, failed: failed.map(p => p.name), failedIds: failed.map(p => p.id) };
 }
 
 // Keep command lines within Windows limits and avoid holding small files

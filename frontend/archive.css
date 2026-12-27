@@ -397,3 +397,14 @@ img {
   .gallery-actions button:not(.cancel-selection) { flex: auto; }
   .page-heading:has(> button) { flex-wrap: wrap; gap: 10px; }
 }
+
+.recycle-progress small {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  white-space: normal;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .recycle-progress progress::-webkit-progress-value {
+    transition: width 120ms linear;
+  }
+}

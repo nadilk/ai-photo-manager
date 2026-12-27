@@ -24,6 +24,9 @@ try {
 } finally {
   db.close();
 }
+const videos = cases.filter(c => c.kind === 'video');
+if (videos.length) console.log('Video origin results',
+  videos.filter(c => rows.get(c.id)?.originReady).length, 'of', videos.length);
 const report = evaluate(cases, rows);
 for (const split of ['regression', 'holdout']) {
   const subset = cases.filter((c) => c.split === split);

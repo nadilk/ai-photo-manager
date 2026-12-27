@@ -41,3 +41,5 @@ An optional `navigation.json` alongside references enables `node quality/navigat
 ## New samples
 
 Run `node quality/sample.js --checkpoint` to record the available analyzed public files locally. Later `node quality/sample.js` lists up to 20 new cases including videos, showing IDs and media types only. It skips copies, previously labeled bursts, private and rejected files. Inspect previews and video frames, record expectations, then compare predictions and update the checkpoint.
+
+Use optional video expectation `origin` with `playback`, `accidental`, `other` or `insufficient` to check confirmed observations separately from the initial `video` timeline. Missing observations count as missing predictions. The optional boolean `queue` checks actual public review membership after user decisions. Keep those cases separate from blind quality measurements.

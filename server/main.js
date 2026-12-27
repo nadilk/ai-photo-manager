@@ -1,3 +1,5 @@
+import { progressSnapshot } from '../shared/progress.js';
+import pkg from '../package.json' with { type: 'json' };
 import { message } from './messages.js';
 import express from 'express';
 import { localRequest } from './local-request.js';
@@ -9,13 +11,13 @@ import { existsSync } from 'node:fs';
 import sharp from './sharp.js';
 import { learningStatus, reviewExample, setLearning } from './review-learning.js';
 import { editCollection } from './albums.js';
-import { reviewBatch, recycling, privateRevision, cleanRecycled, cleanMissing, migrateRecycled } from './review.js';
+import { reviewBatch, recycling, clearHistory, assertEditable, privateRevision, cleanRecycled, cleanMissing, migrateRecycled } from './review.js';
 import { previewCopies } from './review-copies.js';
 import { playbackCopy } from './playback.js';
 import { Worker } from 'node:worker_threads';
 import { createServer } from 'node:http';
 import { categories } from '../shared/library.js';
-import { openDatabase, getSetting, setSetting, previewKey, visibility } from './db.js';
+import { transaction, openDatabase, getSetting, setSetting, previewKey, visibility } from './db.js';
 import { assertSource, contains, folder, revealFile } from './files.js';
 import { libraryStatus, listPhotos, details, collections } from './catalog.js';
 import { storiesFor } from './stories.js';
@@ -169,6 +171,8 @@ app.get('/api/status', async (_req, res) => {
     indexActive: Boolean(status.scanning || status.preparing),
     paused: getSetting(db, 'paused', '0') === '1',
     personalPending: preferences(db).pending,
+    personalTotal: db.prepare(`SELECT count(*) n FROM photos WHERE analysis_state='ready'
+      AND present AND available AND id>?`).get(Number(getSetting(db,'ruleSkipThrough','0'))).n,
     language: language(),
     selectedModel: profile.model,
     embedded: desktop && profile.embedded,
@@ -183,6 +187,8 @@ app.get('/api/status', async (_req, res) => {
   if (stats.modelProblem && items[0]?.urgent) stats.issue = items[0].title;
   res.json({
     ...stats,
+    appVersion: pkg.version,
+    progress: progressSnapshot(stats),
     notifications: items,
     sample: Boolean(await stat(sample).catch(() => null)),
   });
@@ -239,6 +245,7 @@ app.post('/api/sources', async (req, res) => {
 
 app.delete('/api/sources/:id', (req, res) => {
   const id = Number(req.params.id);
+  if (recycling()) throw invalid('Эти файлы уже обрабатываются.', 409);
   const removed = db
     .prepare("SELECT id,size,modified FROM photos WHERE source_id=? AND media_state='ready'")
     .all(id);
@@ -294,10 +301,20 @@ function updateGroupsAfterReview() {
   reviewTimer.unref();
 }
 app.post('/api/review', async (req, res) => {
-  const result = await reviewBatch(db, req.body, requestedVisibility(req), undefined, previews);
+  const live = req.body?.action === 'recycle' && req.get('Accept') === 'application/x-ndjson';
+  function send(data) {
+    if (res.destroyed) return;
+    if (!res.headersSent) res.type('application/x-ndjson');
+    res.write(JSON.stringify(data) + '\n');
+  }
+  const result = await reviewBatch(db, req.body, requestedVisibility(req), undefined, previews,
+    live ? send : undefined);
   updateGroupsAfterReview();
   announce();
-  res.json(result);
+  if (live) {
+    send({ result });
+    res.end();
+  } else res.json(result);
 });
 app.get('/api/faces/:id', async (req, res) => {
   const f = db
@@ -380,10 +397,18 @@ app.get('/api/photos/:id/:asset', async (req, res, next) => {
 
 app.patch('/api/photos/:id', (req, res) => {
   const id = Number(req.params.id);
+  const result = transaction(db, () => editPhoto(req, id));
+  worker.postMessage({ type: 'groups' });
+  announce();
+  res.json(result);
+});
+
+function editPhoto(req, id) {
   const photo = details(db, id);
-  const edits = req.body ?? {};
+  const { edit_revision, ...edits } = req.body ?? {};
   if (!photo || photo.visibility !== requestedVisibility(req))
     throw invalid('Снимок не найден.', 404);
+  assertEditable(photo, edit_revision);
   if (edits.decision === 'discard' && (edits.favourite ?? photo.favourite))
     throw invalid('Сначала уберите снимок из избранного.');
   const updates = [];
@@ -408,19 +433,21 @@ app.patch('/api/photos/:id', (req, res) => {
     updates.push('review_example=?');
     values.push(photo.visibility === 0 ? reviewExample(db, photo, edits.decision) : null);
   }
-  if (edits.manual_private && photo.visibility !== 1 && photo.facts) {
-    const revised = privateRevision(photo);
+  if (Object.hasOwn(edits, 'manual_private') && photo.facts) {
+    const row = db.prepare('SELECT * FROM photos WHERE id=?').get(id);
+    const hide = Boolean(edits.manual_private ?? row.private);
+    const revised = hide !== Boolean(photo.visibility) && privateRevision(row, hide);
     if (revised) {
       updates.push('score=?', 'suggested=?', 'facts=?');
       values.push(revised.score, revised.suggested, revised.facts);
     }
   }
   if (edits.series_excluded) updates.push('series_id=NULL', 'series_pick=0');
+  // A gallery edit supersedes earlier bulk decisions, including A → B → A.
+  clearHistory(db, [id]);
   db.prepare(`UPDATE photos SET ${updates.join(',')} WHERE id=?`).run(...values, id);
-  worker.postMessage({ type: 'groups' });
-  announce();
-  res.json(details(db, id));
-});
+  return details(db, id);
+}
 
 app.get('/api/collections/:kind', (req, res) => {
   const { kind } = req.params;
@@ -575,6 +602,7 @@ app.get('/', async (_req, res) => {
   res.set('Cache-Control', 'no-store').send(page.replace('lang="ru"', 'lang="' + language() + '"'));
 });
 app.use((error, _req, res, _next) => {
+  if (res.headersSent) return res.end();
   const code = error.statusCode ?? error.status ?? 500;
   if (code >= 500) console.error(error);
   res

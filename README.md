@@ -44,6 +44,14 @@ Use **Select** in either view to change privacy or mark several files for remova
 
 From 2.7.0 the tray checks GitHub for stable releases once a day. The request includes no library data. Click **Check for updates** to check manually. The app verifies a signed release digest and the downloaded installer before restarting. To allow unattended upgrades, enable **Install updates when idle**. Close the library tabs and let analysis finish. Both settings are in the tray menu. For older versions, run the latest installer once.
 
+## Processing in 2.8.0
+
+The tray and library share the same progress snapshot. The video percentage refers to the video queue. Deferred work stays incomplete until a retry. If an open tab detects a newer server, finish working with your selection and reload the tab.
+
+New clips share one set of sampled frames across checks. Existing 2.7.0 results remain valid. The worker skips protected clips, reuses compatible observations for identical copies and can prepare one more clip in memory during inference. Only suspected playback or accidental recordings need confirmation. Incomplete coverage cannot confirm either.
+
+The Windows installer includes a helper that reports individual Recycle Bin receipts. For an unconfirmed move, check the source folder and Recycle Bin before trying again. Scanning verifies content after a timestamp change and preserves decisions and albums on unambiguous renames within a source.
+
 ## Which model should I choose?
 
 All three models work both as built-in downloads and through an existing [Ollama](https://ollama.com/download/windows) installation.

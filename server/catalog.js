@@ -19,18 +19,24 @@ const reason = `CASE WHEN p.duplicate_of IS NOT NULL THEN 'copies'
   WHEN p.learned_review=1 THEN 'learned'
   WHEN p.personal='review' OR p.utility_reason IS NOT NULL OR json_extract(p.facts,'$.selection.purpose') IN ('inspection','diagnostic','fragment','accidental') THEN 'utility' ELSE 'quality' END`;
 const selected = `
-  p.id,p.name,p.kind,p.taken,p.modified,p.width,p.height,p.country,p.city,p.album_score AS score,p.favourite,p.decision,
+  p.id,p.edit_revision,p.name,p.kind,p.taken,p.modified,p.width,p.height,p.country,p.city,p.album_score AS score,p.favourite,p.decision,
   p.label,p.series_id,p.series_pick,p.event_id,p.media_state,p.analysis_state,p.duplicate_of,p.for_review AS suggested,p.learned_review,p.personal,CASE WHEN p.personal IN ('keep','review') THEN p.personal_reason END AS personalReason,p.size,p.duration,p.codec,p.video_color,
   p.utility_reason AS utilityReason,json_extract(p.facts,'$.selection.purpose') AS purpose,json_extract(p.facts,'$.issues[0]') AS issue,
   json_extract(${topics},'$[0]') AS category,${visibility} AS visibility
 `;
 const ranking = 'coalesce(p.album_score, 0) DESC, coalesce(p.focus, 0) DESC, p.id ASC';
 
+import { eligible, obsolete } from './video-origin.js';
+
 export function libraryStatus(db) {
   const now = Date.now();
-  const video = db.prepare(`SELECT count(*) AS originTotal,
-    count(*) FILTER (WHERE o.result IS NULL AND coalesce(o.retry_at,0)<=?) AS originPending,
-    count(*) FILTER (WHERE o.result IS NULL AND o.retry_at>?) AS originDeferred
+  const video = db.prepare(`SELECT
+    count(*) FILTER (WHERE NOT ${obsolete} OR ${eligible}) AS originTotal,
+    count(*) FILTER (WHERE ${obsolete} AND NOT ${eligible}) AS originSkipped,
+    count(*) FILTER (WHERE ${obsolete} AND coalesce(o.retry_at,0)<=? AND ${eligible}) AS originPending,
+    count(*) FILTER (WHERE ${obsolete} AND o.retry_at>? AND ${eligible}) AS originDeferred,
+    min(o.retry_at) FILTER (WHERE ${obsolete} AND ${eligible}) AS originRetryAt,
+    count(*) FILTER (WHERE origin_outcome(o.result,p.duration)='insufficient') AS originInsufficient
     FROM photos p LEFT JOIN video_origin o ON p.id=o.photo
     WHERE p.kind='video' AND p.available AND p.present AND p.media_state='ready'
     AND p.analysis_state='ready' AND p.facts IS NOT NULL`).get(now, now);
@@ -212,7 +218,7 @@ export function listPhotos(db, query, { selection = false } = {}) {
     const gallery = ['all','private','album','category','favourites','videos'].includes(scope);
     if (!gallery && !reviewing && scope !== 'series') return { items: [] };
     const series = scope === 'series' ? "AND coalesce(p.series_pick,0)=0 AND p.decision IS NOT 'keep'" : '';
-    const items = db.prepare(`SELECT p.id,p.size,p.modified,p.decision,p.name,p.video_color,p.favourite,
+    const items = db.prepare(`SELECT p.id,p.edit_revision,p.size,p.modified,p.decision,p.name,p.video_color,p.favourite,
       ${visibility} AS visibility FROM photos p WHERE ${filter}
       AND p.media_state='ready' ${gallery ? '' : 'AND p.favourite=0'} ${series} ORDER BY p.id`).all(values);
     return { items };

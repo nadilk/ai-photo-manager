@@ -32,6 +32,7 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "video"; Description: "{cm:VideoTools}"; Check: NeedsVideo
 
 [Files]
+Source: "..\.build\Recycle.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\.build\{#Exe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\.build\node.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\.build\deps\node_modules\*"; DestDir: "{app}\node_modules"; Excludes: "onnxruntime-node\bin\napi-v6\linux\*,onnxruntime-node\bin\napi-v6\darwin\*,onnxruntime-node\bin\napi-v6\win32\arm64\*,.bin\*"; Flags: ignoreversion recursesubdirs

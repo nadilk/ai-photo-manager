@@ -1,3 +1,4 @@
+import { availableParallelism, freemem } from 'node:os';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { rename, rm, writeFile } from 'node:fs/promises';
@@ -113,7 +114,7 @@ export async function videoInfo(ffmpeg, file) {
   return { duration, created, codec, color: videoColor(stderr) };
 }
 
-async function videoFrame(ffmpeg, file, position, color, side = 1280) {
+async function videoFrame(ffmpeg, file, position, color, side = 1280, signal) {
   if (!ffmpeg) throw new Error('Для видео укажите путь к FFmpeg в FFMPEG_PATH.');
   const { stdout } = await execute(
     ffmpeg,
@@ -142,7 +143,7 @@ async function videoFrame(ffmpeg, file, position, color, side = 1280) {
       'mjpeg',
       'pipe:1',
     ],
-    { windowsHide: true, encoding: 'buffer', timeout: 30000, maxBuffer: 8 * 1024 * 1024 },
+    { signal, windowsHide: true, encoding: 'buffer', timeout: 30000, maxBuffer: 8 * 1024 * 1024 },
   );
   return stdout.length ? stdout : null;
 }
@@ -239,6 +240,8 @@ export async function prepareMedia(photo, { previews, ffmpeg, locate }) {
   };
 }
 
+export const canPrefetch = () => availableParallelism() >= 8 && freemem() > 4 * 1024 ** 3;
+
 export async function sampleVideo(photo, ffmpeg, signal) {
   await assertSource(photo, signal);
   const color = photo.video_color ?? (await videoInfo(ffmpeg, photo.path)).color;
@@ -247,11 +250,11 @@ export async function sampleVideo(photo, ffmpeg, signal) {
   // Limit concurrent seeks on large phone clips. Preserve chronological order
   // and keep unknown-duration probes sequential so they stop at the first EOF.
   const targets = sampleTimes(photo.duration);
-  const width = photo.duration ? 3 : 1;
+  const width = !photo.duration ? 1 : canPrefetch() ? 4 : Math.min(3, Math.ceil(availableParallelism() / 2));
   for (let i = 0; i < targets.length; i += width) {
     signal.throwIfAborted();
     const frames = await Promise.all(targets.slice(i, i + width)
-      .map(t => videoFrame(ffmpeg, photo.path, t, color, 448)));
+      .map(t => videoFrame(ffmpeg, photo.path, t, color, 448, signal)));
     if (!photo.duration && !frames[0]) break;
     frames.forEach((frame, index) => {
       if (!frame) return;
@@ -264,7 +267,7 @@ export async function sampleVideo(photo, ffmpeg, signal) {
   if (photo.duration >= 0.1 && times.at(-1) < photo.duration * 0.85) {
     signal.throwIfAborted();
     const t = Math.ceil(photo.duration * 850) / 1000;
-    const frame = await videoFrame(ffmpeg, photo.path, t, color, 448);
+    const frame = await videoFrame(ffmpeg, photo.path, t, color, 448, signal);
     if (frame) {
       images.push(frame.toString('base64'));
       times.push(t);
@@ -272,6 +275,8 @@ export async function sampleVideo(photo, ffmpeg, signal) {
   }
   if (!images.length || (photo.duration && times.length < 2 && photo.duration > 1))
     throw new Error('Не удалось получить кадры по длительности ролика.');
+  await assertSource(photo, signal);
+  signal.throwIfAborted();
   return { images, times };
 }
 

@@ -46,16 +46,22 @@ namespace PhotoManager
         string pendingPage;
         readonly AiController ai;
 
+        sealed class Progress
+        {
+            public string label {get;set;}
+            public int total {get;set;}
+            public int done {get;set;}
+        }
+
         sealed class State
         {
+            public Progress progress {get;set;}
             public string language {get;set;}
             public int total {get;set;}
             public int analyzed {get;set;}
             public bool updateIdle {get;set;}
             public bool recycling {get;set;}
-            public int originPending {get;set;}
-            public int originTotal {get;set;}
-            public int originDeferred {get;set;}
+            public bool running {get;set;}
             public bool paused {get;set;}
             public string issue {get;set;}
             public int errors {get;set;}
@@ -242,7 +248,7 @@ namespace PhotoManager
                 if (closing) return;
                 if (release == null || available == null || release.Tag != available.Tag) staged = null;
                 available = release;
-                try { Registry.SetValue(Preferences, "LastUpdateCheck", DateTime.UtcNow.Ticks, RegistryValueKind.QWord); }
+                try { Registry.SetValue(Preferences, "LastUpdateCheck", release == null ? DateTime.UtcNow.Ticks : 0L, RegistryValueKind.QWord); }
                 catch (Exception) { /* A read-only profile can still check manually. */ }
                 if (!manual && !automatic.Checked) return;
                 if (release != null && !manual && automatic.Checked && installIdle.Checked)
@@ -336,6 +342,7 @@ namespace PhotoManager
 
         async Task Refresh()
         {
+            bool active = false;
             busy = true;
             try {
                 var json = await api.GetStringAsync("api/status");
@@ -355,11 +362,10 @@ namespace PhotoManager
                 paused = state.paused;
                 pause.Enabled = true;
                 pause.Text = paused ? Ui.Text("Продолжить анализ", "Resume analysis") : Ui.Text("Приостановить анализ", "Pause analysis");
-                string label = paused ? Ui.Text("Пауза", "Pause") : state.issue != null ? Ui.Text("Ожидание модели", "Waiting for model") : Ui.Text("Обработано", "Processed");
-                progress.Text = String.Format("{0} · {1:N0} / {2:N0}", label, state.analyzed, state.total);
-                if (state.originPending > 0 && !paused && state.issue == null && state.analyzed + state.offline + state.errors >= state.total)
-                    progress.Text = String.Format("{0} · {1:N0} / {2:N0}", Ui.Text("Проверка видео","Checking videos"),
-                        state.originTotal - state.originPending - state.originDeferred, state.originTotal);
+                active = state.running || state.recycling;
+                var p = state.progress;
+                progress.Text = p == null ? Ui.Text("Запуск…", "Starting…") :
+                    p.total == 0 ? p.label : String.Format("{0} · {1:N0} / {2:N0}", p.label, p.done, p.total);
                 icon.Text = TrayTooltip(progress.Text);
                 if (state.issue != null && DateTime.UtcNow > nextModelCheck) {
                     runtime.EnsureModel();
@@ -386,7 +392,7 @@ namespace PhotoManager
                 pause.Enabled = false;
                 progress.Text = Ui.Text("Подключение к серверу…", "Connecting to server…");
             } finally {
-                nextPoll = DateTime.UtcNow.AddSeconds(ready ? 10 : 1);
+                nextPoll = DateTime.UtcNow.AddSeconds(ready ? (active ? 3 : 10) : 1);
                 busy = false;
             }
         }

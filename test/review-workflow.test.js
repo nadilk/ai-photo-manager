@@ -36,7 +36,7 @@ function library(t) {
   db.exec("update photos set favourite=1 where id=4; update photos set decision='keep' where id=5");
   return db;
 }
-const item = (id) => ({ id, size: 4, modified: 1, decision: null });
+const item = (id) => ({ id, edit_revision: 0, size: 4, modified: 1, decision: null });
 const snapshots = (db) =>
   db.prepare('select id,decision,copy_keeper from photos order by id').all();
 
@@ -182,7 +182,7 @@ test('two files with one name can have different recycling outcomes', async (t) 
     async (paths, options) => {
       calls.push([paths.slice().sort(), options.glob]);
       await rm(join(root, '1.jpg'));
-      throw new Error('second item blocked');
+      return new Set([1]); // Only Windows' first receipt arrived.
     },
   );
   assert.deepEqual(calls, [[[join(root, '1.jpg'), join(root, '2.jpg')], false]]);
@@ -207,16 +207,19 @@ test('moving a selection checks scope and versions, preserves manual edits and p
   assert.equal(listPhotos(db, { scope: 'private' }).count, 1);
   db.exec("UPDATE photos SET modified=1,manual_category='animals' WHERE id=5");
   const before = snapshots(db);
+  await assert.rejects(reviewBatch(db, hide, 0));
+  hide.items = listPhotos(db, filter, { selection: true }).items;
   assert.equal((await reviewBatch(db, hide, 0)).changed, 4);
   assert.equal(listPhotos(db, { scope: 'all' }).count, 1);
-  const unhide = { action: 'unhide', filter: { scope: 'private' }, items };
+  const unhide = { action: 'unhide', filter: { scope: 'private' },
+    items: listPhotos(db, {scope: 'private'}, {selection:true}).items.filter(p => p.id !== 3) };
   await assert.rejects(reviewBatch(db, unhide, 1));
   await assert.rejects(reviewBatch(db, { ...unhide, confirm: 'show-in-library' }, 0));
   assert.equal((await reviewBatch(db, { ...unhide, confirm: 'show-in-library' }, 1)).changed, 4);
   assert.deepEqual(snapshots(db), before);
   assert.equal(db.prepare('SELECT favourite FROM photos WHERE id=4').get().favourite, 1);
   assert.equal(db.prepare('SELECT manual_category FROM photos WHERE id=5').get().manual_category, 'animals');
-  const discard = { action: 'discard', filter, items: items.filter(p => !p.favourite) };
+  const discard = { action: 'discard', filter, items: listPhotos(db, filter, {selection:true}).items.filter(p => !p.favourite) };
   assert.equal((await reviewBatch(db, discard, 0)).changed, 3);
   assert.equal(listPhotos(db, { scope: 'discarded' }).count, 3);
   assert.equal(listPhotos(db, { scope: 'private-discarded' }).count, 0);

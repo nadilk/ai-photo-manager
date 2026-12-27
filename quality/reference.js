@@ -1,3 +1,5 @@
+import { coversClip } from '../server/video-quality.js';
+import { originOutcome } from '../server/video-origin.js';
 import { categories, defects } from '../shared/library.js';
 
 const bool = (x) => typeof x === 'boolean';
@@ -7,6 +9,8 @@ const keys = (table) => (xs) =>
 const rules = {
   private: bool,
   review: bool,
+  queue: bool,
+  origin: x => ['playback','accidental','other','insufficient'].includes(x),
   personal: (action) => ['default', 'keep', 'review'].includes(action),
   min: bound,
   max: bound,
@@ -35,7 +39,7 @@ export function validateReference(ref) {
       !Object.keys(expect).length ||
       Object.entries(expect).some(([k, v]) => !Object.hasOwn(rules, k) || !rules[k](v)) ||
       expect.min > expect.max ||
-      (expect.video && kind !== 'video') ||
+      ((expect.video || expect.origin) && kind !== 'video') ||
       expect.topics?.some((t) => expect.exclude?.includes(t)) ||
       expect.issues?.some((t) => expect.noIssues?.includes(t))
     ) {
@@ -60,6 +64,9 @@ export function predictions(db, cases) {
   const find = db.prepare(`SELECT analysis_state,media_state,analysis_model,
     CASE WHEN personal='review' THEN min(score,3.5) ELSE score END AS score,
     private,for_review AS suggested,personal,
+    (SELECT result FROM video_origin WHERE photo=photos.id) AS origin,
+    (coalesce(manual_private,private,-1)=0 AND media_state='ready' AND decision IS NULL
+      AND NOT favourite AND (for_review OR (duplicate_of IS NOT NULL AND personal IS NOT 'keep'))) AS queued,
     topics,category,duration,json_extract(facts,'$.sampleTimes') AS times,
     json_extract(facts,'$.issues') AS issues,json_extract(facts,'$.portrait.source') AS source
     FROM photos WHERE digest=? AND kind=? AND present AND available
@@ -78,7 +85,13 @@ export function predictions(db, cases) {
       row.issues == null
     )
       continue;
+    const outcome = originOutcome(row.origin, row.duration);
+    const ready = outcome != null;
+    if (expect?.origin && !ready) continue;
     result.set(id, {
+      queue: !!row.queued,
+      originReady: ready,
+      origin: outcome,
       score: row.score,
       private: !!row.private,
       review: !!row.suggested,
@@ -108,7 +121,7 @@ export function evaluate(cases, rows) {
       checked.push(label);
       if (!ok) failed.push(label);
     };
-    for (const k of ['private', 'review']) if (e[k] !== undefined) check(k, row[k] === e[k]);
+    for (const k of ['private', 'review', 'origin', 'queue']) if (e[k] !== undefined) check(k, row[k] === e[k]);
     if (e.personal) check('personal', row.personal === e.personal);
     if (e.min !== undefined) check('min', row.score >= e.min);
     if (e.max !== undefined) check('max', row.score <= e.max);
@@ -122,17 +135,7 @@ export function evaluate(cases, rows) {
       for (const key of e[rule] ?? [])
         check(rule + '/' + key, row[field].includes(key) === present);
     }
-    if (e.video)
-      check(
-        'video',
-        row.duration > 0 &&
-          row.times?.length >= 2 &&
-          row.times[0] <= row.duration * 0.15 &&
-          row.times.at(-1) >= row.duration * 0.85 &&
-          row.times.every(
-            (n, i, a) => Number.isFinite(n) && n >= 0 && n <= row.duration && (!i || n > a[i - 1]),
-          ),
-      );
+    if (e.video) check('video', coversClip(row.duration, row.times, row.times, 2));
   }
   return { checked, failed, missing };
 }

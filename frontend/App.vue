@@ -133,6 +133,7 @@ const route = ref(readRoute());
 const storyFilter = ref('all');
 let restorePoint;
 const stats = ref({ sources: [] });
+const reloadClient = () => location.reload();
 const photos = ref([]);
 const albums = ref([]);
 const albumDialog = ref('');
@@ -174,7 +175,7 @@ async function toggleFavourite(photo) {
   try {
     const result = await api('/photos/' + photo.id + access(photo), {
       method: 'PATCH',
-      body: { favourite: !photo.favourite },
+      body: { favourite: !photo.favourite, edit_revision: photo.edit_revision },
     });
     if (current === route.value) updatePhoto(result, photo.visibility);
   } catch (e) {
@@ -728,10 +729,10 @@ function markRead(ids) {
 }
 
 async function restoreSeries() {
-  const id = undoSeries.value;
+  const { id, edit_revision } = undoSeries.value;
   undoSeries.value = null;
   try {
-    await api('/photos/' + id, { method: 'PATCH', body: { series_excluded: false } });
+    await api('/photos/' + id, { method: 'PATCH', body: { series_excluded: false, edit_revision } });
     notify(t('Автоматическая группировка включена'));
   } catch (e) {
     notify(e.message);
@@ -850,7 +851,7 @@ function updatePhoto(photo, previousVisibility) {
   if (view.value === 'series' && photo.series_excluded) {
     if (current) detail.value = null;
     if (index >= 0) photos.value.splice(index, 1);
-    notify(t('Снимок убран из серии и остался в библиотеке'), photo.id);
+    notify(t('Снимок убран из серии и остался в библиотеке'), photo);
     void refresh();
     return;
   }
@@ -1125,6 +1126,11 @@ onBeforeUnmount(() => {
       </header>
 
       <main class="content" id="content">
+        <div v-if="stats.appVersion && stats.appVersion !== appVersion" class="error-box" role="status">
+          {{ t('Приложение обновлено до версии') }} {{ stats.appVersion }}.
+          <span v-if="selection.length">{{ t('Завершите работу с выделенными файлами.') }}</span>
+          <button v-else class="text-button" @click="reloadClient">{{ t('Обновить вкладку') }}</button>
+        </div>
         <button v-if="back[view]" class="back-button" @click="go(back[view][0])">
           <ChevronLeft :size="16" /> {{ back[view][1] }}
         </button>

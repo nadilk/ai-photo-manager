@@ -1,4 +1,5 @@
 import { parentPort, workerData } from 'node:worker_threads';
+import { identifyChanges, acceptMove } from './rescan.js';
 import { removePreviews } from './playback.js';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -11,6 +12,7 @@ import {
   readGps,
   modelImages,
   sampleVideo,
+  canPrefetch,
   refreshVideoPreview,
 } from './media.js';
 import { ollama, ModelUnavailable } from './model.js';
@@ -64,6 +66,7 @@ const geographicLookup = loadGeography(geography, () => {
   return placeLanguage;
 }).catch(() => null);
 const watchers = new Map();
+let initialScan = true;
 let currentScan;
 let scanAgain;
 let preparing = false;
@@ -109,7 +112,7 @@ function queueGroups(immediate = false) {
 
 const scanSource = db.prepare('SELECT * FROM sources WHERE id = ?');
 const selectPhotos = db.prepare(
-  'SELECT id,path,size,modified,available,present FROM photos WHERE source_id = ?',
+  'SELECT id,path,size,modified,available,present,digest,media_state,kind FROM photos WHERE source_id = ?',
 );
 const addPhoto = db.prepare(`
   INSERT INTO photos(source_id,path,name,size,modified,kind,available) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -119,7 +122,7 @@ const replace = db.prepare(`
     media_error=NULL, analysis_error=NULL, width=NULL, height=NULL, taken=NULL, taken_ms=NULL, lat=NULL, lon=NULL,
     country=NULL, city=NULL, geo_state=0, digest=NULL, signature=NULL, focus=NULL, facts=NULL, label=NULL, category=NULL, analysis_model=NULL,
     private=NULL, score=NULL, suggested=0, duplicate_of=NULL, series_id=NULL, series_pick=0, event_id=NULL,
-    manual_private=NULL, manual_category=NULL, decision=NULL, favourite=0, series_excluded=0, video_color=NULL, topics=NULL, personal=NULL, personal_reason=NULL
+    duration=NULL,codec=NULL,manual_private=NULL, manual_category=NULL, decision=NULL, favourite=0, series_excluded=0, video_color=NULL, topics=NULL, personal=NULL, personal_reason=NULL
   WHERE id=?
 `);
 
@@ -132,6 +135,8 @@ async function scan() {
     scanAgain = true;
     return;
   }
+  cancelFrames();
+  let dirty = initialScan;
   currentScan = true;
   publish({ scanning: true });
   try {
@@ -154,14 +159,35 @@ async function scan() {
         const { files, complete, listed } = await inventory(source.path, data);
         if (!scanSource.get(source.id)) continue;
         const old = new Map(selectPhotos.all(source.id).map((photo) => [photo.path, photo]));
+        await identifyChanges(source.path, files, old, complete, previews, listed);
+        if (!scanSource.get(source.id)) continue;
         const outdated = [];
         transaction(db, () => {
           for (const file of files) {
             const kind = mediaKind(file.path);
-            if (!kind) continue;
+            if (!kind || file.deferred) continue;
+            if (file.unverified) {
+              const row = file.unverified;
+              old.delete(row.path);
+              if (row.available) {
+                db.prepare('UPDATE photos SET available=0 WHERE id=?').run(row.id);
+                dirty = true;
+              }
+              continue;
+            }
+            if (file.verified) {
+              old.delete(file.verified.path);
+              acceptMove(db, file);
+              if (file.verified.modified !== file.modified) outdated.push(file.verified);
+              dirty = true;
+              continue;
+            }
             const previous = old.get(file.path);
             const available = Number(file.available);
             old.delete(file.path);
+            if (previous?.present && previous.size === file.size && previous.modified === file.modified &&
+                previous.available === available) continue;
+            dirty = true;
             if (!previous) {
               addPhoto.run(
                 source.id,
@@ -184,7 +210,14 @@ async function scan() {
           }
           const missing = db.prepare('UPDATE photos SET present=0 WHERE id=? AND present=1');
           for (const photo of old.values()) {
-            if (complete || listed.has(path.dirname(photo.path))) missing.run(photo.id);
+            if (photo.deferred) {
+              db.prepare('UPDATE photos SET available=0,present=1 WHERE id=?').run(photo.id);
+              if (photo.available || !photo.present) dirty = true;
+              continue;
+            }
+            if (complete || listed.has(path.dirname(photo.path))) {
+              if (missing.run(photo.id).changes) dirty = true;
+            }
           }
           db.prepare('UPDATE sources SET scanned_at=?, warning=? WHERE id=?').run(
             Date.now(),
@@ -193,7 +226,7 @@ async function scan() {
           );
         });
         // Include previously hidden rows so cleanup survives restarts and upgrades.
-        const candidates = [...old.values()].filter(p => listed.has(path.dirname(p.path)));
+        const candidates = [...old.values()].filter(p => !p.deferred && listed.has(path.dirname(p.path)));
         if (candidates.length) parentPort.postMessage({ type: 'missing', candidates });
         for (const photo of outdated) clearPreview(photo);
       } catch {
@@ -208,7 +241,8 @@ async function scan() {
   } finally {
     currentScan = false;
     publish({ scanning: false });
-    queueGroups();
+    initialScan = false;
+    if (dirty) queueGroups();
     if (scanAgain) {
       scanAgain = false;
       requestScan();
@@ -359,15 +393,16 @@ const nextByDate = (order) =>
 `);
 const newest = nextByDate('DESC'),
   oldest = nextByDate('ASC');
-const costs = { photo: [], video: [] };
+const costs = { photo: [], video: [], origin: [] };
 function recordTime(kind, start) {
   const entries = costs[kind];
   entries.push((Date.now() - start) / 1000);
   if (entries.length > 60) entries.shift();
   const mean = (arr) => arr.reduce((a, b) => a + b, 0) / arr.length;
-  if (costs.photo.length >= 10 || costs.video.length >= 3)
+  if (costs.photo.length >= 10 || costs.video.length >= 3 || costs.origin.length >= 3)
     publish({
       secondsPhoto: costs.photo.length ? mean(costs.photo) : null,
+      secondsOrigin: costs.origin.length >= 3 ? mean(costs.origin) : null,
       secondsVideo: costs.video.length ? mean(costs.video) : null,
     });
 }
@@ -426,8 +461,41 @@ const seriesChecks = seriesQueue(db, previews);
 let nextPersonalCheck = 0;
 let personalBatches = 0;
 let flushPersonal = true;
+// At most one speculative decode. It is never a queue reservation. Read the
+// next job from SQLite again after inference and discard stale or preempted work.
+let ahead, recent;
+const sameClip = (a, b) => a && b && a.id === b.id && a.path === b.path &&
+  a.modified === b.modified && a.size === b.size && a.duration === b.duration &&
+  a.video_color === b.video_color;
+function cancelFrames() {
+  ahead?.cancel.abort();
+  ahead = recent = null;
+}
+function prefetch(row, name) {
+  if (!canPrefetch() || currentScan || preparing) return;
+  const next = videos.next(row.id);
+  if (!next || (row.digest && next.digest === row.digest) || videos.cached(next, name)) return;
+  const cancel = new AbortController();
+  ahead = { row: next, cancel, frames: sampleVideo(next, ffmpeg, cancel.signal).catch(() => null) };
+}
+async function videoSamples(row, signal) {
+  await assertSource(row, signal);
+  if (sameClip(recent?.row, row)) return recent.frames;
+  const candidate = ahead;
+  let frames;
+  if (sameClip(candidate?.row, row)) {
+    frames = await candidate.frames;
+    if (ahead === candidate) ahead = null;
+  } else cancelFrames();
+  signal.throwIfAborted();
+  frames ??= await sampleVideo(row, ffmpeg, signal);
+  await assertSource(row, signal);
+  signal.throwIfAborted();
+  recent = { row, frames };
+  return frames;
+}
 async function visualImages(row, signal) {
-  if (row.kind === 'video') return (await sampleVideo(row, ffmpeg, signal)).images;
+  if (row.kind === 'video') return (await videoSamples(row, signal)).images;
   return modelImages(row, previews);
 }
 async function preferenceImages(row) {
@@ -481,6 +549,10 @@ async function analyze() {
       getSetting(db, 'paused', '0') !== '1' &&
       (photo = nextWork())
     ) {
+      if (!photo.clip && ahead) {
+        ahead.cancel.abort();
+        ahead = null;
+      }
       publish({ running: true, model: name, issue: null, personalizing: !!photo.batch,
         comparing: !!photo.pair, checkingVideos: !!photo.clip });
       controller = new AbortController();
@@ -488,8 +560,9 @@ async function analyze() {
         if (photo.clip) {
           const { signal } = controller;
           const clip = photo.clip;
-          const frames = await sampleVideo(clip, ffmpeg, signal);
-          await checkOrigin(clip, frames, service, name, signal);
+          const start = Date.now();
+          await checkOrigin(clip, null, service, name, signal);
+          recordTime('origin', start);
           if (status.modelProblem) publish({ modelProblem: null });
           continue;
         }
@@ -530,7 +603,6 @@ async function analyze() {
           queueGroups();
           continue;
         }
-        recordTime(photo.kind, start);
         completed++;
         sinceVideo = photo.kind === 'video' ? 0 : sinceVideo + 1;
         const saved = saveAnalysis.run({
@@ -546,14 +618,16 @@ async function analyze() {
         queueGroups();
         // Share decoded frames on the initial pass. A cancelled optional check
         // leaves the now-ready video eligible for the normal background queue.
-        if (saved.changes && decoded) {
+        const ready = saved.changes && decoded && videos.current(photo.id);
+        if (ready && sameClip(photo, ready)) {
           try {
-            await checkOrigin(photo, decoded, service, name, controller.signal);
+            await checkOrigin(ready, decoded, service, name, controller.signal);
           } catch (error) {
             if (controller.signal.aborted || error instanceof ModelUnavailable) throw error;
             videos.commit(photo, null);
           }
         }
+        recordTime(photo.kind, start);
         if (completed % 40 === 0 && titlesPending) {
           publish({ naming: true });
           try {
@@ -609,6 +683,7 @@ async function analyze() {
       publish({ modelProblem: 'runtime', issue: error.message });
     } else publish({ issue: error.message });
   } finally {
+    cancelFrames();
     analyzing = false;
     controller = null;
     if ((status.comparing || status.checkingVideos) && grouping) queueGroups(true);
@@ -637,11 +712,19 @@ async function checkVideoGroup(loadImages, signal, target) {
 }
 
 async function checkOrigin(clip, frames, service, name, signal) {
-  const origin = await inspectVideoOrigin(frames, clip.duration, (topic, images) =>
-    withRetry(() => service.checkTopic(name, images, signal, topic), signal));
+  let origin = videos.cached(clip, name);
+  if (!origin) {
+    if (!frames) {
+      frames = await videoSamples(clip, signal);
+      if (!videos.current(clip.id)) return;
+      prefetch(clip, name);
+    }
+    origin = await inspectVideoOrigin(frames, clip.duration, (topic, images) =>
+      withRetry(() => service.checkTopic(name, images, signal, topic), signal));
+  }
   await assertSource(clip, signal);
   signal.throwIfAborted();
-  if (videos.commit(clip, { ...origin, model: name }) && origin.evidence) queueGroups();
+  if (videos.commit(clip, { ...origin, model: name }) && (origin.evidence || clip.previousOrigin)) queueGroups();
 }
 
 async function assessPhoto(photo, name, signal, topicsOnly, onDecoded) {
@@ -663,7 +746,7 @@ async function assessPhoto(photo, name, signal, topicsOnly, onDecoded) {
   async function loadImages() {
     if (images) return images;
     if (photo.kind === 'video') {
-      frames = await sampleVideo(photo, ffmpeg, signal);
+      frames = await videoSamples(photo, signal);
       onDecoded(frames);
     }
     images = frames?.images ?? (await modelImages(photo, previews));
@@ -865,6 +948,7 @@ async function withRetry(action, signal) {
 }
 
 parentPort.on('message', ({ type, removed = [], photoModel: model, ollamaUrl: host }) => {
+  if (['profile','control','scan','personal'].includes(type)) cancelFrames();
   if (type === 'check-model') {
     void monitor.check();
     return;
@@ -873,7 +957,7 @@ parentPort.on('message', ({ type, removed = [], photoModel: model, ollamaUrl: ho
     controller?.abort();
     modelService = ollama(host, language);
     photoModel = model;
-    costs.video.length = costs.photo.length = 0;
+    costs.origin.length = costs.video.length = costs.photo.length = 0;
     waitUntil = 0;
     publish({
       issue: null,
@@ -882,11 +966,13 @@ parentPort.on('message', ({ type, removed = [], photoModel: model, ollamaUrl: ho
       model: null,
       secondsPhoto: null,
       secondsVideo: null,
+      secondsOrigin: null,
     });
     watchModel();
     return;
   }
   if (type === 'scan') {
+    if (removed.length) queueGroups();
     for (const photo of removed) clearPreview(photo);
     requestScan();
   }

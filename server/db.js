@@ -1,3 +1,4 @@
+import { eligibleVideo, originOutcome } from './video-origin.js';
 import { DatabaseSync } from 'node:sqlite';
 import { browseTopics } from './topics.js';
 
@@ -8,7 +9,22 @@ export const pendingSeriesCheck = '(changed IS NULL OR changed=1)';
 
 export function openDatabase(file) {
   const db = new DatabaseSync(file);
+  db.function('origin_outcome', { deterministic: true }, originOutcome);
+  db.function('eligible_video', { deterministic: true }, eligibleVideo);
   db.function('browse_topics', { deterministic: true }, browseTopics);
+  db.exec('PRAGMA busy_timeout=5000');
+  // Only the rescan transaction may exempt a verified timestamp change.
+  // Upgrade old trigger definitions together, including on an existing catalog.
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='verified_moves'").get()) {
+    transaction(db, () => {
+      db.exec('CREATE TABLE IF NOT EXISTS verified_moves(photo INTEGER PRIMARY KEY)');
+      for (const name of ['clear_video_origin', 'clear_membership', 'clear_vision',
+        'clear_series_check', 'invalidate_utility', 'clear_review_example', 'invalidate_prediction'])
+        db.exec('DROP TRIGGER IF EXISTS ' + name);
+    });
+  }
+  const changed = '(OLD.size!=NEW.size OR (OLD.modified!=NEW.modified AND NOT EXISTS ' +
+    '(SELECT 1 FROM verified_moves WHERE photo=OLD.id)))';
   db.exec(`
     PRAGMA journal_mode=WAL;
     PRAGMA busy_timeout=5000;
@@ -60,7 +76,7 @@ export function openDatabase(file) {
       result TEXT, retry_at INTEGER
     );
     CREATE TRIGGER IF NOT EXISTS clear_video_origin AFTER UPDATE OF size,modified,digest ON photos
-      WHEN OLD.size!=NEW.size OR OLD.modified!=NEW.modified OR OLD.digest IS NOT NEW.digest
+      WHEN ${changed} OR OLD.digest IS NOT NEW.digest
       BEGIN DELETE FROM video_origin WHERE photo=NEW.id; END;
     CREATE TABLE IF NOT EXISTS groups (
       kind TEXT NOT NULL, id INTEGER NOT NULL, title TEXT NOT NULL, custom_title TEXT,
@@ -82,7 +98,7 @@ export function openDatabase(file) {
       PRIMARY KEY(kind,key)
     );
     CREATE TRIGGER IF NOT EXISTS clear_membership AFTER UPDATE OF modified,size ON photos
-    WHEN NEW.modified!=OLD.modified OR NEW.size!=OLD.size BEGIN
+    WHEN ${changed} BEGIN
       DELETE FROM album_items WHERE photo=OLD.id;
       UPDATE collection_options SET cover=NULL WHERE cover=OLD.id;
     END;
@@ -121,7 +137,7 @@ export function openDatabase(file) {
     );
     CREATE INDEX IF NOT EXISTS by_person ON faces(person,photo);
     CREATE TRIGGER IF NOT EXISTS clear_vision AFTER UPDATE OF size,modified ON photos
-    WHEN OLD.size != NEW.size OR OLD.modified != NEW.modified BEGIN
+    WHEN ${changed} BEGIN
       DELETE FROM vision WHERE photo=NEW.id;
       DELETE FROM faces WHERE photo=NEW.id;
     END;
@@ -134,7 +150,7 @@ export function openDatabase(file) {
       changed INTEGER, PRIMARY KEY(first,second)
     );
     CREATE TRIGGER IF NOT EXISTS clear_series_check AFTER UPDATE OF size,modified ON photos
-    WHEN OLD.size != NEW.size OR OLD.modified != NEW.modified BEGIN
+    WHEN ${changed} BEGIN
       DELETE FROM series_checks WHERE first=NEW.id OR second=NEW.id;
     END;
   `);
@@ -214,7 +230,7 @@ export function openDatabase(file) {
     AFTER UPDATE OF size,modified,manual_private,private,manual_category,category,
       facts,label,present,available,suggested ON photos
     WHEN NEW.utility_reason IS NOT NULL AND (
-      OLD.size != NEW.size OR OLD.modified != NEW.modified OR
+      ${changed} OR
       coalesce(NEW.manual_private,NEW.private,-1) != 0 OR
       OLD.manual_category IS NOT NEW.manual_category OR OLD.category IS NOT NEW.category OR
       OLD.facts IS NOT NEW.facts OR OLD.label IS NOT NEW.label OR
@@ -225,7 +241,7 @@ export function openDatabase(file) {
     CREATE TRIGGER IF NOT EXISTS clear_review_example
     AFTER UPDATE OF size,modified,manual_private,private,present ON photos
     WHEN NEW.review_example IS NOT NULL AND (
-      OLD.size != NEW.size OR OLD.modified != NEW.modified OR
+      ${changed} OR
       coalesce(NEW.manual_private,NEW.private,-1) != 0 OR
       (NEW.present=1 AND NEW.review_example LIKE 'recycled%'))
     BEGIN UPDATE photos SET review_example=NULL WHERE id=NEW.id; END;
@@ -233,7 +249,7 @@ export function openDatabase(file) {
     AFTER UPDATE OF size,modified,manual_private,private,manual_category,category,
       decision,favourite,personal,duplicate_of,present,facts,suggested,truncated ON photos
     WHEN NEW.learned_review IS NOT NULL AND (
-      OLD.size != NEW.size OR OLD.modified != NEW.modified OR
+      ${changed} OR
       coalesce(NEW.manual_private,NEW.private,-1) != 0 OR
       OLD.manual_category IS NOT NEW.manual_category OR OLD.category IS NOT NEW.category OR
       NEW.decision IS NOT NULL OR NEW.favourite OR NEW.personal IN ('keep','review') OR
@@ -243,6 +259,11 @@ export function openDatabase(file) {
   db.exec(`CREATE TRIGGER IF NOT EXISTS clear_copy_keeper AFTER UPDATE OF decision ON photos
     WHEN NEW.copy_keeper IS NOT NULL AND NEW.decision IS NOT 'discard'
     BEGIN UPDATE photos SET copy_keeper=NULL WHERE id=NEW.id; END`);
+  if (!columns.has('edit_revision'))
+    db.exec('ALTER TABLE photos ADD COLUMN edit_revision INTEGER NOT NULL DEFAULT 0');
+  db.exec(`CREATE TRIGGER IF NOT EXISTS bump_edit_revision AFTER UPDATE OF
+    favourite,decision,manual_private,manual_category,series_excluded,size,modified,path ON photos
+    BEGIN UPDATE photos SET edit_revision=OLD.edit_revision+1 WHERE id=OLD.id; END`);
   return db;
 }
 
