@@ -30,6 +30,7 @@ import {
   temporaryPurpose,
 } from './selection.js';
 import { inspectVideoOrigin, videoQueue } from './video-origin.js';
+import { reviewAssessment } from './review-policy.js';
 import { upgradeObservations } from './upgrade-observations.js';
 import { commitTopicReview, refineTopics, standingFace, videoGroup } from './topic-review.js';
 import { possibleTaskbar, reviewBacklight, reviewGlare, reviewMotion } from './photo-quality.js';
@@ -591,7 +592,8 @@ async function analyze() {
         const retry = photo.analysis_state === 'retry' && JSON.parse(photo.facts);
         const topicsOnly = retry?.pendingTopics && !retry?.pendingVideo;
         let decoded;
-        const result = await assessPhoto(photo, name, controller.signal, topicsOnly, frames => { decoded = frames; });
+        const assessed = await assessPhoto(photo, name, controller.signal, topicsOnly, frames => { decoded = frames; });
+        const result = reviewAssessment(photo, assessed);
         controller.signal.throwIfAborted();
         if (status.modelProblem) publish({ modelProblem: null });
         if (topicsOnly) {

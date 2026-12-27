@@ -1,5 +1,5 @@
 import { categories } from '../shared/library.js';
-import { pendingSeriesCheck, visibility } from './db.js';
+import { pendingSeriesCheck, review, visibility } from './db.js';
 import { lastReview } from './review-history.js';
 
 const visible = 'p.present=1 AND p.available=1';
@@ -13,8 +13,6 @@ const pair = `CASE WHEN instr(p.topics,'"portraits"') AND NOT instr(p.topics,'"t
   END`;
 const topics = `CASE WHEN p.manual_category IS NOT NULL THEN json_array(p.manual_category)
   ELSE coalesce(browse_topics(p.topics,p.label,${pair}),json_array(p.category)) END`;
-const review =
-  "(p.for_review=1 OR (p.duplicate_of IS NOT NULL AND p.personal IS NOT 'keep')) AND p.decision IS NULL AND p.favourite=0";
 const reason = `CASE WHEN p.duplicate_of IS NOT NULL THEN 'copies'
   WHEN p.learned_review=1 THEN 'learned'
   WHEN p.personal='review' OR p.utility_reason IS NOT NULL OR json_extract(p.facts,'$.selection.purpose') IN ('inspection','diagnostic','fragment','accidental') THEN 'utility' ELSE 'quality' END`;

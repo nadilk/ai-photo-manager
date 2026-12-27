@@ -1,3 +1,4 @@
+import { reviewAssessment } from './review-policy.js';
 import { privateAssessment } from './selection.js';
 import { archiveDecision } from './review-learning.js';
 import { removePreviews } from './playback.js';
@@ -27,7 +28,8 @@ export function privateRevision(photo, hide = true) {
     const { publicAssessment, ...original } = facts;
     if (!publicAssessment) return null;
     original.selection.purpose = publicAssessment.purpose;
-    return { ...publicAssessment, facts: JSON.stringify(original) };
+    return reviewAssessment({ ...photo, manual_private: 0 },
+      { ...publicAssessment, facts: JSON.stringify(original) });
   }
   if (facts.publicAssessment) return null;
   const revised = privateAssessment(facts, photo);

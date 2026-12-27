@@ -20,7 +20,7 @@ The tray icon opens the library. Right-click it to pause analysis, disable start
 
 ## Understanding a recommendation
 
-You may have taken several photos of an appliance to compare models or show a repair. The app looks for similar views taken close together, product labels and signs of damage. It can suggest these shots for **Review** even when they are sharp. Choose **Keep** or add a favorite to restore the full album rating for these suggestions.
+Photos of damage or equipment labels can appear in **Review** based on evidence in the photo itself. Similar views help identify a series. Repetition alone does not lower the rating. Choose **Keep** or add a favorite to dismiss the recommendation.
 
 The four scores describe sharpness, lighting, composition and timing. The album score can be lower for documents, screenshots, temporary shots or clear defects. A low priority does not by itself mean you should delete a photo. Check the image and the explanation in the detail view.
 

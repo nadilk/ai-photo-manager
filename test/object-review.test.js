@@ -19,18 +19,16 @@ function shot(id, overrides = {}) {
   };
 }
 
-test('different views count across photos and short clips without requiring a specific product', () => {
-  const rows = [
-    shot(1), shot(2, { kind: 'video', duration: 12 }),
-    shot(3, { label: 'Дисплей на панели управления стиральной машины' }),
-  ];
-  assert.deepEqual([...objectReview(rows).keys()].sort(), [1, 2, 3]);
-  assert.equal(objectReview(rows.slice(1)).size, 0);
-  const wide = shot(1, { label: 'A vacuum cleaner', embedding: [1, 0] });
-  const close = shot(2, { label: 'Dust filter', embedding: [0.92, 0.39] });
-  const side = shot(3, { label: 'Brush head', embedding: [0.95, 0.31] });
-  assert.equal(objectReview([wide, close, side]).size, 3);
-  assert.equal(objectReview([wide, close, { ...side, embedding: [0, 1] }]).size, 0);
+test('a series or a nearby inspection cannot lower an independent memory', () => {
+  const rows = [shot(1), shot(2, { kind: 'video', duration: 12 }), shot(3)];
+  assert.equal(objectReview(rows).size, 0);
+  const context = shot(4, { purpose: 'inspection', suggested: 1, embedding: [1, 0] });
+  for (const category of ['tech', 'everyday']) {
+    const views = [1, 2, 3].map(id => shot(id, { category, embedding: [1, 0] }));
+    assert.equal(objectReview([context, ...views]).size, 0);
+    const broken = shot(5, { label: 'Broken control panel', embedding: [1, 0] });
+    assert.deepEqual([...objectReview([broken, ...views])], [[5, 'condition']]);
+  }
 });
 
 test('similar surroundings, isolated shots, copies and personal scenes do not supply evidence', () => {
@@ -54,7 +52,8 @@ test('similar surroundings, isolated shots, copies and personal scenes do not su
 test('physical markings and damage differ from paperwork, private shots and intentional details', () => {
   const labels = ['Серийный номер на корпусе', 'Model number on the back of a router'];
   for (const label of labels) {
-    const record = shot(1, { label, purpose: 'record', composition: 9, issues: [] });
+    assert.equal(objectReview([shot(1, { label, purpose: 'record' })]).size, 0);
+    const record = shot(1, { label, purpose: 'memory', composition: 9, issues: [] });
     assert.equal(objectReview([record]).get(1), 'marking');
     for (const category of ['documents', 'screens', 'portraits', 'travel'])
       assert.equal(objectReview([{ ...record, category }]).size, 0);
@@ -73,23 +72,23 @@ test('catalog re-evaluates existing media, respects overrides and restores prior
   const insert = db.prepare(`INSERT INTO photos(source_id,path,name,size,modified,kind,private,category,
     media_state,analysis_state,taken_ms,label,facts,score)
     VALUES(1,?,'file',10,1,'photo',0,'tech','ready','ready',?,?,?,8.2)`);
-  for (const p of [shot(1), shot(2), shot(3)]) insert.run(String(p.id), p.taken_ms, p.label, p.facts);
+  for (const p of [shot(1, {label: "Broken dial"}), shot(2), shot(3)]) insert.run(String(p.id), p.taken_ms, p.label, p.facts);
   const queue = () => listPhotos(db, { scope: 'review', reason: 'utility' });
   assert.equal(queue().count, 0);
   rebuildGroups(db);
-  assert.equal(queue().count, 3);
-  assert.equal(reviewReason(queue().items[0]), 'Несколько кадров одного предмета');
+  assert.equal(queue().count, 1);
+  assert.equal(reviewReason(queue().items[0]), 'Состояние предмета');
   assert.equal(details(db, 1).visualScore, 8.2);
   assert.equal(details(db, 1).score, 3.5);
   assert.equal(details(db, 1).purpose, 'memory');
   for (const edit of ["decision='keep'", 'favourite=1', "personal='keep'", 'learned_review=0']) {
     db.exec('UPDATE photos SET ' + edit + ' WHERE id=1');
-    assert.equal(queue().count, 2);
+    assert.equal(queue().count, 0);
     assert.equal(details(db, 1).score, 8.2);
     db.exec('UPDATE photos SET decision=NULL,favourite=0,personal=NULL,learned_review=NULL WHERE id=1');
   }
-  db.exec('UPDATE photos SET manual_private=1 WHERE id=3');
-  assert.equal(details(db, 3).utilityReason, null);
+  db.exec("UPDATE photos SET label='Control panel' WHERE id=1");
+  assert.equal(details(db, 1).utilityReason, null);
   rebuildGroups(db);
   assert.equal(queue().count, 0);
   assert.equal(details(db, 1).score, 8.2);

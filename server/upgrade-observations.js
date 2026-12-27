@@ -1,4 +1,5 @@
 import { getSetting, setSetting, transaction } from './db.js';
+import { reviewAssessment } from './review-policy.js';
 import { topicsFor } from './topics.js';
 import {
   applySelection,
@@ -45,14 +46,28 @@ function replayPortrait(row, facts, selection) {
 export function upgradeObservations(db) {
   const key = 'catalogRules';
   const version = getSetting(db, key);
-  if (Number(version) >= 38) return;
+  if (Number(version) >= 39) return;
   if (!version || Number(version) < 2) upgradeSelection(db, version);
   transaction(db, () => {
     if (Number(version) < 35) upgradeCatalog(db, Number(version));
     if (Number(version) < 37) restorePrivateScores(db);
-    queueDetails(db);
-    setSetting(db, key, '38');
+    if (Number(version) < 38) queueDetails(db);
+    replayReview(db);
+    setSetting(db, key, '39');
   });
+}
+
+function replayReview(db) {
+  // Old cross-file recommendations are invalid even for disconnected sources.
+  db.exec("UPDATE photos SET utility_reason=NULL WHERE utility_reason='objectSet'");
+  const rows = db.prepare(`SELECT id,kind,label,category,private,manual_private,score,suggested,
+    facts,duration FROM photos WHERE analysis_state='ready' AND NOT truncated
+    AND coalesce(manual_private,private)=0 AND suggested=1 AND facts IS NOT NULL`);
+  const save = db.prepare('UPDATE photos SET facts=?,score=?,suggested=? WHERE id=?');
+  for (const row of rows.all()) {
+    const result = reviewAssessment(row, row);
+    if (result !== row) save.run(result.facts, result.score, result.suggested, row.id);
+  }
 }
 
 function queueDetails(db) {

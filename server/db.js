@@ -3,6 +3,16 @@ import { DatabaseSync } from 'node:sqlite';
 import { browseTopics } from './topics.js';
 
 export const visibility = 'coalesce(p.manual_private, p.private, -1)';
+// Shared by counts, list filters and offline evaluation. Do not recommend
+// every member of a copy group at once, even if the primary has a defect.
+const sibling = `FROM photos copy WHERE copy.duplicate_of=p.id AND copy.present AND copy.available
+  AND copy.digest=p.digest AND coalesce(copy.manual_private,copy.private,-1)=${visibility}`;
+export const review = `p.decision IS NULL AND p.favourite=0 AND p.personal IS NOT 'keep'
+  AND (p.duplicate_of IS NOT NULL OR (p.for_review=1 AND (
+    NOT EXISTS (SELECT 1 ${sibling}) OR EXISTS (SELECT 1 ${sibling}
+      AND copy.decision IS NOT 'discard'
+      AND (copy.decision='keep' OR copy.favourite OR copy.personal='keep'))
+  )))`;
 // changed counts affirmative comparisons. NULL = unseen, 0 = no change,
 // 1 = needs the reverse comparison, 2 = confirmed, -1 = unavailable.
 export const pendingSeriesCheck = '(changed IS NULL OR changed=1)';
@@ -68,6 +78,7 @@ export function openDatabase(file) {
     CREATE INDEX IF NOT EXISTS photos_groups ON photos(series_id, event_id);
     CREATE INDEX IF NOT EXISTS photos_events ON photos(event_id);
     CREATE INDEX IF NOT EXISTS photos_digest ON photos(digest);
+    CREATE INDEX IF NOT EXISTS photos_copies ON photos(duplicate_of) WHERE duplicate_of IS NOT NULL;
     CREATE INDEX IF NOT EXISTS photos_prepare ON photos(kind,modified DESC,id DESC) WHERE media_state='pending' AND present=1 AND available=1;
     CREATE INDEX IF NOT EXISTS photos_infer ON photos(kind,taken DESC,id DESC) WHERE analysis_state='pending' AND media_state='ready' AND present=1 AND available=1;
     CREATE INDEX IF NOT EXISTS photos_retry ON photos(id) WHERE analysis_state='retry';

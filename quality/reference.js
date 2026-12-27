@@ -1,3 +1,4 @@
+import { review } from '../server/db.js';
 import { coversClip } from '../server/video-quality.js';
 import { originOutcome } from '../server/video-origin.js';
 import { categories, defects } from '../shared/library.js';
@@ -64,12 +65,11 @@ export function predictions(db, cases) {
   const find = db.prepare(`SELECT analysis_state,media_state,analysis_model,
     CASE WHEN personal='review' THEN min(score,3.5) ELSE score END AS score,
     private,for_review AS suggested,personal,
-    (SELECT result FROM video_origin WHERE photo=photos.id) AS origin,
-    (coalesce(manual_private,private,-1)=0 AND media_state='ready' AND decision IS NULL
-      AND NOT favourite AND (for_review OR (duplicate_of IS NOT NULL AND personal IS NOT 'keep'))) AS queued,
+    (SELECT result FROM video_origin WHERE photo=p.id) AS origin,
+    (coalesce(manual_private,private,-1)=0 AND media_state='ready' AND ${review}) AS queued,
     topics,category,duration,json_extract(facts,'$.sampleTimes') AS times,
     json_extract(facts,'$.issues') AS issues,json_extract(facts,'$.portrait.source') AS source
-    FROM photos WHERE digest=? AND kind=? AND present AND available
+    FROM photos p WHERE digest=? AND kind=? AND present AND available
     ORDER BY analysis_state='ready' DESC,duplicate_of IS NULL DESC,id LIMIT 1`);
   const result = new Map();
   for (const { id, digest, kind, expect } of cases) {
