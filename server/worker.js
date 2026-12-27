@@ -1,9 +1,9 @@
 import { parentPort, workerData } from 'node:worker_threads';
-import { identifyChanges, acceptMove } from './rescan.js';
+import { scanSnapshot, identifyChanges, acceptMove } from './rescan.js';
 import { removePreviews } from './playback.js';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { assertSource, inventory, mediaKind, watchFolder } from './files.js';
+import { assertSource, mediaKind, watchFolder } from './files.js';
 import { getSetting, setSetting, openDatabase, previewKey, transaction } from './db.js';
 import { loadGeography } from './geography.js';
 import {
@@ -111,9 +111,6 @@ function queueGroups(immediate = false) {
 }
 
 const scanSource = db.prepare('SELECT * FROM sources WHERE id = ?');
-const selectPhotos = db.prepare(
-  'SELECT id,path,size,modified,available,present,digest,media_state,kind FROM photos WHERE source_id = ?',
-);
 const addPhoto = db.prepare(`
   INSERT INTO photos(source_id,path,name,size,modified,kind,available) VALUES (?, ?, ?, ?, ?, ?, ?)
 `);
@@ -156,9 +153,8 @@ async function scan() {
         }
       }
       try {
-        const { files, complete, listed } = await inventory(source.path, data);
+        const { files, complete, listed, old } = await scanSnapshot(db, source, data);
         if (!scanSource.get(source.id)) continue;
-        const old = new Map(selectPhotos.all(source.id).map((photo) => [photo.path, photo]));
         await identifyChanges(source.path, files, old, complete, previews, listed);
         if (!scanSource.get(source.id)) continue;
         const outdated = [];

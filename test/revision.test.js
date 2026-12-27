@@ -243,3 +243,42 @@ test('rename candidates with equal sizes are matched by digest, ambiguous copies
     [undefined, undefined, 1, 0],
   );
 });
+
+test('a scan overlapping a completed recycle cannot import stale paths again', async (t) => {
+  const { scanSnapshot } = await import('../server/rescan.js');
+  const root = mkdtempSync(join(tmpdir(), 'scan-overlap-'));
+  const file = join(root, 'catalog.sqlite');
+  const reader = openDatabase(file);
+  const writer = openDatabase(file);
+  t.after(() => {
+    reader.close();
+    writer.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  writer.prepare('INSERT INTO sources(path) VALUES(?)').run(root);
+  const source = { id: 1, path: root };
+  const files = Array.from({ length: 32 }, (_, i) => ({
+    path: join(root, i + '.jpg'),
+    size: 8,
+    modified: 123,
+  }));
+  for (const item of files) {
+    writer
+      .prepare(
+        `INSERT INTO photos(source_id,path,name,kind,size,modified,decision)
+      VALUES(1,?,'test','photo',8,123,'discard')`,
+      )
+      .run(item.path);
+  }
+  const snapshot = await scanSnapshot(reader, source, null, async () => {
+    // The directory listing was captured before Windows finished moving the files.
+    writer.exec("DELETE FROM photos WHERE decision='discard'");
+    return { files, complete: true, listed: new Set([root]) };
+  });
+  const additions = snapshot.files.filter((f) => !snapshot.old.has(f.path));
+  assert.equal(additions.length, 0);
+  assert.equal(reader.prepare('SELECT count(*) n FROM photos').get().n, 0);
+  // A genuine restore on a later walk can be imported normally.
+  const restored = await scanSnapshot(reader, source, null, async () => ({ files: [files[0]] }));
+  assert.equal(restored.old.has(files[0].path), false);
+});

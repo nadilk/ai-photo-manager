@@ -1,8 +1,23 @@
 import path from 'node:path';
 import { copyFile } from 'node:fs/promises';
-import { mediaKind, assertSource } from './files.js';
+import { inventory, mediaKind, assertSource } from './files.js';
 import { sha256 } from './media.js';
 import { previewKey } from './db.js';
+
+// Take the catalog snapshot before walking the disk. A path seen early in a
+// long walk may have been recycled and purged before the walk completes.
+// Its old id keeps it out of INSERT. Updates by that id then affect zero rows.
+// No SQLite transaction is held while waiting for filesystem operations.
+export async function scanSnapshot(db, source, excluded, walk = inventory) {
+  const rows = db
+    .prepare(
+      'SELECT id,path,size,modified,available,present,digest,media_state,kind FROM photos WHERE source_id=?',
+    )
+    .all(source.id);
+  const old = new Map(rows.map((photo) => [photo.path, photo]));
+  const listing = await walk(source.path, excluded);
+  return { ...listing, old };
+}
 
 // Never hash an unchanged library on the periodic scan. Resolve identity before
 // the write transaction so reading large videos doesn't lock out user edits.
