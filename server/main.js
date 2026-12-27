@@ -24,7 +24,8 @@ import { storiesFor } from './stories.js';
 import { ollama, readAiProfile, isAiProfile } from './model.js';
 import { desktopSettings } from './desktop-settings.js';
 import { editPerson, previewMerge } from './people.js';
-import { preferences, savePrompt } from './personal.js';
+import { preferences, ruleStatus, savePrompt } from './personal.js';
+import { changePreview, describePreview } from './personal-preview.js';
 import { notificationCenter, mediaMessage } from './notifications.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -172,9 +173,7 @@ app.get('/api/status', async (_req, res) => {
     ...visionStatus,
     indexActive: Boolean(status.scanning || status.preparing),
     paused: getSetting(db, 'paused', '0') === '1',
-    personalPending: preferences(db).pending,
-    personalTotal: db.prepare(`SELECT count(*) n FROM photos WHERE analysis_state='ready'
-      AND present AND available AND id>?`).get(Number(getSetting(db,'ruleSkipThrough','0'))).n,
+    ...ruleStatus(db, status.personalIssue),
     language: language(),
     selectedModel: profile.model,
     embedded: desktop && profile.embedded,
@@ -548,12 +547,22 @@ app.put('/api/settings/language', (req, res) => {
   res.status(204).end();
 });
 
-app.get('/api/settings/prompt', (_req, res) => res.json(preferences(db)));
+app.get('/api/settings/prompt', (_req, res) => res.json(preferences(db, true)));
 app.put('/api/settings/prompt', (req, res) => {
-  const saved = savePrompt(db, req.body?.prompt, req.body?.visual !== false, req.body ?? {});
+  savePrompt(db, req.body?.prompt, req.body?.visual !== false, req.body ?? {});
   worker.postMessage({ type: 'personal' });
   announce();
-  res.json(saved);
+  res.json(preferences(db, true));
+});
+
+app.get('/api/settings/prompt/preview', (_req, res) => {
+  res.json({ preview: describePreview(db, status.personalIssue) });
+});
+app.post('/api/settings/prompt/preview', (req, res) => {
+  changePreview(db, req.body ?? {}, preferences(db));
+  worker.postMessage({ type: 'personal', preview: true });
+  announce();
+  res.json({ preview: describePreview(db) });
 });
 
 app.post('/api/control', async (req, res) => {

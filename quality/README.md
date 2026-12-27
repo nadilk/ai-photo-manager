@@ -32,7 +32,29 @@ The default reference file is `%LOCALAPPDATA%\AI Photo Manager\Quality\reference
 }
 ```
 
-Run `npm run quality -- --baseline` before changing rules. Each annotation version has its own write-once baseline. Model output cannot serve as ground truth. Run `npm run quality` again to see new failures and fixes. Exit codes are 0 for agreement, 1 for mismatches and 2 for incomplete coverage. Review checks use automatic recommendations before manual choices and extra exact-duplicate checks.
+### Reading the report
+
+Each split reports passed, mismatched and skipped checks by group. A case with any skipped check is incomplete. Its other checks still count, even if they fail. A single file can have several related mismatches.
+
+| Group | What it measures |
+| --- | --- |
+| `technical` | Topics, defects, predicted privacy and video timeline coverage. For videos, `origin` checks an additional observation (`playback`, `accidental`, `other` or `insufficient`). A missing observation only skips `origin`. |
+| `selection` | Independent expectations for `review` (catalog `for_review` before duplicate handling) and score bounds or comparisons. These values can reflect rule or learning effects. |
+| `personal` | The stored rule answer. An explicit `default` means the rule did not apply. A missing answer is skipped. |
+| `dependent` | Expected consequences of a personal rule. They are checked whenever an answer exists, including a wrong answer. |
+| `queue` | Boolean membership of the selected file in the public review queue after visibility, decisions, favorites and duplicates. Keep this separate from blind measurements. |
+
+`min`, `max` and `below` use one recommendation score. The report caps `score` at 3.5 for a personal `review` or an active utility recommendation (`utility_reason` present and `for_review=1`). This excludes the album's 6.5 display cap for documents and screens. Older schemas without `utility_reason` only support the personal cap.
+
+For version 1 cases with `personal: "review"`, the report treats `review: true` and `max` of 3.5 or higher as dependent. With `personal: "keep"`, only `review: false` is inferred. Without a personal expectation, selection checks always stand on their own. To override inference, add `"dependsOnPersonal": ["review", "max"]` alongside `expect`. The list replaces all inferred dependencies. Use only fields present in `expect` from `review`, `min`, `max`, `below` and include a `personal` expectation. Use `[]` for independent selection checks.
+
+The report separates `ruleOff`, `outsideRuleScope`, `noCaption` and `rulePending` from unavailable files and unfinished or failed analysis. A pending answer may be waiting for a retry. Stored answers survive a pause and still count. The queue summary counts available reference digests, once for the selected file and separately for any copy. Selection prefers completed analysis, then a primary copy, then the lowest catalog ID.
+
+### Comparing snapshots
+
+Run `npm run quality -- --baseline` before changing rules. Each reference file version has its own write-once baseline requiring complete coverage. Model output cannot serve as ground truth. Run `npm run quality` again after processing. Exit codes are 0 for agreement, 1 for mismatches and 2 for incomplete coverage, even with mismatches.
+
+Only checks completed in both snapshots are compared. The tool warns about changed models, catalog rules, learning, personal mode, revision or scope and older baselines without context. Identical metadata cannot establish identical prompts, training examples, manual decisions or available copies. Compare the same files under controlled settings before attributing changes to a model.
 
 ## Topics and bursts
 
@@ -41,5 +63,3 @@ An optional `navigation.json` alongside references enables `node quality/navigat
 ## New samples
 
 Run `node quality/sample.js --checkpoint` to record the available analyzed public files locally. Later `node quality/sample.js` lists up to 20 new cases including videos, showing IDs and media types only. It skips copies, previously labeled bursts, private and rejected files. Inspect previews and video frames, record expectations, then compare predictions and update the checkpoint.
-
-Use optional video expectation `origin` with `playback`, `accidental`, `other` or `insufficient` to check confirmed observations separately from the initial `video` timeline. Missing observations count as missing predictions. The optional boolean `queue` checks actual public review membership after user decisions. Keep those cases separate from blind quality measurements.

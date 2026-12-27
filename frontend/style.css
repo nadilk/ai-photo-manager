@@ -437,6 +437,11 @@ kbd {
   margin: 9px 0 0;
   font-variant-numeric: tabular-nums;
 }
+.rule-shortcut {
+  margin-top: 12px;
+  text-align: left;
+  line-height: 1.5;
+}
 .task-eta {
   color: var(--muted);
   margin: 1px 0 0;
@@ -1386,6 +1391,17 @@ progress::-moz-progress-bar {
 @media (max-width: 455px) {
   .top-actions {
     gap: 2px;
+    min-width: 0;
+  }
+  .top-actions .task-menu:has(.status-button), .status-copy {
+    min-width: 0;
+  }
+  .status-button {
+    max-width: 100%;
+  }
+  .status-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .header-location {
     display: none;
@@ -1397,6 +1413,7 @@ progress::-moz-progress-bar {
     border-color: var(--accent);
   }
   .search-box:not(:focus-within) {
+    flex-shrink: 0;
     max-width: 35px;
     padding: 0 8px;
     gap: 0;

@@ -25,6 +25,7 @@ import {
   needsAttireCheck,
   needsPurposeCheck,
   needsFramingCheck,
+  resolvePurpose,
   reviewDetail,
   reviewScreenClip,
   temporaryPurpose,
@@ -67,7 +68,7 @@ const geographicLookup = loadGeography(geography, () => {
   return placeLanguage;
 }).catch(() => null);
 const watchers = new Map();
-let initialScan = true;
+let lastGroupingDay;
 let currentScan;
 let scanAgain;
 let preparing = false;
@@ -134,7 +135,8 @@ async function scan() {
     return;
   }
   cancelFrames();
-  let dirty = initialScan;
+  const day = Math.floor(Date.now() / 86400000);
+  let dirty = lastGroupingDay !== day;
   currentScan = true;
   publish({ scanning: true });
   try {
@@ -238,7 +240,7 @@ async function scan() {
   } finally {
     currentScan = false;
     publish({ scanning: false });
-    initialScan = false;
+    lastGroupingDay = day;
     if (dirty) queueGroups();
     if (scanAgain) {
       scanAgain = false;
@@ -390,14 +392,15 @@ const nextByDate = (order) =>
 `);
 const newest = nextByDate('DESC'),
   oldest = nextByDate('ASC');
-const costs = { photo: [], video: [], origin: [] };
-function recordTime(kind, start) {
+const costs = { photo: [], video: [], origin: [], personal: [] };
+function recordTime(kind, start, count = 1) {
   const entries = costs[kind];
-  entries.push((Date.now() - start) / 1000);
+  entries.push((Date.now() - start) / 1000 / count);
   if (entries.length > 60) entries.shift();
   const mean = (arr) => arr.reduce((a, b) => a + b, 0) / arr.length;
-  if (costs.photo.length >= 10 || costs.video.length >= 3 || costs.origin.length >= 3)
+  if (costs.photo.length >= 10 || costs.video.length >= 3 || costs.origin.length >= 3 || costs.personal.length >= 5)
     publish({
+      secondsPersonal: costs.personal.length >= 5 ? mean(costs.personal) : null,
       secondsPhoto: costs.photo.length ? mean(costs.photo) : null,
       secondsOrigin: costs.origin.length >= 3 ? mean(costs.origin) : null,
       secondsVideo: costs.video.length ? mean(costs.video) : null,
@@ -455,8 +458,8 @@ function watchModel() {
 const videos = videoQueue(db);
 const personalQueue = preferenceQueue(db);
 const seriesChecks = seriesQueue(db, previews);
-let nextPersonalCheck = 0;
 let personalBatches = 0;
+let ruleTiming;
 let flushPersonal = true;
 // At most one speculative decode. It is never a queue reservation. Read the
 // next job from SQLite again after inference and discard stale or preempted work.
@@ -506,7 +509,7 @@ async function preferenceImages(row) {
 }
 function nextWork() {
   const photo = nextPhoto();
-  if (Date.now() >= nextPersonalCheck && (!photo || personalBatches < 3)) {
+  if (!photo || personalBatches < 3) {
     const batch = personalQueue.next(!photo || flushPersonal);
     if (batch) return { batch };
   }
@@ -575,16 +578,29 @@ async function analyze() {
         }
         if (photo.batch) {
           personalBatches++;
-          const result = await service.personalize(
+          const start = Date.now();
+          const timing = [photo.batch.preview, photo.batch.visual, photo.batch.rows[0].kind].join('/');
+          if (timing !== ruleTiming) {
+            ruleTiming = timing;
+            costs.personal.length = 0;
+            publish({ secondsPersonal: null });
+          }
+          if (photo.batch.cached) await new Promise(resolve => setImmediate(resolve));
+          const result = photo.batch.cached ?? await service.personalize(
             name,
             photo.batch,
             controller.signal,
             photo.batch.visual ? row => visualImages(row, controller.signal) : preferenceImages,
           );
           controller.signal.throwIfAborted();
-          if (personalQueue.commit(photo.batch, result)) queueGroups();
+          if (personalQueue.commit(photo.batch, result)) {
+            if (!photo.batch.cached) recordTime('personal', start, photo.batch.rows.length);
+            // A default verdict does not change ranking, picks or training.
+            if (!photo.batch.preview && photo.batch.rows.some((_, i) => result['item' + i] !== 'default'))
+              queueGroups();
+          }
           flushPersonal = false;
-          publish({ personalIssue: personalQueue.retrying, modelProblem: null });
+          publish({ personalIssue: personalQueue.retrying, personalDelayed: personalQueue.delayedCount, modelProblem: null });
           continue;
         }
         const start = Date.now();
@@ -644,9 +660,8 @@ async function analyze() {
       } catch (error) {
         if (controller.signal.aborted) break;
         if (photo.batch) {
-          if (photo.batch.visual) personalQueue.defer(photo.batch);
-          else nextPersonalCheck = Date.now() + 60000;
-          publish({ personalIssue: true });
+          personalQueue.defer(photo.batch);
+          publish({ personalIssue: true, personalDelayed: personalQueue.delayedCount });
           if (error instanceof ModelUnavailable) throw error;
           continue;
         }
@@ -740,9 +755,13 @@ async function assessPhoto(photo, name, signal, topicsOnly, onDecoded) {
   }
   // On replay, a failed optional check must not invalidate a ready clip.
   // All checks share the same decoded samples during a normal analysis.
-  let frames, images;
-  async function loadImages() {
-    if (images) return images;
+  let frames, images, decoding;
+  // Cache a failed read for this job too. Independent optional checks must
+  // not each launch another series of FFmpeg seeks on an unreadable source.
+  function loadImages() {
+    return decoding ??= decodeImages();
+  }
+  async function decodeImages() {
     if (photo.kind === 'video') {
       frames = await videoSamples(photo, signal);
       onDecoded(frames);
@@ -770,6 +789,24 @@ async function assessPhoto(photo, name, signal, topicsOnly, onDecoded) {
       return detect(thumb ?? thumbnail);
     },
   );
+  // An optional observation can fail independently. A cancellation or model
+  // outage must still interrupt the job. Required cataloguing, selection and
+  // privacy checks never use this fallback.
+  async function optional(stage, check, previous) {
+    signal.throwIfAborted();
+    try {
+      return await check();
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof ModelUnavailable) throw error;
+      console.warn('Optional check', stage, photo.id, error?.code ?? error?.name);
+      return previous;
+    }
+  }
+  async function checkScene(topic) {
+    const samples = await loadImages();
+    return withRetry(() => modelService.checkTopic(name, samples, signal, topic), signal);
+  }
   const base = await refineTopics(
     {
       ...initial,
@@ -778,112 +815,55 @@ async function assessPhoto(photo, name, signal, topicsOnly, onDecoded) {
       height: photo.height,
       manual_private: photo.manual_private,
     },
-    async (topic) => {
-      if (topic === 'standingPortrait' || topic === 'inverted') {
-        try {
-          if (topic === 'standingPortrait' && !standingFace(await getBoxes())) return 'scene';
-          if (
-            topic === 'inverted' &&
-            !(await invertedCloseUp(thumb ?? thumbnail, await getFaceDetector(), signal))
-          )
-            return 'normal';
-        } catch (error) {
-          signal.throwIfAborted();
-          console.warn('Portrait check', photo.id, error.code);
-          return 'unavailable';
-        }
-      }
-      if (topic === 'desktop') {
-        try {
-          if (!(await possibleTaskbar(thumb ?? thumbnail))) return 'no_strip';
-          await loadImages();
-        } catch (error) {
-          signal.throwIfAborted();
-          console.warn('Screen check', photo.id, error.code);
-          return 'unavailable';
-        }
-      } else if (
-        photo.kind === 'video' &&
-        ['together', 'portraits', 'soloPortrait'].includes(topic)
-      ) {
+    topic => optional(topic, async () => {
+      if (topic === 'standingPortrait' && !standingFace(await getBoxes())) return 'scene';
+      if (topic === 'inverted' &&
+          !(await invertedCloseUp(thumb ?? thumbnail, await getFaceDetector(), signal)))
+        return 'normal';
+      if (topic === 'desktop' && !(await possibleTaskbar(thumb ?? thumbnail))) return 'no_strip';
+      if (photo.kind === 'video' && ['together', 'portraits', 'soloPortrait'].includes(topic))
         return checkVideoGroup(loadImages, signal, topic);
-      } else {
-        await loadImages();
-      }
-      return withRetry(() => modelService.checkTopic(name, images, signal, topic), signal);
-    },
+      return checkScene(topic);
+    }),
   );
   async function reviewQuality(result) {
     if (photo.kind === 'photo') {
-      let lit = await reviewGlare(photo, result, thumb ?? thumbnail);
-      try {
-        const checkScene = async (topic) => {
-          const samples = await loadImages();
-          return withRetry(() => modelService.checkTopic(name, samples, signal, topic), signal);
-        };
-        lit = await reviewDetail(photo, lit, checkScene);
-        lit = await reviewBacklight(
-          photo,
-          lit,
-          thumb ?? thumbnail,
-          checkScene,
-          async () => (await getBoxes())[0],
-        );
-        lit = await reviewMotion(photo, lit, checkScene);
-      } catch (error) {
-        signal.throwIfAborted();
-        if (error instanceof ModelUnavailable) throw error;
-        console.warn('Lighting and motion check', photo.id, error.message);
-      }
-      try {
-        return await reviewEyes(
-          photo,
-          lit,
-          getBoxes,
-          async (face, observeOnly) => {
-            const file = path.join(previews, previewKey(photo) + '.jpg');
-            const detect = await getFaceDetector();
-            return face
-              ? soloCrops(file, face, detect, signal, observeOnly)
-              : groupCrops(file, detect, signal);
-          },
-          (crop) =>
-            withRetry(
-              () => modelService.checkTopic(name, [crop.toString('base64')], signal, 'eyelids'),
-              signal,
-            ),
-          signal,
-        );
-      } catch (error) {
-        signal.throwIfAborted();
-        if (error instanceof ModelUnavailable) throw error;
-        console.warn('Eye check', photo.id, error.message);
-        return lit;
-      }
+      const image = thumb ?? thumbnail;
+      result = await optional('glare', () => reviewGlare(photo, result, image), result);
+      result = await optional('detail', () => reviewDetail(photo, result, checkScene), result);
+      result = await optional('backlight', () =>
+        reviewBacklight(photo, result, image, checkScene, async () => (await getBoxes())[0]), result);
+      result = await optional('motion', () => reviewMotion(photo, result, checkScene), result);
+      return optional('eyes', () => reviewEyes(
+        photo,
+        result,
+        getBoxes,
+        async (face, observeOnly) => {
+          const file = path.join(previews, previewKey(photo) + '.jpg');
+          const detect = await getFaceDetector();
+          return face
+            ? soloCrops(file, face, detect, signal, observeOnly)
+            : groupCrops(file, detect, signal);
+        },
+        (crop) =>
+          withRetry(
+            () => modelService.checkTopic(name, [crop.toString('base64')], signal, 'eyelids'),
+            signal,
+          ),
+        signal,
+      ), result);
     }
-    try {
-      result = await reviewScreenClip(photo, result, async () => {
-        const samples = await loadImages();
-        return withRetry(
-          () => modelService.checkTopic(name, samples, signal, 'screenContent'),
-          signal,
-        );
-      });
-      const loadFrames = async () => {
-        await loadImages();
-        return frames;
-      };
-      result = await reviewDarkClip(photo, result, thumbnail, loadFrames);
-      result = await reviewVideoMoments(photo, result, loadFrames);
-      return await reviewLens(photo, result, loadFrames, (samples) =>
-        withRetry(() => modelService.checkLens(name, samples, signal), signal),
-      );
-    } catch (error) {
-      signal.throwIfAborted();
-      if (error instanceof ModelUnavailable) throw error;
-      console.warn('Video check', photo.id, error.message);
-      return result;
-    }
+    const loadFrames = async () => {
+      await loadImages();
+      return frames;
+    };
+    result = await optional('screenContent', () =>
+      reviewScreenClip(photo, result, () => checkScene('screenContent')), result);
+    result = await optional('dark', () => reviewDarkClip(photo, result, thumbnail, loadFrames), result);
+    result = await optional('moments', () => reviewVideoMoments(photo, result, loadFrames), result);
+    return optional('lens', () => reviewLens(photo, result, loadFrames, (samples) =>
+      withRetry(() => modelService.checkLens(name, samples, signal), signal),
+    ), result);
   }
   if (topicsOnly) return reviewQuality(base);
   const samples = frames ? images : [thumb.toString('base64')];
@@ -892,15 +872,14 @@ async function assessPhoto(photo, name, signal, topicsOnly, onDecoded) {
     signal,
   );
   let verification;
+  const facts = JSON.parse(base.facts);
+  const checkFraming = needsFramingCheck(photo.kind, base.category, facts, observation.purpose);
+  // A second opinion can only change the proposed purpose to memory.
+  // Avoid it when both possible outcomes already resolve to memory.
   const checkPurpose =
-    needsPurposeCheck(base.category, observation) ||
-    (frames && temporaryPurpose(observation.purpose));
-  const checkFraming = needsFramingCheck(
-    photo.kind,
-    base.category,
-    JSON.parse(base.facts),
-    observation.purpose,
-  );
+    (needsPurposeCheck(base.category, observation) || (frames && temporaryPurpose(observation.purpose))) &&
+    (checkFraming || resolvePurpose(base, observation.purpose, facts) !== 'memory' ||
+      resolvePurpose(base, 'memory', facts) !== 'memory');
   if (needsAttireCheck(observation) || checkPurpose || checkFraming) {
     const full = await loadImages();
     if (needsAttireCheck(observation)) {
@@ -945,7 +924,7 @@ async function withRetry(action, signal) {
   }
 }
 
-parentPort.on('message', ({ type, removed = [], photoModel: model, ollamaUrl: host }) => {
+parentPort.on('message', ({ type, removed = [], photoModel: model, ollamaUrl: host, preview }) => {
   if (['profile','control','scan','personal'].includes(type)) cancelFrames();
   if (type === 'check-model') {
     void monitor.check();
@@ -955,13 +934,14 @@ parentPort.on('message', ({ type, removed = [], photoModel: model, ollamaUrl: ho
     controller?.abort();
     modelService = ollama(host, language);
     photoModel = model;
-    costs.origin.length = costs.video.length = costs.photo.length = 0;
+    costs.personal.length = costs.origin.length = costs.video.length = costs.photo.length = 0;
     waitUntil = 0;
     publish({
       issue: null,
       modelProblem: null,
       modelChecked: false,
       model: null,
+      secondsPersonal: null,
       secondsPhoto: null,
       secondsVideo: null,
       secondsOrigin: null,
@@ -977,10 +957,10 @@ parentPort.on('message', ({ type, removed = [], photoModel: model, ollamaUrl: ho
   if (type === 'groups') queueGroups(true);
   if (type === 'personal') {
     if (status.personalizing) controller?.abort();
-    nextPersonalCheck = 0;
     flushPersonal = true;
-    publish({ personalIssue: false });
-    queueGroups();
+    costs.personal.length = 0;
+    publish({ personalIssue: false, personalDelayed: 0, secondsPersonal: null });
+    if (!preview) queueGroups();
     void analyze();
   }
   if (type === 'control') {

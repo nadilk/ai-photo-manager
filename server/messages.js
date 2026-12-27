@@ -46,6 +46,7 @@ const english = {
   "Выберите локальную модель с поддержкой изображений. Файлы остались в очереди.": "Select a local vision model. Files remain queued.",
   "Модель временно не отвечает": "Model temporarily unavailable",
   "Анализ прервался. Очередь сохранена. Повторим запрос автоматически через 15 секунд.": "Analysis interrupted. Queue saved. Retrying in 15 seconds.",
+  "Проверьте параметры предпросмотра.": "Check the preview options.",
   "Правило изменилось. Откройте настройки заново.": "The rule changed. Reopen settings.",
   "Не удалось применить правило": "Personal rule pending",
   "Повторим попытку через минуту. Основной анализ продолжается.": "Retrying in a minute. Main analysis continues.",

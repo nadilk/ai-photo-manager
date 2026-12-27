@@ -651,6 +651,17 @@ test('a drawing of a dish is not a meal, and an exhibit hall is not a landscape'
   assert.deepEqual(topicsFor('outdoors', 'Вид на залив у музея'), ['outdoors']);
 });
 
+test('a confirmed solo subject needs no additional group pose check', async () => {
+  const row = { ...card('A man sitting on a bench', 'together'), kind: 'photo', private: 0 };
+  const calls = [];
+  const result = await refineTopics(row, key => {
+    calls.push(key);
+    return 'solo';
+  });
+  assert.deepEqual(calls, ['together']);
+  assert.ok(!topics(result).includes('together'));
+});
+
 test('a seated group needs a visual pose check before gaining a portrait tag', async () => {
   const row = { ...card('Две женщины сидят на скамейке', 'together'), kind: 'photo', private: 0 };
   for (const answer of ['posed', 'candid']) {

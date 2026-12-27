@@ -43,9 +43,8 @@ test(
     let runnerFailures = 0;
     let privacy = 'private';
     const fakeModel = createServer(async (req, res) => {
-      for await (const _chunk of req) {
-        /* Release the request body. */
-      }
+      let payload = '';
+      for await (const chunk of req) payload += chunk;
       res.setHeader('Content-Type', 'application/json');
       if (req.url === '/api/tags')
         return res.end(
@@ -53,6 +52,10 @@ test(
         );
       if (req.url === '/api/show')
         return res.end(JSON.stringify({ capabilities: vision ? ['vision'] : [] }));
+      if (req.url === '/api/chat' && JSON.parse(payload).format.properties.action)
+        return res.end(JSON.stringify({ done: true, message: { content: JSON.stringify({
+          evidence: 'Blue field', action: 'keep', applies: true,
+        }) } }));
       if (runnerFailures > 0) {
         runnerFailures--;
         res.statusCode = 500;
@@ -293,6 +296,32 @@ test(
     assert.equal((await json('/photos/' + duplicate.items[0].id)).analysis_model, alternative);
     assert.equal((await stat(first)).mtimeMs, original.mtimeMs);
     assert.equal((await stat(first)).size, original.size);
+
+    // Exercise the real API, worker and SQLite together. An unfinished
+    // preview in another tab cannot replace the active rule.
+    const route = '/settings/prompt';
+    const previewUrl = route + '/preview';
+    await update('/control', { action: 'pause' });
+    const draft = { prompt: 'Keep blue', visual: true, revision: '0', limit: 150 };
+    const opened = await (await update(previewUrl, draft)).json();
+    assert.equal(opened.preview.total, 2);
+    assert.equal(opened.preview.ready, false);
+    assert.equal((await update(previewUrl, draft)).status, 409);
+    assert.equal((await json('/status')).progress.stage, 'preview');
+    await update('/control', { action: 'resume' });
+    await until(() => json('/status'), s => s.personalPreviewReady);
+    const trial = (await json(previewUrl)).preview;
+    assert.equal(trial.removed, 1);
+    assert.equal((await json(route)).prompt, '');
+    assert.equal((await update(route, { ...trial, action: 'apply' }, 'PUT')).status, 409);
+    const expanded = await (await update(previewUrl, { ...trial, action: 'expand' })).json();
+    assert.equal(expanded.preview.done, 2);
+    const saved = await (await update(route, { ...expanded.preview, action: 'apply' }, 'PUT')).json();
+    assert.equal(saved.checked, 2);
+    assert.equal((await json('/photos?scope=review')).count, 0);
+    assert.equal((await json(previewUrl)).preview, null);
+    assert.equal((await update(route, { prompt: '', revision: saved.revision }, 'PUT')).status, 200);
+    assert.equal((await json('/photos?scope=review')).count, 1);
 
     // A delete outside the app must be picked up by the watcher, without a
     // manual refresh or a new training example for the retained duplicate.

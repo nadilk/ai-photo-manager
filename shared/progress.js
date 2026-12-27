@@ -4,6 +4,7 @@ const labels = {
   series: ['Проверка серий', 'Checking bursts'],
   videos: ['Проверка видео', 'Checking videos'],
   deferred: ['Видео отложены', 'Videos deferred'],
+  preview: ['Предпросмотр правила', 'Rule preview'],
   personal: ['Проверка по вашему правилу', 'Checking your rule'],
   naming: ['Названия событий', 'Naming events'],
   analysis: ['Идёт анализ', 'Analyzing'],
@@ -24,7 +25,12 @@ export function progressSnapshot(s) {
   const deferred = s.originDeferred || 0;
   const base = done < total || s.toPrepare || s.queued;
   if (s.naming) stage = 'naming';
-  else if (s.personalizing || (!base && s.personalPending && !s.comparing && !s.checkingVideos)) {
+  else if (s.personalPreviewId && !s.personalPreviewReady &&
+      (s.personalizing || (!base && !s.comparing && !s.checkingVideos))) {
+    stage = 'preview';
+    total = s.personalPreviewTotal;
+    done = s.personalPreviewDone;
+  } else if (s.personalizing || (!base && s.personalPending && !s.comparing && !s.checkingVideos)) {
     stage = 'personal';
     total = Math.max(s.personalTotal || 0, s.personalPending || 0);
     done = total - (s.personalPending || 0);
@@ -54,6 +60,7 @@ export function progressSnapshot(s) {
   const label = labels[state][s.language === 'en' ? 1 : 0];
   let seconds = null;
   if (left && s.running && state === stage) {
+    if (['personal', 'preview'].includes(stage) && s.secondsPersonal) seconds = left * s.secondsPersonal;
     if (stage === 'videos') seconds = s.secondsOrigin ? s.originPending * s.secondsOrigin : null;
     if (stage === 'analysis') {
       const videos = Math.min(left, Math.max(0, (s.videosPending ?? s.videos - s.videosDone) || 0));

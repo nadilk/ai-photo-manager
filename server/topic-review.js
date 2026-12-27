@@ -89,7 +89,7 @@ const paving =
 
 // Always start with the model's own tags. Re-running the rules on already
 // filtered tags would lose evidence and could make a past rejection permanent.
-function observation(row, facts) {
+function observation(row, facts, checkMedium = true) {
   const [primary, ...extras] = facts.observedTopics ?? [row.category, ...(facts.extraTopics ?? [])];
   const pose = row.kind === 'video' ? 'not_posed' : facts.pose;
   const topics = topicsFor(primary, row.label, extras, pose, facts.topicChecks);
@@ -100,6 +100,12 @@ function observation(row, facts) {
   )
     return { primary, extras, pose, topics, pending: [] };
   const isPublic = (row.manual_private ?? row.private) === 0;
+  // A generic screenshot caption conflicts with every original tag. Resolve
+  // the medium first: the corrected caption can change which checks apply.
+  if (checkMedium && isPublic && row.kind === 'photo' && topics[0] === 'screens' &&
+      ![primary, ...extras].includes('screens') && !facts.topicChecks?.medium &&
+      !facts.topicChecks?.desktop && /^(?:a )?screenshot|^(?:скриншот|снимок экрана)/iu.test(row.label))
+    return { primary, extras, pose, topics, pending: ['medium'] };
   const posedEvent =
     row.kind === 'photo' &&
     Boolean(pose && pose !== 'not_posed') &&
@@ -237,8 +243,7 @@ function observation(row, facts) {
     row.kind === 'photo' &&
     topics[0] === 'screens' &&
     !facts.topicChecks?.screenPortrait &&
-    !pending.includes('medium') &&
-    ([primary, ...extras].includes('portraits') ||
+    ((facts.topicChecks?.medium?.scene !== 'screen' && [primary, ...extras].includes('portraits')) ||
       /\b(?:looking at|in front of) (?:a |the )?(?:screen|monitor|tv)\b|смотрит на экран|у экрана|(?:перед|на фоне) (?:экран|монитор|телевизор)/iu.test(row.label))
   )
     pending.push('screenPortrait');
@@ -263,18 +268,6 @@ function observation(row, facts) {
     !facts.topicChecks?.meal
   )
     pending.push('meal');
-  // A generic screenshot caption can disagree with every proposed topic.
-  // Inspect the medium before trusting the caption as the sole evidence.
-  if (
-    isPublic &&
-    row.kind === 'photo' &&
-    topics[0] === 'screens' &&
-    ![primary, ...extras].includes('screens') &&
-    !facts.topicChecks?.medium &&
-    !facts.topicChecks?.desktop &&
-    /^(?:a )?screenshot|^(?:скриншот|снимок экрана)/iu.test(row.label)
-  )
-    pending.push('medium');
   if (
     isPublic &&
     row.kind === 'photo' &&
@@ -436,16 +429,32 @@ export function refreshTopics(db) {
 
 export async function refineTopics(row, check) {
   const facts = JSON.parse(row.facts);
-  const { primary, extras, pose, pending } = observation(row, facts);
+  const plan = observation(row, facts);
+  const { primary, extras, pose } = plan;
+  let pending = plan.pending;
   if (!pending.length && !facts.pendingTopics) return row;
   facts.topicChecks ??= {};
-  for (const topic of pending) {
+  if (pending[0] === 'medium') {
+    const medium = await check('medium');
+    if (medium) facts.topicChecks.medium = medium;
+    if (medium?.scene === 'physical') {
+      facts.observedLabel ??= row.label;
+      row = { ...row, label: medium.caption };
+    }
+    // Uncertain or unavailable evidence must not suppress a foreground
+    // portrait check. Do not repeat the failed request within this pass.
+    pending = observation(row, facts, false).pending;
+  }
+  for (const topic of new Set(pending)) {
     // Keep a positive species check. Only resolve a disagreement between
     // the primary subject and the narrower classifier (new or cached).
     if (topic === 'wildlife' && facts.topicChecks.animals !== 'none') continue;
+    if (topic === 'groupPose' && facts.topicChecks.together === 'solo') continue;
     const held = topic === 'wildlife' && heldSubject.test(row.label);
     const posedGroup = topic === 'together' && row.kind === 'photo' && !mentionsOnePerson(row.label);
     const answer = await check(held ? 'heldAnimal' : posedGroup ? 'eventGroup' : topic);
+    // An optional failure supplies neither positive nor negative evidence.
+    if (answer === undefined) continue;
     if (topic === 'animalCaption') {
       facts.topicChecks.textCard = answer;
       if (answer === 'card') break;
@@ -468,6 +477,10 @@ export async function refineTopics(row, check) {
       // With no animal mentioned independently of its supplies, require
       // agreement across two visual questions before tagging the photo.
       const product = await check('animalProduct');
+      if (product === undefined) {
+        delete facts.topicChecks.animals;
+        continue;
+      }
       const family = ['cat', 'dog'].includes(answer) ? answer : 'other_animal';
       facts.topicChecks.animalProduct = { answer, product };
       if (family !== product) facts.topicChecks.animals = 'none';

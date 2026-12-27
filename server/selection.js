@@ -173,6 +173,9 @@ export function applySelection(photo, observation, model, verification = null) {
   if (verification === 'bathing') privacy = 'public';
   if (verification === 'dressed') privacy = previous.privacy;
   if (verification === 'underwear' || verification === 'intimate') privacy = 'private';
+  // A waterfront setting alone must not expose a previously private subject.
+  if (previous.privacy !== 'public' && swimming && verification !== 'bathing')
+    privacy = previous.privacy;
   if (photo.kind === 'video' && (previous.privacy !== 'public' || sensitive || uncertain))
     privacy = 'private';
   const failedVideo =

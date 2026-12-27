@@ -5,14 +5,21 @@ import { browseTopics } from './topics.js';
 export const visibility = 'coalesce(p.manual_private, p.private, -1)';
 // Shared by counts, list filters and offline evaluation. Do not recommend
 // every member of a copy group at once, even if the primary has a defect.
-const sibling = `FROM photos copy WHERE copy.duplicate_of=p.id AND copy.present AND copy.available
-  AND copy.digest=p.digest AND coalesce(copy.manual_private,copy.private,-1)=${visibility}`;
-export const review = `p.decision IS NULL AND p.favourite=0 AND p.personal IS NOT 'keep'
-  AND (p.duplicate_of IS NOT NULL OR (p.for_review=1 AND (
-    NOT EXISTS (SELECT 1 ${sibling}) OR EXISTS (SELECT 1 ${sibling}
-      AND copy.decision IS NOT 'discard'
-      AND (copy.decision='keep' OR copy.favourite OR copy.personal='keep'))
-  )))`;
+function reviewFrom(source) {
+  const sibling = `FROM ${source} copy WHERE copy.duplicate_of=p.id AND copy.present AND copy.available
+    AND copy.digest=p.digest AND coalesce(copy.manual_private,copy.private,-1)=${visibility}`;
+  return `p.decision IS NULL AND p.favourite=0 AND p.personal IS NOT 'keep'
+    AND (p.duplicate_of IS NOT NULL OR (p.for_review=1 AND (
+      NOT EXISTS (SELECT 1 ${sibling}) OR EXISTS (SELECT 1 ${sibling}
+        AND copy.decision IS NOT 'discard'
+        AND (copy.decision='keep' OR copy.favourite OR copy.personal='keep'))
+    )))`;
+}
+export const review = reviewFrom('photos');
+export const projectedReview = reviewFrom('projected');
+export const forReview = `(CASE personal WHEN 'review' THEN 1 WHEN 'keep' THEN 0
+        ELSE coalesce(learned_review, max(suggested,
+          utility_reason IS NOT NULL AND decision IS NULL AND favourite=0)) END)`;
 // changed counts affirmative comparisons. NULL = unseen, 0 = no change,
 // 1 = needs the reverse comparison, 2 = confirmed, -1 = unavailable.
 export const pendingSeriesCheck = '(changed IS NULL OR changed=1)';
@@ -209,9 +216,7 @@ export function openDatabase(file) {
     if (current.has('album_score')) db.exec('ALTER TABLE photos DROP COLUMN album_score');
     db.exec(`ALTER TABLE photos ADD COLUMN utility_reason TEXT;
       ALTER TABLE photos ADD COLUMN for_review INTEGER GENERATED ALWAYS AS
-      (CASE personal WHEN 'review' THEN 1 WHEN 'keep' THEN 0
-        ELSE coalesce(learned_review, max(suggested,
-          utility_reason IS NOT NULL AND decision IS NULL AND favourite=0)) END) VIRTUAL;`);
+      ${forReview} VIRTUAL;`);
     db.exec(`ALTER TABLE photos ADD COLUMN album_score REAL GENERATED ALWAYS AS
       (CASE WHEN personal='review' AND decision IS NULL AND favourite=0 THEN min(score,3.5)
         WHEN utility_reason IS NOT NULL AND for_review AND decision IS NULL AND favourite=0
@@ -275,7 +280,41 @@ export function openDatabase(file) {
   db.exec(`CREATE TRIGGER IF NOT EXISTS bump_edit_revision AFTER UPDATE OF
     favourite,decision,manual_private,manual_category,series_excluded,size,modified,path ON photos
     BEGIN UPDATE photos SET edit_revision=OLD.edit_revision+1 WHERE id=OLD.id; END`);
+  db.exec(`CREATE INDEX IF NOT EXISTS rule_order ON photos(kind,id,personal, label IS NOT NULL)
+      WHERE analysis_state='ready' AND present AND available;
+    CREATE INDEX IF NOT EXISTS missing_selection ON photos(id)
+      WHERE media_state='ready' AND analysis_state='ready' AND available=1 AND present=1
+      AND facts IS NOT NULL AND json_type(facts,'$.selection') IS NULL;
+    CREATE TABLE IF NOT EXISTS rule_preview (
+      photo INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+      action TEXT NOT NULL CHECK(action IN ('default','keep','review')),
+      reason TEXT
+    );
+    CREATE TRIGGER IF NOT EXISTS clear_rule_preview
+    AFTER UPDATE OF size,modified,digest,analysis_state,kind,duration,video_color,label,manual_private,private,
+      present,available,facts ON photos
+    WHEN ${changed} OR OLD.digest IS NOT NEW.digest OR NEW.analysis_state!='ready'
+      OR OLD.duration IS NOT NEW.duration OR OLD.video_color IS NOT NEW.video_color
+      OR OLD.kind!=NEW.kind OR OLD.label IS NOT NEW.label OR OLD.facts IS NOT NEW.facts
+      OR coalesce(OLD.manual_private,OLD.private) IS NOT coalesce(NEW.manual_private,NEW.private)
+      OR NOT NEW.present OR NOT NEW.available
+    BEGIN DELETE FROM rule_preview WHERE photo=NEW.id; END;
+    CREATE TRIGGER IF NOT EXISTS invalidate_readout_date AFTER UPDATE OF taken_ms ON photos
+    WHEN NEW.utility_reason='readout' AND OLD.taken_ms IS NOT NEW.taken_ms
+    BEGIN UPDATE photos SET utility_reason=NULL WHERE id=NEW.id; END;`);
   return db;
+}
+
+// A deferred read transaction keeps related SELECTs consistent with each
+// other without taking the writer lock used for catalog edits.
+export function readSnapshot(db, operation) {
+  if (db.isTransaction) return operation();
+  db.exec('BEGIN');
+  try {
+    return operation();
+  } finally {
+    db.exec('ROLLBACK');
+  }
 }
 
 export function transaction(db, operation) {

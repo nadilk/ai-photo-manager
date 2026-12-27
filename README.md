@@ -68,6 +68,12 @@ Open **AI settings → Analysis model** to switch models, remove a built-in copy
 
 In **AI settings → My selection rules**, try “Keep concert photos even when they’re dark.” Leave **Check photos and video frames directly** enabled and click **Save rule**. This lets the model spot details missing from captions. Choose **Entire library** to recheck existing photos or **New files only**. You can stop and resume a recheck.
 
+Simple requests such as “Keep photos of landscapes” and “Review videos of screens” can limit checks to one media type. Look for a hint under the rule. Mention “photos and videos” to include both.
+
+To try a rule, choose **Sample of 150 files → Start preview**. The random sample shows how the public review queue would change for these files. Results for the entire library may differ. Cancel or continue with **Preview entire library** to reuse completed checks. **Apply to entire library** becomes available once the full preview is ready. Settings show checked, pending and skipped files. Stopping a recheck preserves existing results and still checks new arrivals.
+
+The app can suggest an old instrument reading for review even without a personal rule. This suggestion requires evidence of a measurement and a known capture date at least 90 days ago. It excludes documents, important personal contexts and medical readings. Other reasons, such as defects, copies and your own rules, can still apply. Favorites and manual decisions take precedence. A check never deletes files.
+
 **Learn from my decisions** uses your individual choices to refine recommendations once enough similar examples span at least five capture dates. Switch it off in the same settings.
 
 [Build from source](docs/development.md) · [Report a bug](https://github.com/nadilk/ai-photo-manager/issues/new/choose) · [Security](SECURITY.md) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY.md)

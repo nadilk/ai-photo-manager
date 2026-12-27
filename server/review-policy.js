@@ -1,4 +1,5 @@
 import { conflictsWithInspection } from './object-review.js';
+import { isMeasurement } from './readout-review.js';
 import { temporaryFood } from './selection.js';
 import { coversClip } from './video-quality.js';
 
@@ -24,6 +25,13 @@ export function reviewAssessment(photo, result) {
   if (row.kind !== 'photo') return result;
   const { portrait, issues } = facts;
   let revised = result;
+  // A measurement is a record. Its retention period belongs to the
+  // grouping policy, even when the model called it an inspection.
+  if (selection.purpose === 'inspection' && original.suggested != null && isMeasurement(row, facts)) {
+    selection.observedPurpose ??= selection.purpose;
+    selection.purpose = 'record';
+    return { ...result, score: original.score, suggested: original.suggested, facts: JSON.stringify(facts) };
+  }
   if (selection.purpose === 'inspection' && original.suggested != null &&
       conflictsWithInspection(row, facts) && !temporaryFood(row, facts)) {
     selection.observedPurpose ??= selection.purpose;

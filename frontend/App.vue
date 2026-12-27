@@ -679,6 +679,13 @@ async function control(action) {
 function openModels() {
   go('settings');
 }
+async function openRule() {
+  go('settings');
+  await nextTick();
+  const rule = document.getElementById('personal-rule');
+  rule?.focus({ preventScroll: true });
+  rule?.scrollIntoView({ block: 'start' });
+}
 function clearFilters() {
   searchValue.value = '';
   reason.value = '';
@@ -1104,6 +1111,7 @@ onBeforeUnmount(() => {
             @review="go('review')"
             @errors="openErrors"
             @model="openModels"
+            @rule="openRule"
           />
           <button
             v-if="exposed && !requiredReveal"

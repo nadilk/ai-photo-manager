@@ -18,6 +18,30 @@ app.post('/api/navigation', express.json(), (req,res) => {
   pending = null;
 });
 let appVersion;
+let rule = { prompt: '', revision: '0', visual: true, checked: 0, pending: 0, skipped: 0, total: 2, scope: 'all' };
+let preview = null;
+function changed() {
+  for (const res of streams) res.write('data: changed\n\n');
+}
+app.get('/api/settings/learning', (_, res) => res.json({ enabled: false }));
+app.get('/api/settings/prompt', (_, res) => res.json(rule));
+app.get('/api/settings/prompt/preview', (_, res) => res.json({ preview }));
+app.post('/api/settings/prompt/preview', express.json(), (req, res) => {
+  if (req.body.revision !== rule.revision || preview) return res.sendStatus(409);
+  preview = { ...req.body, id: 'test-preview', total: 2, done: 1, ready: false,
+    added: 0, removed: 0, examples: [] };
+  res.json({ preview });
+  changed();
+});
+app.put('/api/settings/prompt', express.json(), (req, res) => {
+  const { action, id, revision, prompt, visual } = req.body;
+  if (!preview?.ready || action !== 'apply' || id !== preview.id || revision !== rule.revision)
+    return res.sendStatus(409);
+  rule = { ...rule, prompt, visual, checked: 2, revision: '1' };
+  preview = null;
+  res.json(rule);
+  changed();
+});
 app.get('/api/events', (req, res) => {
   assert.equal(req.query.shared, '1');
   res.type('text/event-stream');
@@ -32,6 +56,10 @@ app.get('/api/status', (_, res) =>
     total: 1,
     analyzed: 1,
     appVersion, originTotal: 2, originPending, originDeferred, checkingVideos: originPending > 0,
+    personalRevision: rule.revision,
+    personalDelayed: preview && !preview.ready ? 1 : 0,
+    personalPreviewId: preview?.id, personalPreviewReady: preview?.ready,
+    personalPreviewDone: preview?.done, personalPreviewTotal: preview?.total,
     review: 0,
     years: [],
     notifications: [],
@@ -69,7 +97,7 @@ try {
   assert.equal(streams.size, 1);
   async function change(label) {
     name = label;
-    for (const res of streams) res.write('data: changed\n\n');
+    changed();
     await Promise.all(
       pages.map((page) => page.getByRole('button', { name, exact: true }).waitFor()),
     );
@@ -120,6 +148,34 @@ try {
   await shortcut('review','2');
   await shortcut('discarded','3');
   assert.equal(pages.filter((page) => page.url().includes('#view=')).length, 1);
+  const [author, editor] = pages;
+  for (const page of [author, editor]) await page.locator('.ai-settings').click();
+  await editor.locator('#personal-prompt').fill('Мой черновик');
+  await editor.locator('.rule-mode input').uncheck();
+  await editor.getByText('По описаниям.', { exact: true }).waitFor();
+  await author.locator('#personal-prompt').fill('Оставляй портреты');
+  await author.getByLabel('Объём предпросмотра').selectOption('0');
+  await author.getByRole('button', { name: 'Начать предпросмотр' }).click();
+  await editor.locator('.rule-preview').getByText('Проверено 1 из 2').waitFor();
+  await editor.locator('.rule-preview').getByText('Ждут повторной попытки · 1').waitFor();
+  const apply = author.getByRole('button', { name: 'Применить ко всей библиотеке' });
+  assert.ok(await apply.isDisabled());
+  assert.equal(await editor.locator('.rule-changes').count(), 0);
+  assert.equal(preview.limit, undefined);
+  assert.equal(rule.prompt, '');
+  preview.done = 2;
+  preview.ready = true;
+  changed();
+  await editor.getByText('Предпросмотр готов', { exact: true }).waitFor();
+  await apply.click();
+  await editor.getByText(/Правило изменилось в другой вкладке/).waitFor();
+  assert.equal(await editor.locator('#personal-prompt').inputValue(), 'Мой черновик');
+  assert.equal(await editor.locator('.rule-mode input').isChecked(), false);
+  assert.ok(await editor.getByRole('button', { name: 'Сохранить правило' }).isDisabled());
+  await editor.getByRole('button', { name: 'Отменить', exact: true }).click();
+  assert.equal(await editor.locator('#personal-prompt').inputValue(), 'Оставляй портреты');
+  assert.equal(await editor.locator('.rule-mode input').isChecked(), true);
+  assert.equal(streams.size, 1);
   assert.equal(context.pages().length, 7);
   assert.deepEqual(errors, []);
   console.log('Multiple tabs OK · 8 tabs, 1 stream, live updates after handover');

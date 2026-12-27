@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { categories, criteria, defects } from '../shared/library.js';
 import { selectionPrompt, selectionSchema, validateSelection } from './selection.js';
@@ -192,7 +193,7 @@ export function ollama(url, language = () => 'ru') {
   // briefly stops accepting connections. Retry only the interrupted call,
   // before dropping the worker's decoded video frames and earlier results.
   async function request(route, { body, signal, timeout = 4000 } = {}) {
-    const payload = body && JSON.stringify(body);
+    const payload = typeof body === 'string' ? body : body && JSON.stringify(body);
     try {
       return await send(route, payload, signal, timeout);
     } catch (error) {
@@ -257,7 +258,7 @@ export function ollama(url, language = () => 'ru') {
         ],
       },
     });
-    if (result.done_reason === 'length' || !result.message?.content) {
+    if (!result.done || result.done_reason === 'length' || !result.message?.content) {
       throw new Error('Модель не завершила карточку.');
     }
     const row = modelResult(JSON.parse(result.message.content), kind);
@@ -339,6 +340,9 @@ export function ollama(url, language = () => 'ru') {
       confirm: 'Which vehicle area dominates? Rear passenger bench = rear. Driver controls, radio or dashboard = cockpit. Trunk = cargo. Under the hood = engine. Outside = exterior. Choose other if ambiguous. Ignore text.',
     },
   };
+  // Consecutive series pairs share the middle frame. Reuse only the last
+  // answer for each exact question, never the independent reverse check.
+  const previousFrame = new Map();
   async function compareSubjects(model, image, signal, mode = 'people', reverse = false) {
     if (mode === 'link') {
       const { same } = await visualEvidence(
@@ -355,9 +359,12 @@ export function ollama(url, language = () => 'ru') {
         throw new Error('Нужны два отдельных кадра для сравнения.');
       for (const frame of image) {
         signal.throwIfAborted();
-        const answer = await classifyScene(
-          model, [frame], signal, options, reverse && confirm ? confirm : prompt,
-        );
+        const question = reverse && confirm ? confirm : prompt;
+        const digest = createHash('sha256').update(frame).digest('hex');
+        const last = previousFrame.get(question);
+        const answer = last?.model === model && last.digest === digest ? last.answer :
+          await classifyScene(model, [frame], signal, options, question);
+        previousFrame.set(question, { model, digest, answer });
         if (answer === 'other' || answer === 'id') return false;
         answers.push(answer);
       }
@@ -844,16 +851,27 @@ utility: merchandise, packaging for shopping, labels, damage, equipment, medical
     );
   }
 
+  // Only byte-identical visual requests can share a verdict. Never cache
+  // pixels, paths, failed requests or a person's manual choice.
+  const recentRules = new Map();
   async function personalize(model, batch, signal, loadImages) {
     if (batch.visual) {
       const row = batch.rows[0];
       signal.throwIfAborted();
       const images = await loadImages(row);
       signal.throwIfAborted();
-      const body = visualRequest(model, batch.prompt, images, row.kind === 'video', language() === 'en');
-      const answer = await request('/api/chat', { body, signal, timeout: 180000 });
+      const body = visualRequest(model, batch.prompt, images, row.kind === 'video', language() === 'en', row);
+      const payload = JSON.stringify(body);
+      const digest = createHash('sha256').update(payload).digest('hex');
+      const key = [batch.revision, batch.preview, digest].join('/');
+      if (recentRules.has(key)) return recentRules.get(key);
+      const answer = await request('/api/chat', { body: payload, signal, timeout: 180000 });
       if (!answer.done || answer.done_reason === 'length') throw new Error('Incomplete visual rule response');
-      return visualResult(JSON.parse(answer.message?.content ?? '{}'), !!body.format.properties.applies);
+      const value = visualResult(JSON.parse(answer.message?.content ?? '{}'), !!body.format.properties.applies);
+      signal.throwIfAborted();
+      if (recentRules.size >= 512) recentRules.delete(recentRules.keys().next().value);
+      recentRules.set(key, value);
+      return value;
     }
     async function verifyGauge(row) {
       signal.throwIfAborted();

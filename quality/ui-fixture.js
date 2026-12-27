@@ -41,6 +41,12 @@ export async function fixture(page) {
       errors.push(msg.text());
   });
   const stats = {
+    personalRevision: '0',
+    personalEligible: 12,
+    personalScope: 'all',
+    personalChecked: 0,
+    personalSkipped: 0,
+    personalPending: 0,
     desktop: true,
     selectedModel: 'qwen3.5:9b',
     embedded: true,
@@ -142,14 +148,48 @@ export async function fixture(page) {
       if (method === 'PUT') state.learning = body.enabled;
       return send({ enabled: state.learning ?? true, kept: 2, marked: 4, recycled: 3, added: 0, spared: 0 });
     }
+    if (path === '/settings/prompt/preview') {
+      if (method === 'POST') {
+        if (body.revision !== stats.personalRevision ||
+          (body.action && body.id !== state.preview?.id))
+          return route.fulfill({ status: 409, json: { error: 'Rule changed' } });
+        if (body.action === 'expand') state.preview = { ...state.preview, limit: null, id: 'full' };
+        else state.preview = body.action === 'cancel' ? null : {
+          ...body, id: 'p1', done: 12, total: 12, eligible: 12, added: 2, removed: 1, ready: true, issue: false,
+          examples: [
+            { id: 1, kind: 'photo', name: '2024'.repeat(45) + '.jpg', change: 'add' },
+            { id: 6, kind: 'video', name: 'Video.mp4', change: 'remove' },
+          ],
+        };
+        stats.personalPreviewId = state.preview?.id;
+        stats.personalPreviewReady = !!state.preview?.ready;
+        stats.personalPreviewDone = state.preview?.done;
+        stats.personalPreviewTotal = state.preview?.total;
+      }
+      return send({ preview: state.preview ?? null });
+    }
     if (path === '/settings/prompt') {
       if (method === 'PUT') {
+        if (body.revision !== stats.personalRevision ||
+          (body.action === 'apply' && (!state.preview?.ready || state.preview.limit || state.preview.id !== body.id)))
+          return route.fulfill({ status: 409, json: { error: 'Rule changed' } });
         state.prompt = body.prompt;
         state.visual = body.visual;
         state.stopped = ['new','stop'].includes(body.action);
-        stats.personalPending = state.stopped ? 0 : 5;
+        state.preview = stats.personalPreviewId = null;
+        stats.personalRevision = String(Number(stats.personalRevision) + 1);
+        stats.personalScope = body.action === 'new' ? 'new' : state.stopped ? 'stopped' : 'all';
+        stats.personalChecked = !state.prompt || body.action === 'new' ? 0 : body.action === 'apply' ? 12 : 7;
+        stats.personalPending = !state.prompt || state.stopped ? 0 : 12 - stats.personalChecked;
+        stats.personalDelayed = body.action === 'resume' ? 2 : 0;
+        stats.personalSkipped = state.stopped ? 12 - stats.personalChecked : 0;
+        stats.personalTotal = stats.personalChecked + stats.personalPending;
       }
-      return send({ prompt: state.prompt, visual: state.visual, stopped: state.stopped });
+      return send({
+        prompt: state.prompt, visual: state.visual ?? true, stopped: state.stopped,
+        revision: stats.personalRevision, checked: stats.personalChecked, skipped: stats.personalSkipped,
+        total: stats.personalEligible, pending: stats.personalPending, scope: stats.personalScope,
+      });
     }
     if (path === '/settings/models') {
       if (state.fail)

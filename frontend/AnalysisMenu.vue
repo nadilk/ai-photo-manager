@@ -7,7 +7,7 @@ import HeaderMenu from './HeaderMenu.vue';
 import { count } from './library.js';
 
 const props = defineProps({ stats: { type: Object, required: true } });
-const emit = defineEmits(['control', 'review', 'errors', 'model']);
+const emit = defineEmits(['control', 'review', 'errors', 'model', 'rule']);
 const queue = ref();
 const progress = computed(() => analysisProgress(props.stats));
 const skipped = computed(() => (props.stats.errors || 0) + (props.stats.offline || 0));
@@ -26,7 +26,8 @@ const percentage = computed(() =>
 );
 const canPause = computed(
   () =>
-    progress.value.left || props.stats.personalPending || props.stats.paused || props.stats.naming,
+    progress.value.left || props.stats.personalPending || props.stats.paused || props.stats.naming ||
+    (props.stats.personalPreviewId && !props.stats.personalPreviewReady),
 );
 
 defineExpose({ close: () => queue.value?.close() });
@@ -66,6 +67,16 @@ defineExpose({ close: () => queue.value?.close() });
     <p v-if="stats.personalPending" class="task-caption">
       {{ t('Ожидают проверки по правилу ·') }} {{ count(stats.personalPending) }}
     </p>
+    <p v-if="stats.personalDelayed" class="task-warning">
+      {{ t('Ждут повторной попытки') }} · {{ count(stats.personalDelayed) }}
+    </p>
+    <button v-if="stats.personalPreviewId" class="text-button rule-shortcut" @click="emit('rule')">
+      {{ stats.personalPreviewReady ? t('Предпросмотр готов') : t('Предпросмотр правила') }}
+      · {{ count(stats.personalPreviewDone) }} {{ t('из') }} {{ count(stats.personalPreviewTotal) }}
+    </button>
+    <button v-else-if="stats.personalSkipped" class="text-button rule-shortcut" @click="emit('rule')">
+      {{ t('Пропущено по правилу') }} · {{ count(stats.personalSkipped) }}
+    </button>
     <p v-if="progress.checkingVideos && stats.originSkipped" class="task-caption">
       {{ t('Проверка не требуется ·') }} {{ count(stats.originSkipped) }}
     </p>

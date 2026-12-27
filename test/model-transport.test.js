@@ -79,3 +79,36 @@ test('a missing model and a failed metadata check reach the monitor immediately'
   );
   assert.equal(fake.mock.callCount(), 2);
 });
+
+test('only adjacent identical scene questions and exact visual rule inputs share answers', async t => {
+  const local = ollama('http://127.0.0.1:11434');
+  const signal = new AbortController().signal;
+  let count = 0;
+  t.mock.method(globalThis, 'fetch', async (_, { body }) => {
+    count++;
+    const data = JSON.parse(body);
+    const answer = data.format.properties.scene ? { scene: 'body' } :
+      { applies: true, action: 'review', evidence: 'Blue square' };
+    return Response.json({ done: true, message: { content: JSON.stringify(answer) } });
+  });
+  await local.compareSubjects('local', ['a', 'b'], signal, 'page');
+  await local.compareSubjects('local', ['b', 'c'], signal, 'page');
+  assert.equal(count, 3);
+  await local.compareSubjects('local', ['c', 'd'], signal, 'page', true);
+  assert.equal(count, 5);
+  const batch = { rows: [{ kind: 'photo' }], visual: true, prompt: 'Blue', revision: '1' };
+  const ask = (overrides, image = 'a') => local.personalize('local',
+    { ...batch, ...overrides }, signal, () => [image]);
+  await ask({});
+  await ask({});
+  assert.equal(count, 6);
+  await ask({}, 'b');
+  await ask({ revision: '2' });
+  await ask({ prompt: 'Green' });
+  assert.equal(count, 9);
+});
+
+test('a partial response cannot finish the required caption', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ done: false, message: { content: '{}' } }));
+  await assert.rejects(api.analyze('local', ['a'], 'photo', new AbortController().signal), /не завершила/);
+});
