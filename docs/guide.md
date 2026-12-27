@@ -38,7 +38,7 @@ In a topic or album, select one image and choose **Set as cover**. Open its sett
 
 ## Local models
 
-Under **AI settings → Analysis model**, choose any [supported model](../README.md#which-model-should-i-choose). Built-in setup copies existing components or offers to download missing ones. For system Ollama, run e.g. `ollama pull qwen3.5:9b`, then refresh the list. Built-in copies can be removed or downloaded again without changing the system installation. A fresh download needs space for a second copy. If you remove the active model, connect another model to resume analysis.
+Under **AI settings → Analysis model**, choose any [supported model](../README.md#which-model-should-i-choose). Click **Download** beside a built-in model. The same row shows progress and lets you cancel. Setup copies local components when available and downloads the rest. Select the installed model and click **Use model** when you want to switch. The previous model stays active until then. For system Ollama, run e.g. `ollama pull qwen3.5:9b`, then refresh the list. Built-in copies can be removed or downloaded again without changing the system installation. A fresh download needs space for a second copy. If you remove the active model, connect another model to resume analysis.
 
 ## Removing files
 

@@ -12,15 +12,15 @@ namespace PhotoManager
         readonly Runtime runtime;
         CancellationTokenSource operation;
         public bool Busy { get { return operation != null; } }
-        string revision;
+        string revision, cancelCommand;
         Dictionary<string,AiPlan> plans = new Dictionary<string,AiPlan>();
         AiChoice[] options = new AiChoice[0];
         public AiController(Runtime runtime) { this.runtime = runtime; }
 
         public void Handle(string command)
         {
-            if (command == "cancel") {
-                if (operation != null) operation.Cancel();
+            if (command.StartsWith("cancel ", StringComparison.Ordinal)) {
+                if (operation != null && command == cancelCommand) operation.Cancel();
             } else if (operation == null) Run(command);
         }
 
@@ -74,7 +74,8 @@ namespace PhotoManager
                         if (parts.Length != 3 || revision != parts[1]) throw Changed();
                         var action = parts[0];
                         var choice = options.SingleOrDefault(x => x.Id == parts[2]);
-                        if (choice == null || (action != "apply" && action != "remove" && action != "redownload")) throw Changed();
+                        if (choice == null || (action != "apply" && action != "download" && action != "remove" && action != "redownload")) throw Changed();
+                        if (action != "remove") cancelCommand = "cancel " + revision + " " + choice.Id;
                         var agreed = choice.Embedded ? plans[choice.Id] : null;
                         await Inspect();
                         token.ThrowIfCancellationRequested();
@@ -92,10 +93,18 @@ namespace PhotoManager
                             runtime.SendSettings(new { busy = true, stage, percent });
                         };
                         if (action == "apply") {
-                            if (plan != null) await Task.Run(() => plan.Prepare(token, progress));
-                            token.ThrowIfCancellationRequested();
-                            await runtime.Activate(choice, plan != null && plan.Pull, token, progress);
+                            if (plan != null && (plan.NeedEngine || plan.NeedModel)) throw Changed();
+                            await runtime.Activate(choice, false, token, progress);
                             message = Ui.Text("Модель проверена и готова к работе", "Model verified and ready");
+                        } else if (action == "download") {
+                            if (plan == null || !(plan.NeedEngine || plan.NeedModel)) throw Changed();
+                            await Task.Run(() => plan.Prepare(token, progress));
+                            token.ThrowIfCancellationRequested();
+                            // Local copies have already been verified and published by Prepare.
+                            // Pull missing weights into a temporary store without switching profiles.
+                            if (plan.Pull) await runtime.ManageEmbedded(choice, plan, true, token, progress);
+                            else if (runtime.Choice.Id == choice.Id) runtime.EnsureModel();
+                            message = Ui.Text("Модель установлена", "Model installed");
                         } else {
                             bool download = action == "redownload";
                             if (plan == null || !plan.Present || (download && (plan.NeedEngine || !plan.CanDownload))) throw Changed();
@@ -112,6 +121,7 @@ namespace PhotoManager
                     try { await Inspect(); }
                     catch (Exception e) { options = new AiChoice[0]; error = e.Message; }
                 }
+                cancelCommand = null;
                 operation = null;
                 Menu(message, error);
             }

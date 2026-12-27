@@ -65,6 +65,7 @@ const app = express();
 const server = createServer(app);
 const clients = new Set();
 let pendingNavigation;
+let navigationId = 0;
 let worker;
 let visionWorker;
 let visionStatus = {};
@@ -83,8 +84,9 @@ function announce() {
 // A background tab closes its stream. If the tray restores the last hidden
 // window, deliver the shortcut as soon as that window reconnects.
 function navigateFromTray(view) {
-  const message = 'event: navigate\ndata: ' + view + '\n\n';
-  pendingNavigation = clients.size ? null : { message, expires: Date.now() + 3000 };
+  const id = String(++navigationId);
+  const message = 'event: navigate\ndata: ' + view + '\nid: ' + id + '\n\n';
+  pendingNavigation = { id, view, message, expires: Date.now() + 5000 };
   for (const client of clients) client.write(message);
 }
 
@@ -202,6 +204,16 @@ app.post('/api/notifications', (req, res) => {
   res.status(204).end();
 });
 
+// Foreground activation and event delivery can occur in either order. Keep
+// only the latest shortcut and let exactly one visible tab consume it.
+app.post('/api/navigation', (req, res) => {
+  if (!desktop || !pendingNavigation || pendingNavigation.expires <= Date.now() ||
+      req.body?.id !== pendingNavigation.id) return res.status(204).end();
+  const { view } = pendingNavigation;
+  pendingNavigation = null;
+  res.json({ view });
+});
+
 app.get('/api/events', (req, res) => {
   // Stop pre-upgrade tabs from immediately reclaiming every connection
   // when the desktop service restarts. 204 ends EventSource retries.
@@ -212,7 +224,6 @@ app.get('/api/events', (req, res) => {
   clients.add(res);
   res.write('data: connected\n\n');
   if (pendingNavigation?.expires > Date.now()) res.write(pendingNavigation.message);
-  pendingNavigation = null;
   const ping = setInterval(() => res.write(': ping\n\n'), 20000);
   res.on('close', () => {
     clients.delete(res);

@@ -154,22 +154,31 @@ export async function fixture(page) {
     if (path === '/settings/models') {
       if (state.fail)
         return route.fulfill({ status: 409, json: { error: 'Обновите список моделей.' } });
+      if (method === 'GET' && state.poll && state.transfer) {
+        const late = {...state.transfer,target:'embedded:qwen3-vl:8b-instruct',revision:'b'.repeat(32)};
+        state.poll.waiting = true;
+        state.poll.started.resolve();
+        await state.poll.release.promise;
+        return send(late);
+      }
       if (body.action === 'cancel') state.transfer = null;
       const option = models.choices.find(c => c.id === body.id);
       if (body.action === 'remove') {
         Object.assign(option, { installed: false, setup: true, download: option.size });
       }
-      if (body.action === 'apply' || body.action === 'redownload') {
+      if (['apply','download','redownload'].includes(body.action)) {
         if (state.download) {
           state.transfer = {
             ...models,
             busy: true,
+            action: body.action,
             target: body.id,
             stage: 'Загрузка',
             percent: 35,
           };
           return send(state.transfer);
         }
+        if (body.action === 'download') Object.assign(option, { installed: true, setup: false, canDownload: true });
         if (body.action === 'apply') {
           models.active = body.id;
           stats.embedded = !!option.embedded;

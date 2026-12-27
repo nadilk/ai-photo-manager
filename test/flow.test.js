@@ -142,6 +142,10 @@ test(
       assert.ok(!chunk.done);
       messages += new TextDecoder().decode(chunk.value);
     }
+    const id = /\nid: (\d+)/.exec(messages)[1];
+    assert.equal((await update('/navigation', {id:'old'})).status,204);
+    assert.deepEqual(await (await update('/navigation', {id})).json(), {view:'discarded'});
+    assert.equal((await update('/navigation', {id})).status,204);
     controller.abort();
     const switchTo = async (profile, expected) => {
       app.stdin.write('AI ' + profile + ' 127.0.0.1:' + fakeModel.address().port + '\r\n');

@@ -37,11 +37,12 @@ test('only current, available choices can start desktop setup', () => {
   assert.throws(() => settings.command(apply));
   settings.update(line({ busy: true, stage: 'Копирование', percent: 26 }));
   assert.equal(settings.get().percent, 26);
-  assert.ok(settings.command({ action: 'cancel' }).cancelling);
+  assert.throws(() => settings.command({action:'cancel',id:'other',revision}));
+  assert.ok(settings.command({ ...apply, action: 'cancel' }).cancelling);
   settings.update(line({ ...plan, revision: 'c'.repeat(32), message: 'Отменено' }));
   assert.equal(settings.get().busy, false);
   assert.throws(() => settings.command(apply));
-  assert.deepEqual(sent, ['inspect', 'apply ' + revision + ' embedded', 'cancel']);
+  assert.deepEqual(sent, ['inspect', 'apply ' + revision + ' embedded', 'cancel ' + revision + ' embedded']);
 });
 
 test('collection search matches words across fields and never treats internal ids as names', () => {
@@ -73,8 +74,32 @@ test('only an installed embedded copy in the current plan can be removed or down
     settings.command({ action, id, revision });
     settings.update(line({ busy: true, heartbeat: true }));
     if (action === 'remove') assert.throws(() => settings.command({ action: 'cancel' }));
-    else settings.command({ action: 'cancel' });
+    else settings.command({ action: 'cancel', id, revision });
     ready();
   }
-  assert.deepEqual(sent, ['inspect', 'redownload ' + revision + ' ' + id, 'cancel', 'remove ' + revision + ' ' + id]);
+  assert.deepEqual(sent, ['inspect', 'redownload ' + revision + ' ' + id, 'cancel ' + revision + ' ' + id, 'remove ' + revision + ' ' + id]);
+});
+
+test('download is distinct from activation and stale tabs cannot cancel a different job', () => {
+  const commands = [];
+  const bridge = desktopSettings(cmd => commands.push(cmd));
+  const id = 'embedded:qwen3-vl:4b-instruct';
+  const request = {action:'download',id,revision};
+  const choice = {id, embedded:true, setup:true, installed:false};
+  const menu = {...plan, choices:[...plan.choices, choice]};
+  bridge.command({action:'inspect'});
+  bridge.update(line(menu));
+  assert.throws(()=>bridge.command({...request,action:'apply'}));
+  assert.throws(()=>bridge.command({...request,id:'qwen3.5:9b'}));
+  assert.throws(()=>bridge.command({...request,id:'embedded'}));
+  assert.equal(bridge.command(request).active, 'embedded');
+  bridge.update(line({busy:true,stage:'Загрузка',percent:35}));
+  assert.equal(bridge.get().target,id);
+  assert.throws(()=>bridge.command({...request,action:'cancel',revision:'old'}));
+  bridge.command({...request,action:'cancel'});
+  bridge.update(line({busy:true,stage:'Загрузка',percent:36}));
+  assert.equal(bridge.get().percent,35);
+  bridge.update(line({...menu, revision:'c'.repeat(32)}));
+  assert.equal(bridge.get().active,'embedded');
+  assert.deepEqual(commands,['inspect','download '+revision+' '+id,'cancel '+revision+' '+id]);
 });

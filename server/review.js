@@ -173,7 +173,7 @@ export async function reviewBatch(db, body, access, remove = recycleFiles, previ
   for (const id of locked) inFlight.add(id);
   const moved = new Set();
   const uncertain = [];
-  let processed = 0, checked = 0;
+  let processed = 0;
   try {
     for (const group of recycleGroups(rows)) {
       const keepers = new Map();
@@ -194,8 +194,6 @@ export async function reviewBatch(db, body, access, remove = recycleFiles, previ
           if (!keepers.has(keeper.id)) keepers.set(keeper.id, verify(keeper));
           return { p, keeper: await keepers.get(keeper.id) };
         }));
-        checked += results.length;
-        progress({ processed, checked });
         for (const result of results) if (result.status === 'fulfilled') verified.push(result.value);
       }
       // Check sources and decisions again after the slow reads, immediately
@@ -223,14 +221,14 @@ export async function reviewBatch(db, body, access, remove = recycleFiles, previ
       }
       if (!batch.length) {
         processed += group.length;
-        progress({processed, checked});
+        progress({ processed });
         continue;
       }
       let receipts;
       let reported = 0;
       try {
         receipts = await remove(batch.map(p => p.path), { glob: false, rows: batch,
-          receipt: () => progress({ processed: processed + ++reported, checked }) });
+          receipt: () => progress({ processed: processed + ++reported }) });
       } catch {
         receipts = new Set();
       }
@@ -241,7 +239,7 @@ export async function reviewBatch(db, body, access, remove = recycleFiles, previ
           uncertain.push(p.id);
       }
       processed += group.length;
-      progress({ processed, checked });
+      progress({ processed });
       transaction(db, () => {
         const original = db.prepare('SELECT * FROM photos WHERE id=? AND digest=? AND path=? AND size=? AND modified=?');
         batch.forEach((p, i) => {

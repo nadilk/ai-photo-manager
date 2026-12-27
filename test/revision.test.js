@@ -151,7 +151,7 @@ await import('${new URL('../server/main.js', import.meta.url).href}');`;
       .trim()
       .split('\n')
       .map((s) => JSON.parse(s));
-    assert.deepEqual(events[0], { processed: 0, checked: 1 });
+    assert.deepEqual(events[0], { processed: 1 });
     assert.equal(events.at(-1).result.changed, 1);
   } finally {
     srv.stdin.end();

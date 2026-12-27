@@ -36,7 +36,6 @@ const saving = ref(false);
 const busy = computed(() => saving.value || props.selecting);
 const processed = ref(0);
 const live = ref(0);
-const checked = ref(0);
 const stopping = ref(false);
 const previewPage = ref(0);
 const previewSize = 40;
@@ -68,7 +67,7 @@ onBeforeUnmount(() => {
 // Freeze the confirmed list. Stop between Windows operations and never
 // retry a possibly successful physical move after losing the connection.
 async function recycle(list) {
-  processed.value = live.value = checked.value = 0;
+  processed.value = live.value = 0;
   let uncertain = 0;
   stopping.value = false;
   const failedIds = [];
@@ -77,13 +76,12 @@ async function recycle(list) {
     const batch = list.slice(processed.value, processed.value + recycleBatchSize);
     const result = await reviewRequest(privateView.value, 'recycle', batch, undefined, event => {
       live.value = processed.value + event.processed;
-      checked.value = processed.value + event.checked;
     });
     uncertain += result.uncertain?.length ?? 0;
     failedIds.push(...(result.failedIds ?? []));
     changed += result.changed;
     processed.value += batch.length;
-    live.value = checked.value = processed.value;
+    live.value = processed.value;
     if (uncertain) break;
   }
   return { changed, uncertain, failedIds, stopped: list.length - processed.value };
@@ -232,7 +230,6 @@ async function send(action) {
       <div v-if="saving && !moving" role="status" class="recycle-progress">
         <progress :value="live" :max="pending.length" :aria-label="t('Обработано файлов')" />
         <span>{{ live.toLocaleString(locale) }} {{ t('из') }} {{ pending.length.toLocaleString(locale) }}</span>
-        <small>{{ t('Проверено перед переносом') }} · {{ checked.toLocaleString(locale) }}</small>
       </div>
       <div v-else-if="pending.length > previewSize" class="confirm-pages">
         <button class="subtle-button" :disabled="!previewPage" @click="previewPage--">{{ t('Назад') }}</button>

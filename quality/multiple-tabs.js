@@ -11,6 +11,12 @@ let name = 'Первая версия';
 let opened = 0;
 let originPending = 2;
 let originDeferred = 0;
+let pending;
+app.post('/api/navigation', express.json(), (req,res) => {
+  if (!pending || req.body.id !== pending.id) return res.sendStatus(204);
+  res.json(pending);
+  pending = null;
+});
 let appVersion;
 app.get('/api/events', (req, res) => {
   assert.equal(req.query.shared, '1');
@@ -101,6 +107,18 @@ try {
   stream.write('event: navigate\ndata: private-discarded\n\n');
   stream.write('event: navigate\ndata: discarded\n\n');
   await pages[2].getByRole('heading', { name: 'На удаление', exact: true }).waitFor();
+  await pages[2].evaluate(() => { document.hasFocus = () => false; });
+  async function shortcut(view, id) {
+    pending = {view,id};
+    stream.write('event: navigate\ndata: '+view+'\nid: '+id+'\n\n');
+    await pages[2].waitForTimeout(100);
+    await pages[2].evaluate(() => window.dispatchEvent(new Event('focus')));
+    await pages[2].waitForURL('**/#view='+view);
+    assert.equal(pending,null);
+  }
+  await shortcut('settings','1');
+  await shortcut('review','2');
+  await shortcut('discarded','3');
   assert.equal(pages.filter((page) => page.url().includes('#view=')).length, 1);
   assert.equal(context.pages().length, 7);
   assert.deepEqual(errors, []);

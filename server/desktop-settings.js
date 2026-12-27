@@ -20,8 +20,9 @@ export function desktopSettings(send) {
     timeout.unref();
   }
   function command({ action, id, revision } = {}) {
-    if (action === 'cancel' && state.busy && state.target && state.action !== 'remove') {
-      send('cancel');
+    if (action === 'cancel' && state.busy && state.target && state.action !== 'remove' &&
+        id === state.target && revision === state.revision && !state.cancelling) {
+      send('cancel ' + revision + ' ' + id);
       state = { ...state, stage: 'Отменяем настройку…', cancelling: true };
       return state;
     }
@@ -36,11 +37,16 @@ export function desktopSettings(send) {
       };
       arm(30000);
       send('inspect');
-    } else if (['apply', 'redownload', 'remove'].includes(action)) {
+    } else if (['apply', 'download', 'redownload', 'remove'].includes(action)) {
       const option = state.choices.find((item) => item.id === id);
-      const managed = option?.embedded && option.installed && readAiProfile(id).embedded;
-      if (!option || !state.revision || revision !== state.revision ||
-          (action === 'apply' ? option.blocked : !managed || (action === 'redownload' && !option.canDownload)))
+      const embedded = option?.embedded && readAiProfile(id).embedded;
+      const allowed = option && {
+        apply: !option.setup && !option.blocked,
+        download: embedded && option.setup && !option.blocked,
+        redownload: embedded && option.installed && option.canDownload,
+        remove: embedded && option.installed,
+      };
+      if (!allowed?.[action] || !state.revision || revision !== state.revision)
         fail('Список моделей изменился. Обновите его и повторите выбор.');
       state = {
         ...state,
@@ -69,7 +75,8 @@ export function desktopSettings(send) {
       return;
     }
     if (data?.busy === true && typeof data.stage === 'string') {
-      state = { ...state, busy: true, stage: data.stage, percent: data.percent };
+      if (!state.cancelling)
+        state = { ...state, busy: true, stage: data.stage, percent: data.percent };
       arm(300000);
     } else if (
       data?.busy === false &&
