@@ -36,7 +36,9 @@ namespace PhotoManager
         readonly ContextMenuStrip menu = new ContextMenuStrip();
         readonly ToolStripMenuItem progress = new ToolStripMenuItem(Ui.Text("Запуск…", "Starting…")) { Enabled = false };
         readonly ToolStripMenuItem pause = new ToolStripMenuItem(Ui.Text("Приостановить анализ", "Pause analysis")) { Enabled = false };
-        readonly ToolStripMenuItem startup = new ToolStripMenuItem(Ui.Text("Запускать при входе в Windows", "Start at Windows sign-in"));
+        readonly ToolStripItem open, review, discarded, settings, quit;
+        readonly ToolStripMenuItem startup = new ToolStripMenuItem();
+        readonly ToolStripMenuItem updatesMenu = new ToolStripMenuItem();
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 300 };
         readonly EventWaitHandle show, stop;
         readonly Runtime runtime;
@@ -134,14 +136,14 @@ namespace PhotoManager
             pendingPage = launch ? "" : null;
             menu.ShowImageMargin = false;
             menu.ShowCheckMargin = true;
-            var open = menu.Items.Add(OpenLabel, null, (s,e) => Open(""));
+            open = menu.Items.Add("", null, (s,e) => Open(""));
             open.Font = new Font(menu.Font, FontStyle.Bold);
-            menu.Items.Add(Ui.Text("На разбор", "Review"), null, (s,e) => Open("#view=review"));
-            menu.Items.Add(Ui.Text("На удаление", "Marked for removal"), null, (s,e) => Open("#view=discarded"));
+            review = menu.Items.Add("", null, (s,e) => Open("#view=review"));
+            discarded = menu.Items.Add("", null, (s,e) => Open("#view=discarded"));
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(progress);
             menu.Items.Add(pause);
-            menu.Items.Add(Ui.Text("Настройки ИИ", "AI settings"), null, (s,e) => Open("#view=settings"));
+            settings = menu.Items.Add("", null, (s,e) => Open("#view=settings"));
             pause.Click += async (s,e) => await ToggleAnalysis();
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(startup);
@@ -181,11 +183,17 @@ namespace PhotoManager
                     nextInstall = DateTime.UtcNow.AddMinutes(1);
                 } catch (Exception ex) { Report(ex.Message); }
             };
-            menu.Items.Add(automatic);
-            menu.Items.Add(installIdle);
-            menu.Items.Add(update);
-            RefreshUpdates();
-            menu.Items.Add(Ui.Text("Выход и остановка сервера", "Quit and stop server"), null, (s,e) => ExitThread());
+            var submenu = (ToolStripDropDownMenu)updatesMenu.DropDown;
+            submenu.ShowImageMargin = false;
+            submenu.ShowCheckMargin = true;
+            submenu.Items.Add(update);
+            submenu.Items.Add(new ToolStripSeparator());
+            submenu.Items.Add(automatic);
+            submenu.Items.Add(installIdle);
+            menu.Items.Add(updatesMenu);
+            menu.Items.Add(new ToolStripSeparator());
+            quit = menu.Items.Add("", null, (s,e) => ExitThread());
+            RefreshMenuText();
             icon = new NotifyIcon {
                 Text = DisplayName, Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath),
                 ContextMenuStrip = menu, Visible = true
@@ -225,6 +233,18 @@ namespace PhotoManager
         bool checking, downloading;
         string staged;
 
+        void RefreshMenuText()
+        {
+            open.Text = OpenLabel;
+            review.Text = Ui.Text("На разбор", "Review");
+            discarded.Text = Ui.Text("На удаление", "Marked for removal");
+            settings.Text = Ui.Text("Настройки ИИ", "AI settings");
+            startup.Text = Ui.Text("Запускать при входе в Windows", "Start at Windows sign-in");
+            updatesMenu.Text = Ui.Text("Обновления", "Updates");
+            quit.Text = Ui.Text("Выход и остановка сервера", "Quit and stop server");
+            RefreshUpdates();
+        }
+
         void RefreshUpdates()
         {
             automatic.Text = Ui.Text("Проверять обновления ежедневно", "Check daily for updates");
@@ -255,7 +275,7 @@ namespace PhotoManager
                     nextInstall = DateTime.UtcNow.AddMinutes(1);
                 else if (release != null && !manual)
                     icon.ShowBalloonTip(8000, Name + " " + release.Tag,
-                        Ui.Text("Откройте меню значка в трее для установки.", "Use the tray menu to install the update."), ToolTipIcon.Info);
+                        Ui.Text("Для установки выберите «Обновления» в меню значка в трее.", "Choose Updates in the tray menu to install."), ToolTipIcon.Info);
                 if (manual && release == null)
                     icon.ShowBalloonTip(4000, DisplayName, Ui.Text("Установлена актуальная версия.", "Up to date."), ToolTipIcon.Info);
             } catch {
@@ -350,13 +370,7 @@ namespace PhotoManager
                 var state = new JavaScriptSerializer().Deserialize<State>(json);
                 if (state.language != null && Ui.Language != state.language) {
                     Ui.Language = state.language;
-                    menu.Items[0].Text = OpenLabel;
-                    menu.Items[1].Text = Ui.Text("На разбор", "Review");
-                    menu.Items[2].Text = Ui.Text("На удаление", "Marked for removal");
-                    menu.Items[6].Text = Ui.Text("Настройки ИИ", "AI settings");
-                    startup.Text = Ui.Text("Запускать при входе в Windows", "Start at Windows sign-in");
-                    RefreshUpdates();
-                    menu.Items[12].Text = Ui.Text("Выход и остановка сервера", "Quit and stop server");
+                    RefreshMenuText();
                 }
                 ready = true;
                 paused = state.paused;

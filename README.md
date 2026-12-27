@@ -42,7 +42,7 @@ Use **Select** in either view to change privacy or mark several files for remova
 
 ## Updates
 
-From 2.7.0 the tray checks GitHub for stable releases once a day. The request includes no library data. Click **Check for updates** to check manually. The app verifies a signed release digest and the downloaded installer before restarting. To allow unattended upgrades, enable **Install updates when idle**. Close the library tabs and let analysis finish. Both settings are in the tray menu. For older versions, run the latest installer once.
+From 2.7.0 the tray checks GitHub for stable releases once a day. The request includes no library data. Right-click the tray icon and choose **Updates → Check for updates** to check manually. The app verifies a signed release digest and the downloaded installer before restarting. To allow unattended upgrades, enable **Updates → Install updates when idle**. Close the library tabs and let analysis finish. For older versions, run the latest installer once.
 
 ## Processing in 2.8.0
 
