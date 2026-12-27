@@ -44,7 +44,7 @@ Use **Select** in either view to change privacy or mark several files for remova
 
 From 2.7.0 the tray checks GitHub for stable releases once a day. The request includes no library data. Right-click the tray icon and choose **Updates → Check for updates** to check manually. The app verifies a signed release digest and the downloaded installer before restarting. To allow unattended upgrades, enable **Updates → Install updates when idle**. Close the library tabs and let analysis finish. For older versions, run the latest installer once.
 
-## Processing in 2.8.0
+## How processing works
 
 The tray and library share the same progress snapshot. The video percentage refers to the video queue. Deferred work stays incomplete until a retry. If an open tab detects a newer server, finish working with your selection and reload the tab.
 
