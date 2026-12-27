@@ -95,17 +95,19 @@ try {
           .startsWith('Выбрано' + n + '·'),
       n,
     );
-  await selectedCount(4000);
+  // 400 originals stay outside the queue while no peer is protected.
+  await selectedCount(3600);
   assert.ok((await loc('.tile').count()) < 4000);
   await loc('.tile-check').first().click();
-  await selectedCount(3999);
+  await selectedCount(3599);
   await loc('.batch-tools .caution').click();
   await page.waitForFunction(() => document.querySelectorAll('.tile').length === 1);
-  assert.equal(libraryStatus(db).discarded, 3999);
+  assert.equal(libraryStatus(db).discarded, 3599);
+  assert.equal(db.prepare('select count(*) n from photos where id<=400 and decision is null').get().n, 400);
   assert.equal(db.prepare('select decision from photos where id=4000').get().decision, null);
   await click('Отменить решение');
   await page.waitForFunction(() => document.querySelectorAll('.tile').length === 73);
-  assert.equal(libraryStatus(db).review, 4000);
+  assert.equal(libraryStatus(db).review, 3600);
   await click('Начать разбор');
   await current(4000);
   for (const [width, height] of [
@@ -141,7 +143,8 @@ try {
     lists - before,
   );
   assert.ok(lists - before <= 3);
-  assert.equal(libraryStatus(db).review, 3900);
+  // Keeping 50 copies lets the 50 corresponding originals be reviewed for blur.
+  assert.equal(libraryStatus(db).review, 3600 - 100 + 50);
   assert.equal(libraryStatus(db).discarded, 50);
   await btn('Список на удаление · 50').waitFor();
   await key('Control+z');
@@ -153,9 +156,9 @@ try {
   await page.reload();
   await click('Отменить решение');
   await page.waitForFunction(() =>
-    document.querySelector('.gallery-toolbar').textContent.replace(/\s/g, '').includes('3903'),
+    document.querySelector('.gallery-toolbar').textContent.replace(/\s/g, '').includes('3551'),
   );
-  assert.equal(libraryStatus(db).review, 3903);
+  assert.equal(libraryStatus(db).review, 3551);
   await loc('.reason-grid button').first().click();
   await click('Сравнить копии');
   await loc('.copy-list article').first().waitFor();
@@ -173,7 +176,7 @@ try {
   );
   await click('Отменить решение');
   await page.waitForFunction(() => document.querySelectorAll('.tile').length > 1);
-  assert.equal(libraryStatus(db).review, 3903);
+  assert.equal(libraryStatus(db).review, 3551);
   await click('Сбросить фильтры');
   await loc('.largest-video').click();
   assert.equal(await page.getByLabel('Тип файла').inputValue(), 'video');
@@ -192,7 +195,7 @@ try {
   );
   await click('Отменить решение');
   await loc('.tile').first().waitFor();
-  assert.equal(libraryStatus(db).review, 3903);
+  assert.equal(libraryStatus(db).review, 3551);
   assert.deepEqual(errors, []);
   console.log('Long review OK · 4000 items');
 } finally {
