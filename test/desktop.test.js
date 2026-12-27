@@ -61,3 +61,15 @@ test(
     await run(target, [root], { windowsHide: true });
   },
 );
+
+test('Windows updater rejects rollback, prerelease, bad signature and changed installer',
+  { skip: process.platform !== 'win32' }, async t => {
+    const root = await mkdtemp(join(tmpdir(), 'update-'));
+    t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
+    const target = join(root, 'test.exe');
+    await run(join(process.env.WINDIR, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'), [
+      '/nologo', '/codepage:65001', '/out:' + target, '/reference:System.Net.Http.dll',
+      '/reference:System.Web.Extensions.dll', join('desktop','Updates.cs'), join('test','UpdateTests.cs'),
+    ], { windowsHide: true });
+    await run(target, [], { windowsHide: true });
+  });

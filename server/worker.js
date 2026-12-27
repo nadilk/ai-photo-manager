@@ -27,6 +27,7 @@ import {
   reviewScreenClip,
   temporaryPurpose,
 } from './selection.js';
+import { inspectVideoOrigin, videoQueue } from './video-origin.js';
 import { upgradeObservations } from './upgrade-observations.js';
 import { commitTopicReview, refineTopics, standingFace, videoGroup } from './topic-review.js';
 import { possibleTaskbar, reviewBacklight, reviewGlare, reviewMotion } from './photo-quality.js';
@@ -419,6 +420,7 @@ function watchModel() {
   });
 }
 
+const videos = videoQueue(db);
 const personalQueue = preferenceQueue(db);
 const seriesChecks = seriesQueue(db, previews);
 let nextPersonalCheck = 0;
@@ -445,7 +447,9 @@ function nextWork() {
   }
   if (photo) return photo;
   const pair = seriesChecks.next();
-  return pair ? { pair } : null;
+  if (pair) return { pair };
+  const clip = videos.next();
+  return clip ? { clip } : null;
 }
 async function analyze() {
   if (!status.modelChecked || (status.modelProblem && status.modelProblem !== 'runtime')) return;
@@ -477,9 +481,18 @@ async function analyze() {
       getSetting(db, 'paused', '0') !== '1' &&
       (photo = nextWork())
     ) {
-      publish({ running: true, model: name, issue: null, personalizing: !!photo.batch, comparing: !!photo.pair });
+      publish({ running: true, model: name, issue: null, personalizing: !!photo.batch,
+        comparing: !!photo.pair, checkingVideos: !!photo.clip });
       controller = new AbortController();
       try {
+        if (photo.clip) {
+          const { signal } = controller;
+          const clip = photo.clip;
+          const frames = await sampleVideo(clip, ffmpeg, signal);
+          await checkOrigin(clip, frames, service, name, signal);
+          if (status.modelProblem) publish({ modelProblem: null });
+          continue;
+        }
         if (photo.pair) {
           const { signal } = controller;
             const regroup = await seriesChecks.compare(
@@ -508,7 +521,8 @@ async function analyze() {
         personalBatches = 0;
         const retry = photo.analysis_state === 'retry' && JSON.parse(photo.facts);
         const topicsOnly = retry?.pendingTopics && !retry?.pendingVideo;
-        const result = await assessPhoto(photo, name, controller.signal, topicsOnly);
+        let decoded;
+        const result = await assessPhoto(photo, name, controller.signal, topicsOnly, frames => { decoded = frames; });
         controller.signal.throwIfAborted();
         if (status.modelProblem) publish({ modelProblem: null });
         if (topicsOnly) {
@@ -519,7 +533,7 @@ async function analyze() {
         recordTime(photo.kind, start);
         completed++;
         sinceVideo = photo.kind === 'video' ? 0 : sinceVideo + 1;
-        saveAnalysis.run({
+        const saved = saveAnalysis.run({
           ...result,
           topics: JSON.stringify([
             result.category,
@@ -530,6 +544,16 @@ async function analyze() {
           size: photo.size,
         });
         queueGroups();
+        // Share decoded frames on the initial pass. A cancelled optional check
+        // leaves the now-ready video eligible for the normal background queue.
+        if (saved.changes && decoded) {
+          try {
+            await checkOrigin(photo, decoded, service, name, controller.signal);
+          } catch (error) {
+            if (controller.signal.aborted || error instanceof ModelUnavailable) throw error;
+            videos.commit(photo, null);
+          }
+        }
         if (completed % 40 === 0 && titlesPending) {
           publish({ naming: true });
           try {
@@ -555,6 +579,10 @@ async function analyze() {
           continue;
         }
         if (error instanceof ModelUnavailable) throw error;
+        if (photo.clip) {
+          videos.commit(photo.clip, null);
+          continue;
+        }
         if (photo.pair) {
           console.warn('Frame comparison', photo.pair.second, error.message);
           seriesChecks.skip(photo.pair);
@@ -583,8 +611,8 @@ async function analyze() {
   } finally {
     analyzing = false;
     controller = null;
-    if (status.comparing && grouping) queueGroups(true);
-    publish({ running: false, naming: false, personalizing: false, comparing: false });
+    if ((status.comparing || status.checkingVideos) && grouping) queueGroups(true);
+    publish({ running: false, checkingVideos: false, naming: false, personalizing: false, comparing: false });
     if (service !== modelService) void analyze();
   }
 }
@@ -608,7 +636,15 @@ async function checkVideoGroup(loadImages, signal, target) {
   }
 }
 
-async function assessPhoto(photo, name, signal, topicsOnly) {
+async function checkOrigin(clip, frames, service, name, signal) {
+  const origin = await inspectVideoOrigin(frames, clip.duration, (topic, images) =>
+    withRetry(() => service.checkTopic(name, images, signal, topic), signal));
+  await assertSource(clip, signal);
+  signal.throwIfAborted();
+  if (videos.commit(clip, { ...origin, model: name }) && origin.evidence) queueGroups();
+}
+
+async function assessPhoto(photo, name, signal, topicsOnly, onDecoded) {
   if (!photo.facts && photo.digest) {
     const exact = db
       .prepare(
@@ -626,7 +662,10 @@ async function assessPhoto(photo, name, signal, topicsOnly) {
   let frames, images;
   async function loadImages() {
     if (images) return images;
-    if (photo.kind === 'video') frames = await sampleVideo(photo, ffmpeg, signal);
+    if (photo.kind === 'video') {
+      frames = await sampleVideo(photo, ffmpeg, signal);
+      onDecoded(frames);
+    }
     images = frames?.images ?? (await modelImages(photo, previews));
     return images;
   }

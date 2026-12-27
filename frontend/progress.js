@@ -16,6 +16,15 @@ export function analysisProgress(s) {
       comparing: true,
     };
   }
+  if (s.originPending && (s.checkingVideos || (!s.queued && !s.personalPending && !s.toPrepare))) {
+    const total = s.originTotal;
+    const done = total - s.originPending - (s.originDeferred || 0);
+    return {
+      label: s.paused ? t('На паузе') : s.issue ? t('Анализ остановлен') : t('Проверка видео'),
+      total, done, left: s.originPending, checkingVideos: true,
+      percent: Math.floor(100 * done / total), eta: '',
+    };
+  }
   const done = s.analyzed || 0;
   const total = Math.max(done, (s.total || 0) - (s.errors || 0) - (s.offline || 0));
   const left = total - done;

@@ -1,3 +1,4 @@
+import { videoReason } from './video-origin.js';
 import { reviewSeries } from './series-review.js';
 import { distance } from './geography.js';
 import { getSetting, transaction, visibility } from './db.js';
@@ -222,7 +223,7 @@ export function rebuildGroups(db) {
     .prepare(
       `
     SELECT p.id, p.kind, p.source_id, p.duration, p.digest, p.signature, p.width, p.height, p.taken, p.taken_ms, p.truncated,
-      p.utility_reason, CASE WHEN coalesce(p.manual_category,p.category) IN ('tech','everyday') THEN
+      o.result AS origin, p.utility_reason, CASE WHEN coalesce(p.manual_category,p.category) IN ('tech','everyday') THEN
         EXISTS (SELECT 1 FROM faces f WHERE f.photo=p.id) END AS hasFace,
       p.lat, p.lon, p.city, p.country, p.series_id, p.event_id, p.series_excluded,
       p.facts,p.label,p.category,p.manual_category,p.topics AS oldTopics,
@@ -238,7 +239,7 @@ export function rebuildGroups(db) {
       json_extract(p.facts,'$.topicChecks.animals') AS animalCheck,
       p.analysis_state,p.learned_review,p.score,p.focus,p.favourite,p.suggested,p.personal,p.album_score,p.for_review,p.decision,p.series_pick,p.duplicate_of as old_duplicate,
       v.embedding, ${visibility} AS visible
-    FROM photos p LEFT JOIN vision v ON v.photo=p.id AND ${visibility}=0
+    FROM photos p LEFT JOIN video_origin o ON o.photo=p.id LEFT JOIN vision v ON v.photo=p.id AND ${visibility}=0
     WHERE p.present = 1 AND p.available = 1 AND p.media_state = 'ready'
   `,
     )
@@ -256,6 +257,8 @@ export function rebuildGroups(db) {
       p.topics = p.extraTopics
         ? [p.category, ...JSON.parse(p.extraTopics)]
         : topicsFor(p.category, p.label ?? '');
+      p.videoReason = videoReason(p);
+      if (p.videoReason === 'playback') p.topics = ['screens'];
       if (p.closeFace && !p.topics.includes('portraits')) p.topics.push('portraits');
     }
   }
@@ -268,8 +271,10 @@ export function rebuildGroups(db) {
   const utility = objectReview(photos);
   // Let learned keep votes override practical shots just like other suggestions.
   // Only change the grouping snapshot, never the model's stored measurements.
-  for (const p of photos)
+  for (const p of photos) {
+    if (p.videoReason) utility.set(p.id, p.videoReason);
     if (utility.has(p.id) && !p.favourite && !p.decision) p.suggested = 1;
+  }
   const saveReview = learnReview(db, photos, grouped.series);
   const picks = new Map();
   for (const series of grouped.series) {
@@ -327,7 +332,7 @@ export function rebuildGroups(db) {
     );
     for (const row of photos) {
       if (row.topics && JSON.stringify(row.topics) !== row.oldTopics)
-        updateTopics.run(JSON.stringify(row.topics), row.topics[0], row.id, row.facts);
+        updateTopics.run(JSON.stringify(row.topics), row.videoReason === 'playback' ? row.category : row.topics[0], row.id, row.facts);
       const rank = picks.get(row.id) ?? 0;
       if (row.series_pick !== rank) updatePick.run(rank, row.id);
       const id = row.duplicate_of ?? null;

@@ -244,13 +244,20 @@ export async function sampleVideo(photo, ffmpeg, signal) {
   const color = photo.video_color ?? (await videoInfo(ffmpeg, photo.path)).color;
   const images = [],
     times = [];
-  for (const t of sampleTimes(photo.duration)) {
+  // Limit concurrent seeks on large phone clips. Preserve chronological order
+  // and keep unknown-duration probes sequential so they stop at the first EOF.
+  const targets = sampleTimes(photo.duration);
+  const width = photo.duration ? 3 : 1;
+  for (let i = 0; i < targets.length; i += width) {
     signal.throwIfAborted();
-    const frame = await videoFrame(ffmpeg, photo.path, t, color, 448);
-    if (frame) {
+    const frames = await Promise.all(targets.slice(i, i + width)
+      .map(t => videoFrame(ffmpeg, photo.path, t, color, 448)));
+    if (!photo.duration && !frames[0]) break;
+    frames.forEach((frame, index) => {
+      if (!frame) return;
       images.push(frame.toString('base64'));
-      times.push(t);
-    } else if (!photo.duration) break;
+      times.push(targets[i + index]);
+    });
   }
   // Container duration may be rounded up or include an audio tail. Keep
   // the actual seek time and never substitute a copy of an earlier frame.

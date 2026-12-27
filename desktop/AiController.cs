@@ -11,6 +11,7 @@ namespace PhotoManager
     {
         readonly Runtime runtime;
         CancellationTokenSource operation;
+        public bool Busy { get { return operation != null; } }
         string revision;
         Dictionary<string,AiPlan> plans = new Dictionary<string,AiPlan>();
         AiChoice[] options = new AiChoice[0];

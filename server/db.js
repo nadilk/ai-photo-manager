@@ -55,6 +55,13 @@ export function openDatabase(file) {
     CREATE INDEX IF NOT EXISTS photos_prepare ON photos(kind,modified DESC,id DESC) WHERE media_state='pending' AND present=1 AND available=1;
     CREATE INDEX IF NOT EXISTS photos_infer ON photos(kind,taken DESC,id DESC) WHERE analysis_state='pending' AND media_state='ready' AND present=1 AND available=1;
     CREATE INDEX IF NOT EXISTS photos_retry ON photos(id) WHERE analysis_state='retry';
+    CREATE TABLE IF NOT EXISTS video_origin (
+      photo INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+      result TEXT, retry_at INTEGER
+    );
+    CREATE TRIGGER IF NOT EXISTS clear_video_origin AFTER UPDATE OF size,modified,digest ON photos
+      WHEN OLD.size!=NEW.size OR OLD.modified!=NEW.modified OR OLD.digest IS NOT NEW.digest
+      BEGIN DELETE FROM video_origin WHERE photo=NEW.id; END;
     CREATE TABLE IF NOT EXISTS groups (
       kind TEXT NOT NULL, id INTEGER NOT NULL, title TEXT NOT NULL, custom_title TEXT,
       PRIMARY KEY(kind, id)

@@ -174,14 +174,18 @@ test('two files with one name can have different recycling outcomes', async (t) 
     );
   }
   const items = listPhotos(db, { scope: 'discarded' }).items;
+  const calls = [];
   const result = await reviewBatch(
     db,
     { action: 'recycle', items, confirm: 'windows-recycle' },
     0,
-    async ([file]) => {
-      if (file === join(root, '1.jpg')) await rm(file);
+    async (paths, options) => {
+      calls.push([paths.slice().sort(), options.glob]);
+      await rm(join(root, '1.jpg'));
+      throw new Error('second item blocked');
     },
   );
+  assert.deepEqual(calls, [[[join(root, '1.jpg'), join(root, '2.jpg')], false]]);
   assert.equal(result.changed, 1);
   assert.deepEqual(result.failedIds, [2]);
   assert.deepEqual(

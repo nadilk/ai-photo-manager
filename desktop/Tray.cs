@@ -51,6 +51,11 @@ namespace PhotoManager
             public string language {get;set;}
             public int total {get;set;}
             public int analyzed {get;set;}
+            public bool updateIdle {get;set;}
+            public bool recycling {get;set;}
+            public int originPending {get;set;}
+            public int originTotal {get;set;}
+            public int originDeferred {get;set;}
             public bool paused {get;set;}
             public string issue {get;set;}
             public int errors {get;set;}
@@ -146,6 +151,34 @@ namespace PhotoManager
                     }
                 } catch (Exception ex) { Report(ex.Message); }
             };
+            automatic.Checked = !Object.Equals(Registry.GetValue(Preferences, "AutoCheck", 1), 0);
+            long lastCheck = Registry.GetValue(Preferences, "LastUpdateCheck", null) as long? ?? 0;
+            if (lastCheck > DateTime.UtcNow.AddDays(-1).Ticks && lastCheck <= DateTime.UtcNow.Ticks)
+                nextUpdate = new DateTime(lastCheck, DateTimeKind.Utc).AddDays(1);
+            automatic.Click += (s,e) => {
+                try {
+                    Registry.SetValue(Preferences, "AutoCheck", automatic.Checked ? 0 : 1);
+                    automatic.Checked = !automatic.Checked;
+                    RefreshUpdates();
+                    if (automatic.Checked) nextUpdate = DateTime.UtcNow;
+                } catch (Exception ex) { Report(ex.Message); }
+            };
+            update.Click += async (s,e) => {
+                if (available == null) await CheckUpdate(true);
+                else await InstallUpdate();
+            };
+            installIdle.Checked = Object.Equals(Registry.GetValue(Preferences, "InstallIdle", 0), 1);
+            installIdle.Click += (s,e) => {
+                try {
+                    Registry.SetValue(Preferences, "InstallIdle", installIdle.Checked ? 0 : 1);
+                    installIdle.Checked = !installIdle.Checked;
+                    nextInstall = DateTime.UtcNow.AddMinutes(1);
+                } catch (Exception ex) { Report(ex.Message); }
+            };
+            menu.Items.Add(automatic);
+            menu.Items.Add(installIdle);
+            menu.Items.Add(update);
+            RefreshUpdates();
             menu.Items.Add(Ui.Text("Выход и остановка сервера", "Quit and stop server"), null, (s,e) => ExitThread());
             icon = new NotifyIcon {
                 Text = DisplayName, Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath),
@@ -168,8 +201,108 @@ namespace PhotoManager
                     return;
                 }
                 await Refresh();
+                if (!closing && ready && automatic.Checked && DateTime.UtcNow >= nextUpdate)
+                    await CheckUpdate(false);
             };
+            Updates.CleanPrevious();
             timer.Start();
+        }
+
+        const string Preferences = @"HKEY_CURRENT_USER\Software\AI Photo Manager";
+        readonly ToolStripMenuItem update = new ToolStripMenuItem();
+        readonly ToolStripMenuItem installIdle = new ToolStripMenuItem();
+        DateTime nextInstall = DateTime.MinValue;
+        readonly ToolStripMenuItem automatic = new ToolStripMenuItem();
+        readonly CancellationTokenSource lifetime = new CancellationTokenSource();
+        DateTime nextUpdate = DateTime.UtcNow.AddSeconds(30);
+        Updates available;
+        bool checking, downloading;
+        string staged;
+
+        void RefreshUpdates()
+        {
+            automatic.Text = Ui.Text("Проверять обновления ежедневно", "Check daily for updates");
+            installIdle.Text = Ui.Text("Устанавливать обновления при простое", "Install updates when idle");
+            installIdle.Enabled = automatic.Checked;
+            update.Enabled = !checking && !downloading;
+            update.Text = downloading ? Ui.Text("Загрузка обновления…", "Downloading update…")
+                : checking ? Ui.Text("Проверка обновлений…", "Checking for updates…")
+                : available != null ? Ui.Text("Установить ", "Install ") + available.Tag + "…"
+                : Ui.Text("Проверить обновления…", "Check for updates…");
+        }
+
+        async Task CheckUpdate(bool manual)
+        {
+            if (closing || checking || downloading) return;
+            checking = true;
+            nextUpdate = DateTime.UtcNow.AddDays(1);
+            RefreshUpdates();
+            try {
+                var release = await Updates.Check(typeof(Tray).Assembly.GetName().Version);
+                if (closing) return;
+                if (release == null || available == null || release.Tag != available.Tag) staged = null;
+                available = release;
+                try { Registry.SetValue(Preferences, "LastUpdateCheck", DateTime.UtcNow.Ticks, RegistryValueKind.QWord); }
+                catch (Exception) { /* A read-only profile can still check manually. */ }
+                if (!manual && !automatic.Checked) return;
+                if (release != null && !manual && automatic.Checked && installIdle.Checked)
+                    nextInstall = DateTime.UtcNow.AddMinutes(1);
+                else if (release != null && !manual)
+                    icon.ShowBalloonTip(8000, Name + " " + release.Tag,
+                        Ui.Text("Откройте меню значка в трее для установки.", "Use the tray menu to install the update."), ToolTipIcon.Info);
+                if (manual && release == null)
+                    icon.ShowBalloonTip(4000, DisplayName, Ui.Text("Установлена актуальная версия.", "Up to date."), ToolTipIcon.Info);
+            } catch {
+                nextUpdate = DateTime.UtcNow.AddHours(6);
+                if (manual) Report(Ui.Text("Не удалось проверить релиз GitHub или его подпись.", "Could not verify the GitHub release or its signature."));
+                return;
+            } finally {
+                checking = false;
+                if (!closing) RefreshUpdates();
+            }
+            if (manual && available != null) await InstallUpdate();
+        }
+
+        async Task InstallUpdate(bool unattended = false)
+        {
+            if (closing || checking || downloading || available == null) return;
+            downloading = true;
+            RefreshUpdates();
+            try {
+                string prompt = String.Format(Ui.Text(
+                    "Скачать {0} с GitHub ({1} МБ), проверить подпись и перезапустить программу для установки? Анализ продолжится после обновления.",
+                    "Download {0} from GitHub ({1} MB), verify the signature and restart to install? Analysis will resume afterwards."),
+                    available.Tag, available.Size / 1048576);
+                if (!unattended && (MessageBox.Show(prompt, Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes || closing)) {
+                    nextInstall = DateTime.UtcNow.AddDays(1);
+                    return;
+                }
+                if (staged == null) staged = await available.Download(lifetime.Token);
+                if (closing) return;
+                var state = new JavaScriptSerializer().Deserialize<State>(await api.GetStringAsync("api/status"));
+                if (closing) return;
+                if (unattended && (!state.updateIdle || !automatic.Checked || !installIdle.Checked || ai.Busy)) return;
+                if (state.recycling || ai.Busy) {
+                    Report(Ui.Text("Дождитесь завершения переноса файлов или настройки модели.", "Finish recycling files or setting up the model first."));
+                    return;
+                }
+                using (var file = System.IO.File.OpenRead(staged)) {
+                    await Task.Run(() => available.CheckFile(file));
+                    if (closing) return;
+                    if (unattended && (!automatic.Checked || !installIdle.Checked)) return;
+                    nextInstall = DateTime.UtcNow.AddDays(1);
+                    Process.Start(new ProcessStartInfo(staged, (unattended ? "/VERYSILENT" : "/SILENT") + " /NORESTART /SP-") {
+                        UseShellExecute = false, WorkingDirectory = Updates.Folder
+                    });
+                }
+            } catch {
+                staged = null;
+                nextInstall = DateTime.UtcNow.AddHours(6);
+                Report(Ui.Text("Не удалось проверить или установить обновление. Повторите позже.", "Could not verify or install the update. Try again later."));
+            } finally {
+                downloading = false;
+                if (!closing) RefreshUpdates();
+            }
         }
 
         void Report(string message)
@@ -215,7 +348,8 @@ namespace PhotoManager
                     menu.Items[2].Text = Ui.Text("На удаление", "Marked for removal");
                     menu.Items[6].Text = Ui.Text("Настройки ИИ", "AI settings");
                     startup.Text = Ui.Text("Запускать при входе в Windows", "Start at Windows sign-in");
-                    menu.Items[9].Text = Ui.Text("Выход и остановка сервера", "Quit and stop server");
+                    RefreshUpdates();
+                    menu.Items[12].Text = Ui.Text("Выход и остановка сервера", "Quit and stop server");
                 }
                 ready = true;
                 paused = state.paused;
@@ -223,10 +357,19 @@ namespace PhotoManager
                 pause.Text = paused ? Ui.Text("Продолжить анализ", "Resume analysis") : Ui.Text("Приостановить анализ", "Pause analysis");
                 string label = paused ? Ui.Text("Пауза", "Pause") : state.issue != null ? Ui.Text("Ожидание модели", "Waiting for model") : Ui.Text("Обработано", "Processed");
                 progress.Text = String.Format("{0} · {1:N0} / {2:N0}", label, state.analyzed, state.total);
+                if (state.originPending > 0 && !paused && state.issue == null && state.analyzed + state.offline + state.errors >= state.total)
+                    progress.Text = String.Format("{0} · {1:N0} / {2:N0}", Ui.Text("Проверка видео","Checking videos"),
+                        state.originTotal - state.originPending - state.originDeferred, state.originTotal);
                 icon.Text = TrayTooltip(progress.Text);
                 if (state.issue != null && DateTime.UtcNow > nextModelCheck) {
                     runtime.EnsureModel();
                     nextModelCheck = DateTime.UtcNow.AddMinutes(1);
+                }
+                if (state.updateIdle && automatic.Checked && installIdle.Checked && available != null &&
+                    DateTime.UtcNow >= nextInstall && !checking && !downloading && !ai.Busy && pendingPage == null) {
+                    nextInstall = DateTime.UtcNow.AddMinutes(2);
+                    await InstallUpdate(true);
+                    if (closing) return;
                 }
                 if (pendingPage != null) { var hash = pendingPage; pendingPage = null; Open(hash); }
                 foreach (var item in state.notifications ?? new Notice[0]) {
@@ -262,6 +405,7 @@ namespace PhotoManager
         protected override void ExitThreadCore()
         {
             closing = true;
+            lifetime.Cancel();
             timer.Stop();
             icon.Visible = false;
             base.ExitThreadCore();

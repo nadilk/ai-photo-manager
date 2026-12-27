@@ -9,6 +9,7 @@ const app = express();
 const streams = new Set();
 let name = 'Первая версия';
 let opened = 0;
+let originPending = 2;
 app.get('/api/events', (req, res) => {
   assert.equal(req.query.shared, '1');
   res.type('text/event-stream');
@@ -22,6 +23,7 @@ app.get('/api/status', (_, res) =>
     sources: [{}],
     total: 1,
     analyzed: 1,
+    originTotal: 2, originPending, checkingVideos: originPending > 0,
     review: 0,
     years: [],
     notifications: [],
@@ -64,7 +66,9 @@ try {
       pages.map((page) => page.getByRole('button', { name, exact: true }).waitFor()),
     );
   }
+  originPending = 1;
   await change('Получено обновление');
+  await Promise.all(pages.map(page => page.locator('.status-button').filter({ hasText: '50%' }).waitFor()));
   const handover = context.waitForEvent('response', (res) =>
     res.url().endsWith('/api/events?shared=1'),
   );
@@ -72,7 +76,9 @@ try {
   await handover;
   assert.equal(opened, 2);
   assert.equal(streams.size, 1);
+  originPending = 0;
   await change('Новый владелец соединения');
+  await Promise.all(pages.map(page => page.locator('.status-button').filter({ hasText: '100%' }).waitFor()));
   // The foreground page need not own the stream. Simulate focus explicitly
   // because headless Chromium treats every test page as focused.
   for (const [i, page] of pages.entries()) {

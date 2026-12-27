@@ -9,7 +9,7 @@ import { existsSync } from 'node:fs';
 import sharp from './sharp.js';
 import { learningStatus, reviewExample, setLearning } from './review-learning.js';
 import { editCollection } from './albums.js';
-import { reviewBatch, privateRevision, cleanRecycled, cleanMissing, migrateRecycled } from './review.js';
+import { reviewBatch, recycling, privateRevision, cleanRecycled, cleanMissing, migrateRecycled } from './review.js';
 import { previewCopies } from './review-copies.js';
 import { playbackCopy } from './playback.js';
 import { Worker } from 'node:worker_threads';
@@ -161,6 +161,9 @@ app.use('/api', (_req, res, next) => {
 app.get('/api/status', async (_req, res) => {
   const stats = {
     ...libraryStatus(db),
+    recycling: recycling(),
+    updateIdle: desktop && clients.size === 0 && !recycling() && !status.running &&
+      !status.scanning && !status.preparing && !visionStatus.visionActive,
     ...status,
     ...visionStatus,
     indexActive: Boolean(status.scanning || status.preparing),

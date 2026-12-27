@@ -27,6 +27,13 @@ const selected = `
 const ranking = 'coalesce(p.album_score, 0) DESC, coalesce(p.focus, 0) DESC, p.id ASC';
 
 export function libraryStatus(db) {
+  const now = Date.now();
+  const video = db.prepare(`SELECT count(*) AS originTotal,
+    count(*) FILTER (WHERE o.result IS NULL AND coalesce(o.retry_at,0)<=?) AS originPending,
+    count(*) FILTER (WHERE o.result IS NULL AND o.retry_at>?) AS originDeferred
+    FROM photos p LEFT JOIN video_origin o ON p.id=o.photo
+    WHERE p.kind='video' AND p.available AND p.present AND p.media_state='ready'
+    AND p.analysis_state='ready' AND p.facts IS NOT NULL`).get(now, now);
   const photos = db
     .prepare(
       `
@@ -83,7 +90,7 @@ export function libraryStatus(db) {
     count(*) FILTER (WHERE ${pendingSeriesCheck}) seriesPending FROM series_checks`,
     )
     .get();
-  return { ...photos, ...vision, ...series, years, breakdown, sources };
+  return { ...photos, ...video, ...vision, ...series, years, breakdown, sources };
 }
 
 export function listPhotos(db, query, { selection = false } = {}) {

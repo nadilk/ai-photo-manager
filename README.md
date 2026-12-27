@@ -14,6 +14,8 @@ Choose the folders you want to browse. Photos and videos are analyzed on your co
 
 **Review.** Start with the shots the app suggests taking another look at. Open a photo to see why it was flagged. Press **K** to keep it, **D** to mark it for removal or **→** to skip it. Moving files to the Windows Recycle Bin takes a separate confirmation. Deleting a synced file can affect other devices.
 
+**Video review.** The app checks sampled frames for a program filmed off a screen or an accidentally covered camera. It asks the local model for a second opinion before suggesting review. Existing videos are checked in the background, with progress saved across restarts. You can pause from the progress menu. Review never deletes anything automatically.
+
 **Photo ratings.** Two shots can look almost identical until you notice the sharper face in one and the smile in the other. Open a photo to compare sharpness, lighting, composition and timing.
 
 ![Photo detail with a description and four ratings](docs/screenshots/detail-en.jpg)
@@ -37,6 +39,10 @@ Use **Select** in either view to change privacy or mark several files for remova
 1. [Download the installer](https://github.com/nadilk/ai-photo-manager/releases/latest/download/AI-Photo-Manager-Setup.exe). It’s unsigned, so Windows may show a warning. The [release page](https://github.com/nadilk/ai-photo-manager/releases/latest) includes the SHA-256 checksum.
 2. Leave **FFmpeg** selected for video support. Choose a model or click **Later**.
 3. Open the app from the tray and choose **Add folder**. Try one small folder first. The library opens in your browser. You can close the tab while analysis continues.
+
+## Updates
+
+From 2.7.0 the tray checks GitHub for stable releases once a day. The request includes no library data. Click **Check for updates** to check manually. The app verifies a signed release digest and the downloaded installer before restarting. To allow unattended upgrades, enable **Install updates when idle**. Close the library tabs and let analysis finish. Both settings are in the tray menu. For older versions, run the latest installer once.
 
 ## Which model should I choose?
 

@@ -59,12 +59,15 @@ defineExpose({ close: () => queue.value?.close() });
       />
       <p class="task-caption">
         {{ progress.comparing ? t('Сравнено пар') : t('Обработано') }} {{ count(progress.done) }} {{ t('из') }}
-        {{ count(progress.comparing ? progress.total : stats.total) }}
+        {{ count(progress.comparing || progress.checkingVideos ? progress.total : stats.total) }}
       </p>
       <p v-if="progress.eta" class="task-eta">{{ progress.eta }}</p>
     </template>
     <p v-if="stats.personalPending" class="task-caption">
       {{ t('Ожидают проверки по правилу ·') }} {{ count(stats.personalPending) }}
+    </p>
+    <p v-if="stats.originDeferred" class="task-warning">
+      {{ t('Повторим проверку видео позже ·') }} {{ count(stats.originDeferred) }}
     </p>
     <p v-if="stats.offline" class="task-warning">
       {{ t('Недоступно на компьютере ·') }} {{ count(stats.offline) }}

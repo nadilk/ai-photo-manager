@@ -13,6 +13,7 @@ import { applyDecisions, conflict, undoDecision } from './review-history.js';
 import { stageCopies } from './review-copies.js';
 
 const inFlight = new Set();
+export const recycling = () => inFlight.size > 0;
 
 export function privateRevision(photo) {
   const facts = typeof photo.facts === 'string' ? JSON.parse(photo.facts) : photo.facts;
@@ -149,67 +150,99 @@ export async function reviewBatch(db, body, access, remove = trash, previews) {
     );
   }
   const rows = checkedRows();
-  for (const p of rows) inFlight.add(p.id);
-  let changed = 0;
-  const failed = [];
-  const failedIds = [];
+  const locked = new Set(rows.flatMap(p => [p.id, p.copy_keeper]).filter(id => id != null));
+  if ([...locked].some(id => inFlight.has(id))) conflict('Эти файлы уже обрабатываются.');
+  for (const id of locked) inFlight.add(id);
+  const moved = new Set();
   try {
-    for (const p of rows) {
-      try {
+    for (const group of recycleGroups(rows)) {
+      const keepers = new Map();
+      const verified = [];
+      async function verify(p) {
         await assertSource(p);
         if ((await sha256(p.path)) !== p.digest) throw new Error('Файл изменён');
-        if (p.copy_keeper != null) {
-          const keeper = read.get(p.copy_keeper, access);
-          if (
-            !keeper ||
-            keeper.decision === 'discard' ||
-            keeper.path === p.path ||
-            keeper.digest !== p.digest
-          )
-            throw new Error('Сохранённая копия недоступна');
-          await assertSource(keeper);
-          if ((await sha256(keeper.path)) !== p.digest)
-            throw new Error('Сохранённая копия изменена');
-          await assertSource(keeper);
-          const again = read.get(keeper.id, access);
-          if (!again || again.path !== keeper.path || again.decision === 'discard')
-            throw new Error('Копия недоступна');
-        }
-        await assertSource(p);
-        const current = check(p);
-        if (
-          current.path !== p.path ||
-          current.digest !== p.digest ||
-          current.copy_keeper !== p.copy_keeper
-        )
-          throw new Error('Файл заменён');
-        await remove([p.path], { glob: false });
-        const gone = await stat(p.path).then(
-          () => false,
-          (e) => e.code === 'ENOENT',
-        );
-        if (!gone) throw new Error('Файл остался на месте');
-        transaction(db, () => {
-          const original = db.prepare('SELECT * FROM photos WHERE id=? AND digest=? AND path=? AND size=? AND modified=?')
-            .get(p.id, p.digest, p.path, p.size, p.modified);
-          if (original) {
-            archiveDecision(db, original);
-            forgetPhoto(db, original);
-          }
-        });
-        changed++;
-      } catch {
-        failed.push(p.name);
-        failedIds.push(p.id);
+        return p;
       }
+      // Bound disk reads. Shared survivors need just one full read per group.
+      for (let i = 0; i < group.length; i += 3) {
+        const results = await Promise.allSettled(group.slice(i, i + 3).map(async p => {
+          await verify(p);
+          if (p.copy_keeper == null) return { p };
+          const keeper = read.get(p.copy_keeper, access);
+          if (!keeper || keeper.decision === 'discard' || keeper.path === p.path ||
+              keeper.digest !== p.digest) throw new Error('Сохранённая копия недоступна');
+          if (!keepers.has(keeper.id)) keepers.set(keeper.id, verify(keeper));
+          return { p, keeper: await keepers.get(keeper.id) };
+        }));
+        for (const result of results) if (result.status === 'fulfilled') verified.push(result.value);
+      }
+      // Check sources and decisions again after the slow reads, immediately
+      // before handing the batch to Windows. Never re-submit a partial batch.
+      const ready = await Promise.allSettled(verified.map(async ({ p, keeper }) => {
+        if (keeper) await assertSource(keeper);
+        await assertSource(p);
+        return { p, keeper };
+      }));
+      const batch = [];
+      for (const result of ready) {
+        if (result.status !== 'fulfilled') continue;
+        const { p, keeper } = result.value;
+        if (keeper) {
+          const current = read.get(keeper.id, access);
+          if (!current || current.path !== keeper.path || current.decision === 'discard' ||
+              current.digest !== p.digest || current.modified !== keeper.modified ||
+              current.size !== keeper.size) continue;
+        }
+        try {
+          const current = check(p);
+          if (current.path === p.path && current.digest === p.digest &&
+              current.copy_keeper === p.copy_keeper) batch.push(p);
+        } catch { /* Selection changed during verification. */ }
+      }
+      if (!batch.length) continue;
+      try {
+        await remove(batch.map(p => p.path), { glob: false });
+      } catch {
+        // Windows may already have moved some items. Reconcile each path.
+      }
+      const gone = await Promise.all(batch.map(p => stat(p.path).then(
+        () => false, e => e.code === 'ENOENT',
+      )));
+      transaction(db, () => {
+        const original = db.prepare('SELECT * FROM photos WHERE id=? AND digest=? AND path=? AND size=? AND modified=?');
+        batch.forEach((p, i) => {
+          if (!gone[i]) return;
+          const row = original.get(p.id, p.digest, p.path, p.size, p.modified);
+          if (row) {
+            archiveDecision(db, row);
+            forgetPhoto(db, row);
+          }
+          moved.add(p.id);
+        });
+        if (gone.some(Boolean)) clearHistory(db, batch.filter((_, i) => gone[i]).map(p => p.id));
+      });
     }
   } finally {
-    for (const p of rows) inFlight.delete(p.id);
+    for (const id of locked) inFlight.delete(id);
   }
-  if (changed) {
-    const gone = rows.filter((row) => !failedIds.includes(row.id)).map((row) => row.id);
-    clearHistory(db, gone);
+  if (previews && moved.size) await cleanRecycled(db, previews);
+  const failed = rows.filter(p => !moved.has(p.id));
+  return { changed: moved.size, failed: failed.map(p => p.name), failedIds: failed.map(p => p.id) };
+}
+
+// Keep command lines within Windows limits and avoid holding small files
+// behind gigabytes of hash checks. The HTTP request is already capped at 32.
+function* recycleGroups(rows) {
+  let group = [], bytes = 0, chars = 0;
+  for (const p of rows) {
+    if (group.length && (bytes + p.size > 128 * 1024 * 1024 || chars + p.path.length + 3 > 30000)) {
+      yield group;
+      group = [];
+      bytes = chars = 0;
+    }
+    group.push(p);
+    bytes += p.size;
+    chars += p.path.length + 3;
   }
-  if (previews && changed) await cleanRecycled(db, previews);
-  return { changed, failed, failedIds };
+  if (group.length) yield group;
 }
