@@ -280,3 +280,18 @@ test('pause during an inline record check restores it to the queue and respects 
   assert.equal(records.next(), undefined);
   assert.equal(records.remaining, 0);
 });
+
+test('reusable guidance vetoes both a new time check and a cached transient answer', () => {
+  for (const kind of ['photo', 'video']) {
+    const row = { ...transient, kind, duration: 8 };
+    for (const text of ['Правила сборки', 'Памятка туриста', 'Руководство по эксплуатации',
+      'Пошаговый рецепт', 'Safety guidelines', 'Maintenance manual', 'Step-by-step tutorial']) {
+      for (const input of [{ label: text }, { facts: JSON.stringify({ ...observed, event: text }) },
+        { facts: JSON.stringify({ ...observed, observedLabel: text }) }]) {
+        assert.equal(needsRecordValue({ ...row, ...input }), false);
+        assert.equal(reason({ ...row, ...input }), undefined);
+      }
+    }
+    assert.equal(reason({ ...row, label: 'Сервер отправил уведомление' }), 'transient');
+  }
+});

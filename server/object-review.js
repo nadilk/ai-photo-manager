@@ -74,6 +74,10 @@ function equipmentRecord(p, facts, nowMs) {
   return shortRecord(p, facts);
 }
 
+// A set of instructions can describe a single action and still be useful
+// every time the task recurs. This veto also applies to cached observations.
+const guidance = /(?:^|[^\p{L}])(?:правил(?:а|ам|ами|ах)?|памятк\p{L}*|руководств\p{L}*|справочник\p{L}*|пособи\p{L}*|рекомендации по|пошагов\p{L}*)(?!\p{L})|\b(?:rules|guidelines?|handbooks?|tutorials?|manuals?|how[- ]to|step[- ]by[- ]step|reference guides?)\b/iu;
+
 // Date is used only at recommendation time. A recent record can be assessed
 // during import and remain outside Review until the grace period has elapsed.
 const lastingEvidence = /медицин|лаборатор|результат\p{L}* анализ|диагноз|истори\p{L}* болезни|рецепт|страхов|удостоверени|свидетельств|сертификат|выписк|лицензи|\b(?:health|clinical|laboratory|diagnosis|prescription|insurance|identity|certificate|licen[cs]e|statement)\b/iu;
@@ -114,7 +118,8 @@ function recordSubject(p, facts) {
       !shortRecord(p, facts) || protectedScene(p, facts)) return false;
   const label = [p.label, facts.observedLabel, facts.event].filter(Boolean).join(' ');
   const screen = p.category === 'screens' && facts.observedTopics?.[0] === 'screens';
-  return (screen || !screenshot.test(label)) && !valuableScreen.test(label) && !lastingEvidence.test(label) &&
+  return (screen || !screenshot.test(label)) && !valuableScreen.test(label) &&
+    !guidance.test(label) && !lastingEvidence.test(label) &&
     !creation.test(label) && !context.test(label) && !scene.test(label) &&
     !protectedRecord({ label }, facts, screen);
 }
