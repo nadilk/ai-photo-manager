@@ -42,12 +42,15 @@ test('a caption must assert the specific evidence used for the recommendation', 
     'На корпусе нет ни трещин, ни вмятин', 'Без маркировки и повреждений',
     'No barcode or dent', 'Neither a dent nor a barcode',
     'Missing serial number', 'Не обнаружено видимых повреждений',
+    'Трещин, вмятин и повреждений нет', 'No barcode, dent or serial number',
+    'Без трещин, вмятин, царапин и повреждений',
   ]) assert.equal(reason(label), undefined, label);
   for (const label of [
     'Номер модели не виден, на крышке трещина', 'Без трещин, но с вмятиной',
     'The dial is not damaged, but the handle is broken', 'Broken speaker without a barcode',
     'Маркировки и серийного номера нет, но видна вмятина', 'No barcode or dent but a broken handle',
     'На корпусе видна трещина, и маркировки нет', 'No barcode and a broken screen',
+    'На корпусе есть трещина и серийный номер не виден',
   ]) assert.equal(reason(label), 'condition', label);
   for (const label of [
     'Штрихкод на коробке без повреждений', 'No barcode, but a serial number on the side',

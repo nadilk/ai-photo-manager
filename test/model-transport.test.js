@@ -121,6 +121,59 @@ const card = {
 const verdict = { purpose: 'memory', attire: 'ordinary', setting: 'other' };
 const answer = value => Response.json({ done: true, message: { content: JSON.stringify(value) } });
 
+test('descending series reuse either side while preserving independent votes', async t => {
+  const local = ollama('http://127.0.0.1:11434');
+  const frames = [];
+  t.mock.method(globalThis, 'fetch', async (_, { body }) => {
+    const data = JSON.parse(body);
+    const [frame] = data.messages[0].images;
+    frames.push(frame);
+    const page = data.format.properties.scene.enum.includes('body');
+    return answer({ scene: page ? (frame === 'c' ? 'signed' : 'body') : 'rear' });
+  });
+  const pair = (ids, reverse = false, name = 'local', mode = 'page') =>
+    local.compareSubjects(name, [...ids], new AbortController().signal, mode, reverse);
+  assert.ok(await pair('cd'));
+  assert.ok(await pair('dc', true));
+  assert.ok(await pair('bc'));
+  assert.ok(await pair('cb', true));
+  assert.equal(await pair('ab'), false);
+  assert.deepEqual(frames.splice(0), ['c', 'd', 'd', 'c', 'b', 'b', 'a']);
+  await pair('ab');
+  await pair('bc', false, 'other');
+  await pair('cd', false, 'other', 'vehicle');
+  await pair('bc', false, 'other', 'vehicle');
+  local.endPass();
+  await pair('ab', false, 'other', 'vehicle');
+  assert.deepEqual(frames, ['a', 'b', 'b', 'c', 'c', 'd', 'b', 'a', 'b']);
+});
+
+test('timeouts, cancellation and invalid votes never publish partial series answers', async t => {
+  const local = ollama('http://127.0.0.1:11434');
+  const frames = [];
+  let controller;
+  t.mock.method(globalThis, 'fetch', async (_, { body }) => {
+    const [frame] = JSON.parse(body).messages[0].images;
+    frames.push(frame);
+    if (frame === 'timeout') throw new DOMException('deadline', 'TimeoutError');
+    if (frame === 'stop') controller.abort();
+    return answer({ scene: frame === 'bad' ? 'invalid' : 'body' });
+  });
+  for (const [frame, error] of [
+    ['timeout', ModelUnavailable],
+    ['stop', { name: 'AbortError' }],
+    ['bad', /уточнить/],
+  ]) {
+    controller = new AbortController();
+    const compare = (pair, signal) => local.compareSubjects('local', pair, signal, 'page');
+    await assert.rejects(compare(['a', frame], controller.signal), error);
+    await compare(['b', 'a'], new AbortController().signal);
+    await assert.rejects(compare(['a', 'c'], AbortSignal.abort()), { name: 'AbortError' });
+    assert.deepEqual(frames.splice(0), ['a', frame, 'b', 'a']);
+    local.endPass();
+  }
+});
+
 test('only byte-identical primary inputs share observations within a pass', async t => {
   let language = 'ru';
   const local = ollama('http://127.0.0.1:11434', () => language);

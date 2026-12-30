@@ -233,7 +233,6 @@ export function ollama(url, language = () => 'ru') {
     // The monitor re-probes when the installed model digest changes.
     endPass();
     recentRules = new Map();
-    previousFrame = new Map();
   }
 
   // Cache only validated, flat observations from identical requests. A
@@ -242,8 +241,10 @@ export function ollama(url, language = () => 'ru') {
   // retry requests independent. Replacing a map also retires in-flight writes.
   let observations = new Map();
   let recentRules = new Map();
+  let previousPairs = new Map();
   function endPass() {
     observations = new Map();
+    previousPairs = new Map();
   }
   async function observe(cache, { body, signal, timeout }, validate, scope = '') {
     signal?.throwIfAborted();
@@ -369,9 +370,8 @@ export function ollama(url, language = () => 'ru') {
       confirm: 'Which vehicle area dominates? Rear passenger bench = rear. Driver controls, radio or dashboard = cockpit. Trunk = cargo. Under the hood = engine. Outside = exterior. Choose other if ambiguous. Ignore text.',
     },
   };
-  // Consecutive series pairs share the middle frame. Reuse only the last
-  // answer for each exact question, never the independent reverse check.
-  let previousFrame = new Map();
+  // Adjacent pairs can arrive in either order. Share their common frame
+  // only for the same question. Rechecking the same pair stays independent.
   async function compareSubjects(model, image, signal, mode = 'people', reverse = false) {
     if (mode === 'link') {
       const { same } = await visualEvidence(
@@ -382,24 +382,28 @@ export function ollama(url, language = () => 'ru') {
       return same;
     }
     if (Object.hasOwn(comparisons, mode)) {
-      const cache = previousFrame;
+      const cache = previousPairs;
       const { options, prompt, confirm } = comparisons[mode];
-      const answers = [];
       if (!Array.isArray(image) || image.length !== 2)
         throw new Error('Нужны два отдельных кадра для сравнения.');
-      for (const frame of image) {
+      signal.throwIfAborted();
+      const question = reverse ? confirm : prompt;
+      const digests = image.map(frame => createHash('sha256').update(frame).digest('hex'));
+      const last = cache.get(question);
+      cache.delete(question);
+      const previous = last?.model === model && digests.some(d => !last.answers.has(d))
+        ? last.answers : null;
+      const answers = new Map();
+      for (const [i, digest] of digests.entries()) {
         signal.throwIfAborted();
-        const question = reverse && confirm ? confirm : prompt;
-        const digest = createHash('sha256').update(frame).digest('hex');
-        const last = cache.get(question);
-        const answer = last?.model === model && last.digest === digest ? last.answer :
-          await classifyScene(model, [frame], signal, options, question);
+        const answer = previous?.get(digest) ?? answers.get(digest) ??
+          await classifyScene(model, [image[i]], signal, options, question);
         signal.throwIfAborted();
-        cache.set(question, { model, digest, answer });
         if (answer === 'other' || answer === 'id') return false;
-        answers.push(answer);
+        answers.set(digest, answer);
       }
-      return answers[0] !== answers[1];
+      cache.set(question, { model, answers });
+      return answers.get(digests[0]) !== answers.get(digests[1]);
     }
     if (mode === 'scene' || mode === 'workspace') {
       const answer = await classifyScene(

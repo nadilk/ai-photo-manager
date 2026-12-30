@@ -23,19 +23,30 @@ const absentBefore = new RegExp(
   ')\\s+(?:(?:' + qualifier.source + ')\\s+){0,2})$', 'iu');
 const absentAfter = new RegExp('^\\p{L}*\\s+(?:is |are )?(?:' + absence.source + ')(?!\\p{L})', 'iu');
 const linked = /^\p{L}*(?:\s+(?:и|или|and)|,?\s+(?:ни|or|nor)(?:\s+(?:a|an|any))?)\s+$/iu;
+const comma = /^\p{L}*,\s*$/u;
+const asserted = /(?:^|[^\p{L}])(?:есть|видн[аоы]?|заметн[аоы]?|имеется|имеются|has|shows|with)\s+(?:(?:a|an)\s+)?$/iu;
 
 function evidence(label) {
   const found = new Set();
   const matches = [...label.matchAll(cue)];
+  const endOf = match => match.index + match[0].length;
+  // A bare comma may start another clause. Include comma-separated
+  // items only when a conjunction closes the list.
+  const joinsNext = [];
+  for (let j = matches.length - 2; j >= 0; j--) {
+    const gap = label.slice(endOf(matches[j]), matches[j + 1].index);
+    joinsNext[j] = linked.test(gap) || (comma.test(gap) && joinsNext[j + 1]);
+  }
   for (let i = 0; i < matches.length;) {
-    const start = i;
-    let end;
-    do {
-      const match = matches[i++];
-      end = match.index + match[0].length;
-    } while (i < matches.length && linked.test(label.slice(end, matches[i].index)));
-    if (absentBefore.test(label.slice(0, matches[start].index)) || absentAfter.test(label.slice(end))) continue;
-    for (let j = start; j < i; j++) {
+    const start = i++;
+    while (joinsNext[i - 1]) i++;
+    const end = endOf(matches[i - 1]);
+    const before = label.slice(0, matches[start].index);
+    if (absentBefore.test(before)) continue;
+    // An explicit predicate ("there is a dent") survives a negative
+    // predicate attached to the last item of the same list.
+    const until = !absentAfter.test(label.slice(end)) ? i : asserted.test(before) ? i - 1 : start;
+    for (let j = start; j < until; j++) {
       const { marking, condition } = matches[j].groups;
       found.add(marking ? 'marking' : condition ? 'condition' : 'task');
     }

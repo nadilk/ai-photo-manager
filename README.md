@@ -50,7 +50,9 @@ The tray and library share the same progress snapshot. The video percentage refe
 
 **Updating suggestions** uses saved results without sending files back to the model. The progress menu shows when suggestions were last updated successfully. Main analysis can finish even if you stopped a personal rule recheck for older files.
 
-New clips share one set of sampled frames across checks. Existing 2.7.0 results remain valid. The worker skips protected clips, reuses compatible observations for identical copies and can prepare one more clip in memory during inference. Only suspected playback or accidental recordings need confirmation. Incomplete coverage cannot confirm either.
+While the model analyzes one file, the app can prepare the next photo or video in memory if the computer has enough resources. It checks the queue again before using that preview. Pausing analysis clears the prefetched data. Identical requests can reuse a validated answer during the same pass.
+
+New clips share one set of sampled frames across checks. Existing 2.7.0 results remain valid. The worker skips protected clips. Only suspected playback or accidental recordings need confirmation. Incomplete coverage cannot confirm either.
 
 The Windows installer includes a helper that reports individual Recycle Bin receipts. For an unconfirmed move, check the source folder and Recycle Bin before trying again. Scanning verifies content after a timestamp change and preserves decisions and albums on unambiguous renames within a source.
 

@@ -1,7 +1,7 @@
 import { availableParallelism, freemem } from 'node:os';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { rename, rm, writeFile } from 'node:fs/promises';
+import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -53,8 +53,8 @@ export function geoFields(gps, locate) {
   return { lat, lon, country, city, geo_state: lat === null || lon === null || locate ? 2 : 1 };
 }
 
-export async function readGps(photo) {
-  return photo.kind === 'photo' ? exifr.gps(photo.path).catch(() => null) : null;
+export async function readGps(photo, input = photo.path) {
+  return photo.kind === 'photo' ? exifr.gps(input).catch(() => null) : null;
 }
 
 // A small gradient fingerprint compares framing despite JPEG re-encoding.
@@ -158,6 +158,15 @@ async function writePreview(file, bytes) {
   }
 }
 
+// Four photos can be prepared concurrently. Share a single source snapshot
+// across decoders, EXIF and hashing for common stills, bounded to 12 MiB each.
+async function photoInput(photo) {
+  if (photo.size > 12 * 1024 ** 2 || !/\.(?:jpe?g|png|webp)$/i.test(photo.path)) return photo.path;
+  const bytes = await readFile(photo.path);
+  if (bytes.length !== photo.size) throw new Error('Файл изменился. Ожидается повторное сканирование.');
+  return bytes;
+}
+
 async function renderPreview(photo, ffmpeg, infoVideo) {
   const video = !!infoVideo;
   const input = video
@@ -167,7 +176,7 @@ async function renderPreview(photo, ffmpeg, infoVideo) {
         sampleTimes(infoVideo.duration)[0],
         infoVideo.color,
       )) ?? (await videoFrame(ffmpeg, photo.path, 0, infoVideo.color)))
-    : photo.path;
+    : await photoInput(photo);
   if (!input) throw new Error('В видео не найден кадр.');
   const decode = (failOn) =>
     sharp(input, { failOn })
@@ -218,12 +227,13 @@ export async function prepareMedia(photo, { previews, ffmpeg, locate }) {
       : exifr
           .parse(input, { pick: ['DateTimeOriginal', 'CreateDate', 'OffsetTimeOriginal'] })
           .catch(() => null),
-    readGps(photo),
+    readGps(photo, input),
     sharp(input, { failOn: truncated ? 'none' : 'error' }).metadata(),
-    sha256(photo.path),
+    !video && Buffer.isBuffer(input) ? createHash('sha256').update(input).digest('hex') : sha256(photo.path),
     fingerprint(thumb),
     detailDensity(thumb),
   ]);
+  await assertSource(photo);
   await storePreview(photo, previews, result);
   return {
     ...captureTime(exif, photo.modified, photo.name),

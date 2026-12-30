@@ -32,8 +32,10 @@ export function eligibleVideo(label, category, facts) {
   return Number(!topics.some((t) => ['documents', 'concerts', 'celebrations'].includes(t)));
 }
 
-export const eligible = `(coalesce(p.manual_private,p.private,-1)=0 AND NOT p.truncated
-  AND p.manual_category IS NULL AND eligible_video(p.label,p.category,p.facts))`;
+const eligibleSource = `coalesce(p.manual_private,p.private,-1)=0 AND NOT p.truncated
+  AND p.manual_category IS NULL`;
+const eligibleContent = 'eligible_video(p.label,p.category,p.facts)';
+export const eligible = `(${eligibleSource} AND ${eligibleContent})`;
 
 export function originOutcome(result, duration) {
   if (!result) return null;
@@ -77,10 +79,14 @@ export function videoReason(p) {
 // Current and previously analyzed clips use the same resumable queue. Never
 // replace existing analysis, user corrections or a newer revision of the file.
 export function videoQueue(db) {
+  // A plain AND lets SQLite parse every caption before joining video_origin.
+  // CASE defers the JS callback until we know this clip needs a check.
   const rows = `SELECT p.*,o.result AS previousOrigin,s.path AS root FROM photos p
     JOIN sources s ON s.id=p.source_id LEFT JOIN video_origin o ON o.photo=p.id
     WHERE p.kind='video' AND p.present AND p.available AND p.analysis_state='ready'
-      AND p.media_state='ready' AND ${obsolete} AND coalesce(o.retry_at,0)<=? AND ${eligible}`;
+      AND p.media_state='ready' AND CASE
+        WHEN ${eligibleSource} AND ${obsolete} AND coalesce(o.retry_at,0)<=?
+        THEN ${eligibleContent} ELSE 0 END`;
   const pending = db.prepare(rows + ' AND p.id<>? ORDER BY p.taken DESC,p.id DESC LIMIT 1');
   const current = db.prepare(rows + ' AND p.id=?');
   const exact = db.prepare(`SELECT o.result FROM photos p JOIN video_origin o ON o.photo=p.id

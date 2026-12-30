@@ -168,6 +168,28 @@ test('external cleanup rechecks the directory, the file and the catalog before p
   }
 });
 
+test('a single source read preserves orientation, EXIF, GPS and exact content digest', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'album-input-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const name = 'rotated.JPG';
+  const file = path.join(root, name);
+  await sharp({ create: { width: 96, height: 64, channels: 3, background: '#215a76' } })
+    .jpeg().withMetadata({ orientation: 6 }).withExif({
+      IFD2: { DateTimeOriginal: '2025:06:22 10:05:14', OffsetTimeOriginal: '+05:00' },
+      IFD3: { GPSLatitudeRef: 'N', GPSLatitude: '12/1 30/1 0/1',
+        GPSLongitudeRef: 'W', GPSLongitude: '23/1 15/1 0/1' },
+    }).toFile(file);
+  const { size, mtimeMs } = await stat(file);
+  const photo = { id: 1, root, name, size, modified: Math.trunc(mtimeMs), path: file, kind: 'photo' };
+  const result = await prepareMedia(photo, { previews: root });
+  assert.deepEqual([result.width, result.height], [64, 96]);
+  assert.deepEqual([result.lat, result.lon], [12.5, -23.25]);
+  assert.equal(result.taken_ms, Date.parse('2025-06-22T10:05:14+05:00'));
+  assert.equal(result.digest, await sha256(file));
+  const preview = await sharp(path.join(root, previewKey(photo) + '.jpg')).metadata();
+  assert.deepEqual([preview.width, preview.height], [64, 96]);
+});
+
 test('a freshly indexed private photo can be moved immediately and only a successful move purges its previews', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'album-fresh-'));
   const db = openDatabase(':memory:');

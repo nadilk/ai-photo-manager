@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDatabase } from '../server/db.js';
-import { inspectVideoOrigin, videoQueue, videoReason } from '../server/video-origin.js';
+import { eligibleVideo, inspectVideoOrigin, originVersion, videoQueue, videoReason } from '../server/video-origin.js';
 import { libraryStatus, listPhotos } from '../server/catalog.js';
 import { rebuildGroups } from '../server/groups.js';
 import { analysisProgress } from '../frontend/progress.js';
@@ -12,6 +12,40 @@ import { analysisProgress } from '../frontend/progress.js';
 const frames = { images: ['first','last'], times: [1,19] };
 const facts = JSON.stringify({ selection: { purpose: 'memory' }, extraTopics: [] });
 const row = { kind: 'video', duration: 20, visible: 0, topics: ['portraits'], facts, analysis_state: 'ready' };
+
+test('the video queue parses only outstanding, eligible candidates', t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  const calls = [];
+  db.function('eligible_video', { deterministic: true }, (label, category, data) => {
+    calls.push(label);
+    return eligibleVideo(label, category, data);
+  });
+  db.exec("INSERT INTO sources(path) VALUES('lib')");
+  const add = db.prepare(`INSERT INTO photos(source_id,path,name,kind,media_state,analysis_state,
+    size,modified,private,duration,category,facts,label)
+    VALUES(1,?,'x','video','ready','ready',1,1,0,20,'everyday',?,?)`);
+  for (const label of ['checked', 'newer', 'deferred', 'private', 'manual', 'truncated', 'old'])
+    add.run(label, facts, label);
+  const save = db.prepare('INSERT INTO video_origin(photo,result,retry_at) VALUES(?,?,?)');
+  save.run(1, JSON.stringify({ version: originVersion }), null);
+  save.run(2, JSON.stringify({ version: originVersion + 1 }), null);
+  save.run(3, null, Date.now() + 60000);
+  save.run(7, JSON.stringify({ version: originVersion - 1 }), null);
+  db.exec(`UPDATE photos SET manual_private=1 WHERE id=4;
+    UPDATE photos SET manual_category='animals' WHERE id=5;
+    UPDATE photos SET truncated=1 WHERE id=6`);
+  const queue = videoQueue(db);
+  assert.equal(queue.next().label, 'old');
+  assert.deepEqual(calls.splice(0), ['old']);
+  assert.equal(queue.next(7), undefined);
+  assert.equal(queue.current(1), undefined);
+  assert.equal(queue.current(3), undefined);
+  assert.deepEqual(calls, []);
+  db.exec('UPDATE video_origin SET retry_at=0 WHERE photo=3');
+  assert.equal(queue.current(3).label, 'deferred');
+  assert.deepEqual(calls, ['deferred']);
+});
 
 test('require both playback and physical display evidence over the clip', async () => {
   for (const [scene, evidence, reason] of [

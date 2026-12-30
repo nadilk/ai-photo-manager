@@ -31,6 +31,7 @@ import {
   temporaryPurpose,
 } from './selection.js';
 import { inspectVideoOrigin, videoQueue } from './video-origin.js';
+import { mediaPrefetch, pendingMedia, sameMedia } from './media-prefetch.js';
 import { reviewAssessment } from './review-policy.js';
 import { upgradeObservations } from './upgrade-observations.js';
 import { commitTopicReview, refineTopics, standingFace, videoGroup } from './topic-review.js';
@@ -388,14 +389,7 @@ async function repairGeography(locate) {
   }
 }
 
-const nextByDate = (order) =>
-  db.prepare(`
-  SELECT p.*,s.path AS root FROM photos p JOIN sources s ON s.id=p.source_id
-  WHERE media_state='ready' AND analysis_state='pending' AND available=1 AND present=1 AND kind=?
-  ORDER BY taken ${order},p.id ${order} LIMIT 1
-`);
-const newest = nextByDate('DESC'),
-  oldest = nextByDate('ASC');
+const nextPending = pendingMedia(db);
 const costs = { photo: [], video: [], origin: [], personal: [] };
 function recordTime(kind, start, count = 1) {
   const entries = costs[kind];
@@ -410,8 +404,11 @@ function recordTime(kind, start, count = 1) {
       secondsVideo: costs.video.length ? mean(costs.video) : null,
     });
 }
+// This fallback runs on every idle poll. The general media queue can
+// contain the entire catalog, even when no legacy selections remain.
 const pendingSelection = db.prepare(`
-  SELECT p.*,s.path AS root FROM photos p JOIN sources s ON s.id=p.source_id WHERE media_state='ready' AND analysis_state='ready'
+  SELECT p.*,s.path AS root FROM photos p INDEXED BY missing_selection
+  JOIN sources s ON s.id=p.source_id WHERE media_state='ready' AND analysis_state='ready'
     AND available=1 AND present=1 AND facts IS NOT NULL AND json_type(facts,'$.selection') IS NULL
   ORDER BY event_id IN (SELECT event_id FROM photos WHERE private=1 AND event_id IS NOT NULL) DESC,
     taken DESC,p.id DESC LIMIT 1
@@ -422,14 +419,17 @@ const retryPhoto = db.prepare(
   "SELECT p.*,s.path AS root FROM photos p JOIN sources s ON s.id=p.source_id WHERE analysis_state='retry' AND media_state='ready' AND present=1 AND available=1 ORDER BY p.id LIMIT 1",
 );
 function nextPhoto() {
-  const pendingPhoto = completed % 5 === 0 ? oldest : newest;
-  return (
-    retryPhoto.get() ||
-    (sinceVideo >= 7 && pendingPhoto.get('video')) ||
-    pendingPhoto.get('photo') ||
-    pendingPhoto.get('video') ||
-    pendingSelection.get()
-  );
+  return retryPhoto.get() || nextPending(completed, sinceVideo) || pendingSelection.get();
+}
+const exactAnalysis = db.prepare(`
+  SELECT label,category,analysis_model,private,score,suggested,facts
+  FROM photos WHERE digest=? AND kind=? AND analysis_state='ready' AND analysis_model=?
+  AND present=1 AND manual_private IS NULL AND manual_category IS NULL
+  AND coalesce(json_extract(facts,'$.language'),'ru')=?
+  AND json_type(facts,'$.selection') IS NOT NULL LIMIT 1
+`);
+function cachedAnalysis(row, name) {
+  return !row.facts && row.digest && exactAnalysis.get(row.digest, row.kind, name, language());
 }
 const saveAnalysis = db.prepare(`
   UPDATE photos SET analysis_state='ready', analysis_error=NULL,
@@ -465,36 +465,34 @@ const seriesChecks = seriesQueue(db, previews);
 let personalBatches = 0;
 let ruleTiming;
 let flushPersonal = true;
-// At most one speculative decode. It is never a queue reservation. Read the
-// next job from SQLite again after inference and discard stale or preempted work.
-let ahead, recent;
-const sameClip = (a, b) => a && b && a.id === b.id && a.path === b.path &&
-  a.modified === b.modified && a.size === b.size && a.duration === b.duration &&
-  a.video_color === b.video_color;
+const inputs = mediaPrefetch(async (row, signal) => row.kind === 'video'
+  ? sampleVideo(row, ffmpeg, signal)
+  : { images: await modelImages(row, previews) });
+let recent;
 function cancelFrames() {
-  ahead?.cancel.abort();
-  ahead = recent = null;
+  inputs.cancel();
+  recent = null;
 }
-function prefetch(row, name) {
-  if (!canPrefetch() || currentScan || preparing) return;
-  const next = videos.next(row.id);
-  if (!next || (row.digest && next.digest === row.digest) || videos.cached(next, name)) return;
-  const cancel = new AbortController();
-  ahead = { row: next, cancel, frames: sampleVideo(next, ffmpeg, cancel.signal).catch(() => null) };
+function prefetch(row, name, signal) {
+  if (signal.aborted || currentScan || preparing || !canPrefetch()) return;
+  try {
+    const origin = row.analysis_state === 'ready';
+    const next = origin ? videos.next(row.id)
+      : nextPending(completed + 1, row.kind === 'video' ? 0 : sinceVideo + 1, row.id);
+    if (!next || (row.digest && next.digest === row.digest)) return;
+    if (origin ? videos.cached(next, name) : next.facts || cachedAnalysis(next, name)) return;
+    inputs.start(next);
+  } catch (error) {
+    // A lookup failure for a future job must never fail the current one.
+    console.warn('Media prefetch', error.code ?? error.name);
+  }
 }
 async function videoSamples(row, signal) {
   await assertSource(row, signal);
-  if (sameClip(recent?.row, row)) return recent.frames;
-  const candidate = ahead;
-  let frames;
-  if (sameClip(candidate?.row, row)) {
-    frames = await candidate.frames;
-    if (ahead === candidate) ahead = null;
-  } else cancelFrames();
   signal.throwIfAborted();
-  frames ??= await sampleVideo(row, ffmpeg, signal);
-  await assertSource(row, signal);
-  signal.throwIfAborted();
+  if (sameMedia(recent?.row, row)) return recent.frames;
+  recent = null;
+  const frames = await inputs.read(row, signal);
   recent = { row, frames };
   return frames;
 }
@@ -553,10 +551,7 @@ async function analyze() {
       getSetting(db, 'paused', '0') !== '1' &&
       (photo = nextWork())
     ) {
-      if (!photo.clip && ahead) {
-        ahead.cancel.abort();
-        ahead = null;
-      }
+      inputs.select(photo.clip ?? photo);
       publish({ running: true, model: name, issue: null, personalizing: !!photo.batch,
         comparing: !!photo.pair, checkingVideos: !!photo.clip });
       controller = new AbortController();
@@ -637,7 +632,7 @@ async function analyze() {
         // Share decoded frames on the initial pass. A cancelled optional check
         // leaves the now-ready video eligible for the normal background queue.
         const ready = saved.changes && decoded && videos.current(photo.id);
-        if (ready && sameClip(photo, ready)) {
+        if (ready && sameMedia(photo, ready)) {
           try {
             await checkOrigin(ready, decoded, service, name, controller.signal);
           } catch (error) {
@@ -735,7 +730,7 @@ async function checkOrigin(clip, frames, service, name, signal) {
     if (!frames) {
       frames = await videoSamples(clip, signal);
       if (!videos.current(clip.id)) return;
-      prefetch(clip, name);
+      prefetch(clip, name, signal);
     }
     origin = await inspectVideoOrigin(frames, clip.duration, (topic, images) =>
       withRetry(() => service.checkTopic(name, images, signal, topic), signal));
@@ -746,18 +741,8 @@ async function checkOrigin(clip, frames, service, name, signal) {
 }
 
 async function assessPhoto(photo, name, signal, topicsOnly, onDecoded) {
-  if (!photo.facts && photo.digest) {
-    const exact = db
-      .prepare(
-        `SELECT label,category,analysis_model,private,score,suggested,facts
-      FROM photos WHERE digest=? AND kind=? AND analysis_state='ready' AND analysis_model=?
-      AND present=1 AND manual_private IS NULL AND manual_category IS NULL
-      AND coalesce(json_extract(facts,'$.language'),'ru')=?
-      AND json_type(facts,'$.selection') IS NOT NULL LIMIT 1`,
-      )
-      .get(photo.digest, photo.kind, name, language());
-    if (exact) return exact;
-  }
+  const exact = cachedAnalysis(photo, name);
+  if (exact) return exact;
   // On replay, a failed optional check must not invalidate a ready clip.
   // All checks share the same decoded samples during a normal analysis.
   let frames, images, decoding;
@@ -771,10 +756,11 @@ async function assessPhoto(photo, name, signal, topicsOnly, onDecoded) {
       frames = await videoSamples(photo, signal);
       onDecoded(frames);
     }
-    images = frames?.images ?? (await modelImages(photo, previews));
+    images = frames?.images ?? (await inputs.read(photo, signal)).images;
     return images;
   }
   if (!photo.facts || (!topicsOnly && photo.kind === 'video')) await loadImages();
+  if (!photo.facts && photo.analysis_state === 'pending') prefetch(photo, name, signal);
   const resampling = frames && JSON.parse(photo.facts)?.pendingVideo;
   if (resampling && frames.times.at(-1) < photo.duration * 0.85)
     throw new Error('Конец ролика недоступен, сохранена исходная оценка.');
