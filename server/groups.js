@@ -223,7 +223,7 @@ export function rebuildGroups(db) {
     .prepare(
       `
     SELECT p.id, p.kind, p.source_id, p.duration, p.digest, p.signature, p.width, p.height, p.taken, p.taken_ms, p.truncated,
-      o.result AS origin, p.utility_reason, CASE WHEN coalesce(p.manual_category,p.category) IN ('tech','everyday','screens') THEN
+      o.result AS origin, p.utility_reason, CASE WHEN coalesce(p.manual_category,p.category) IN ('tech','everyday','screens','documents') THEN
         EXISTS (SELECT 1 FROM faces f WHERE f.photo=p.id) END AS hasFace,
       p.lat, p.lon, p.city, p.country, p.series_id, p.event_id, p.series_excluded,
       p.facts,p.label,p.category,p.manual_category,p.topics AS oldTopics,

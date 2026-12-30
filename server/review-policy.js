@@ -13,6 +13,14 @@ export function reviewAssessment(photo, result) {
   const original = selection?.original;
   if (!Number.isFinite(original?.score) || facts.issues?.includes('truncated')) return result;
   const row = { ...photo, ...result };
+  // A practical close-up can still be a personal record. Remove only the
+  // purpose penalty. Preserve independent quality failures and incomplete clips.
+  if (selection.purpose === 'inspection' && original.suggested != null &&
+      (row.kind !== 'video' || !facts.issues?.length) && isMeasurement(row, facts)) {
+    selection.observedPurpose ??= selection.purpose;
+    selection.purpose = 'record';
+    return { ...result, score: original.score, suggested: original.suggested, facts: JSON.stringify(facts) };
+  }
   if (row.kind === 'video') {
     // A low rating on a partial sample cannot condemn the whole clip.
     if (selection.purpose === 'memory' && original.suggested === 0 &&
@@ -25,13 +33,6 @@ export function reviewAssessment(photo, result) {
   if (row.kind !== 'photo') return result;
   const { portrait, issues } = facts;
   let revised = result;
-  // A measurement is a record. Its retention period belongs to the
-  // grouping policy, even when the model called it an inspection.
-  if (selection.purpose === 'inspection' && original.suggested != null && isMeasurement(row, facts)) {
-    selection.observedPurpose ??= selection.purpose;
-    selection.purpose = 'record';
-    return { ...result, score: original.score, suggested: original.suggested, facts: JSON.stringify(facts) };
-  }
   if (selection.purpose === 'inspection' && original.suggested != null &&
       conflictsWithInspection(row, facts) && !temporaryFood(row, facts)) {
     selection.observedPurpose ??= selection.purpose;

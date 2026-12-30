@@ -22,6 +22,10 @@ The tray icon opens the library. Right-click it to pause analysis, disable start
 
 Photos of damage or equipment labels can appear in **Review** based on evidence in the photo itself. Similar views help identify a series. Repetition alone does not lower the rating. Choose **Keep** or add a favorite to dismiss the recommendation.
 
+The app distinguishes personal results from temporary readings in photos and short videos. For example, it can retain a blood pressure reading and suggest a utility meter reading for review after 90 days from capture. Video recommendations based on a reading require samples spanning the clip and a duration of at most 30 seconds. Technical defects and personal rules still apply separately.
+
+The model may classify an equipment label as a document. For these records the app checks the capture date and looks for an identifier on a tag physically attached to the equipment. A number alone is insufficient. Recognized warranties, manuals and receipts are protected from this suggestion.
+
 The four scores describe sharpness, lighting, composition and timing. The album score can be lower for documents, screenshots, temporary shots or clear defects. A low priority does not by itself mean you should delete a photo. Check the image and the explanation in the detail view.
 
 In **AI settings → My selection rules**, describe what to keep and what to review. **Check photos and video frames directly** uses the image and sampled video frames. Turn it off for faster caption matching. Existing rules keep their previous mode on upgrade.

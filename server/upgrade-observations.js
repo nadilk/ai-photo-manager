@@ -46,14 +46,14 @@ function replayPortrait(row, facts, selection) {
 export function upgradeObservations(db) {
   const key = 'catalogRules';
   const version = getSetting(db, key);
-  if (Number(version) >= 41) return;
+  if (Number(version) >= 42) return;
   if (!version || Number(version) < 2) upgradeSelection(db, version);
   transaction(db, () => {
     if (Number(version) < 35) upgradeCatalog(db, Number(version));
     if (Number(version) < 37) restorePrivateScores(db);
     if (Number(version) < 38) queueDetails(db);
     replayReview(db);
-    setSetting(db, key, '41');
+    setSetting(db, key, '42');
   });
 }
 

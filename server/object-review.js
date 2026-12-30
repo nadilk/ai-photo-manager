@@ -1,9 +1,10 @@
 import { instrument } from './instruments.js';
-import { isMeasurement, readoutReason } from './readout-review.js';
+import { pastGracePeriod, protectedRecord, readoutReason, shortRecord } from './readout-review.js';
 
 // A readable equipment label can be both useful information and a temporary
 // record. Keep ordinary paperwork and screenshots out of this comparison.
-const marking = /серийн\p{L}* номер|заводск\p{L}* номер|номер модел|шильд|маркировк|штрих[ -]?код|\b(?:serial (?:number|no)|model number|nameplate|barcode|product label|specification plate)\b/giu;
+const identifier = /серийн\p{L}* номер|заводск\p{L}* номер|номер модел|штрих[ -]?код|\b(?:serial (?:number|no)|model number|barcode)\b/iu;
+const marking = /шильд|маркировк|\b(?:nameplate|product label|specification plate)\b/iu;
 const condition = /трещин|вмятин|поломк|неисправност|поврежд[её]н|сломан|разобран|следы износа|\b(?:cracked|dent(?:ed)?|broken|damaged|disassembled|wear and tear)\b/giu;
 const scene = /человек|мужчин|женщин|девушк|реб[её]н|мальчи|девоч|семь[яеи]|подар|коллекци|музе[йяе]|выставк|экспонат|праздни|выступлен|\b(?:person|people|man|woman|child|boy|girl|family|gift|collection|museum|exhibit|exhibition|celebration|performance)\b/iu;
 const protectedTopics = new Set(['portraits', 'together', 'animals', 'celebrations', 'concerts', 'travel', 'outdoors', 'food']);
@@ -11,7 +12,8 @@ const context = /пейзаж|закат|на фоне гор|в движени�
 
 const task = /замер|измерени|ремонт|царапин|дефект|упаковк|ценник|этикетк|индикатор|неполадк|ошибк|предупреждени|диагностик|\b(?:measurements?|repair|scratches?|defect|packaging|price tag|label|indicator|warning|error|diagnostic)\b/giu;
 const cue = new RegExp(
-  '(?<marking>' + marking.source + ')|(?<condition>' + condition.source + ')|(?<task>' + task.source + ')',
+  '(?<identifier>' + identifier.source + ')|(?<marking>' + marking.source +
+  ')|(?<condition>' + condition.source + ')|(?<task>' + task.source + ')',
   'giu',
 );
 // An absence can qualify the whole list ("no barcode or dent", "трещин
@@ -47,11 +49,26 @@ function evidence(label) {
     // predicate attached to the last item of the same list.
     const until = !absentAfter.test(label.slice(end)) ? i : asserted.test(before) ? i - 1 : start;
     for (let j = start; j < until; j++) {
-      const { marking, condition } = matches[j].groups;
-      found.add(marking ? 'marking' : condition ? 'condition' : 'task');
+      const { identifier, marking, condition } = matches[j].groups;
+      if (identifier) found.add('identifier');
+      found.add(identifier || marking ? 'marking' : condition ? 'condition' : 'task');
     }
   }
   return found;
+}
+
+// A record deserves a stronger standard than an incidental marking. Require
+// a physical tag, an asserted identifier and a matching equipment topic.
+const physicalTag = /наклейк|этикетк|шильд|табличк|\b(?:sticker|label|nameplate|plate|tag)\b/iu;
+const attached = /на (?:\p{L}+ ){0,2}(?:корпусе|устройстве|приборе|оборудовании|панели|крышке)|\bon (?:the |an? )?(?:\w+ ){0,2}(?:device|equipment|housing|casing|panel|appliance|machine)\b/iu;
+
+function equipmentRecord(p, facts, nowMs) {
+  if (p.manual_category || !pastGracePeriod(p, nowMs) || facts.event || facts.pose !== 'not_posed' ||
+      !facts.observedTopics?.includes('tech') || facts.observedTopics.includes('screens') ||
+      facts.topicChecks?.productDetail === 'memory' || !physicalTag.test(p.label) ||
+      !attached.test(p.label) || !evidence(p.label).has('identifier') || protectedRecord(p, facts))
+    return false;
+  return shortRecord(p, facts);
 }
 
 // Similarity is useful for grouping, but cannot establish why another shot
@@ -63,7 +80,7 @@ export function objectReview(photos, nowMs = Date.now()) {
         p.hasFace || !p.label || !p.facts || p.suggested ||
         (p.kind === 'video' && !(p.duration > 0 && p.duration <= 30))) continue;
     const topic = p.manual_category ?? p.category;
-    if (!['tech', 'everyday', 'screens'].includes(topic)) continue;
+    if (!['tech', 'everyday', 'screens', 'documents'].includes(topic)) continue;
     const facts = JSON.parse(p.facts);
     if (context.test(p.label) || creation.test(p.label)) continue;
     const measurement = readoutReason(p, facts, nowMs);
@@ -79,12 +96,17 @@ export function objectReview(photos, nowMs = Date.now()) {
       reasons.set(p.id, measurement);
       continue;
     }
-    if (topic === 'screens' || facts.selection?.purpose !== 'memory' ||
+    if (topic === 'screens') continue;
+    if (facts.selection?.purpose === 'record' && equipmentRecord(p, facts, nowMs)) {
+      reasons.set(p.id, 'marking');
+      continue;
+    }
+    if (topic === 'documents' || facts.selection?.purpose !== 'memory' ||
         (facts.pose && facts.pose !== 'not_posed')) continue;
     // A secondary identifier must not bypass readout retention or a visual
     // check that found no dominant label. An independent defect still counts.
     const cues = evidence(p.label);
-    if (facts.topicChecks?.productDetail !== 'memory' && cues.has('marking') && !isMeasurement(p, facts))
+    if (facts.topicChecks?.productDetail !== 'memory' && cues.has('marking') && !protectedRecord(p, facts))
       reasons.set(p.id, 'marking');
     else if (cues.has('condition')) reasons.set(p.id, 'condition');
   }

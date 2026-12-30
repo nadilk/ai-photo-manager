@@ -1,6 +1,7 @@
 import { dashboard, hasReadout, instrument, pressureSensor } from './instruments.js';
+import { coversClip } from './video-quality.js';
 
-// A grace period for ordinary readings, not an expiry date for the file.
+// Grace period for ordinary readings and corroborated equipment records.
 // Use the same clock for all rows in a grouping pass. A filesystem timestamp
 // is not a capture date, and an unset camera clock is not evidence of age.
 export const readoutGraceDays = 90;
@@ -30,6 +31,18 @@ const personalMetrics = [
 ];
 const specification = /диапазон|максимальн|нагрузк|предел измерени|скидк|уценк|\b(?:range|maximum|capacity|rated|discount)\b/u;
 const displayedNumber = /(?:показывает|отображает|показани[ея]|\b(?:reading|shows|displays))\s*[:=]?\s*\d/u;
+// An abbreviated caption can name the result without transcribing the digits.
+// Require an affirmative display statement and a measured quantity. A device
+// name, an advertised feature or a unit on the casing is not a result.
+const displayedMetric = /(?:показыва[ею]т|отобража[ею]т|на (?:дисплее|экране|табло))\s+(?:текущ\p{L}* )?(?:уровень (?:глюкозы|сахара|кислорода)|результат измерения|показания|сатураци|артериальное давление|температуру тела|вес тела|пульс в покое|индекс массы тела)|\b(?:shows?|displays?|showing|displaying) (?:the |a )?(?:current )?(?:results?|readings?|blood pressure|blood sugar|glucose level|oxygen saturation|body temperature|body weight|resting heart rate|bmi)\b/u;
+const unreliable = /не (?:показыва|отобража)|разбит|поврежд|трещин|неисправ|не (?:вид|различ)|\b(?:no|not|failed|cracked|damaged|unavailable|missing)\b/u;
+
+function personalValue(label) {
+  if (specification.test(label) || unreliable.test(label) || identification.test(label)) return false;
+  return personalMetrics.some(([metric, value]) => metric.test(label) &&
+    (value.test(label) || displayedNumber.test(label) || displayedMetric.test(label)));
+}
+
 // A close-up can be taken at a gym or after a workout. Protect views of
 // the surroundings and people actually doing the activity.
 const surroundings =
@@ -59,8 +72,7 @@ function measuredValue(label, checks) {
   // need not reproduce them. Respect an explicit negative on the same frame.
   if (checks.workout === 'other' || checks.scale === 'other') return false;
   if (checks.workout === 'readout' || checks.scale === 'readout') return true;
-  if (!specification.test(label) && personalMetrics.some(([metric, value]) =>
-    metric.test(label) && (value.test(label) || displayedNumber.test(label)))) return true;
+  if (personalValue(label)) return true;
   if (meter.test(label))
     return consumption.test(label) || (utility.test(label) && (reading.test(label) || displayedConsumption.test(label)));
   if (pressure.test(label) || (pressureSensor.test(label) && /давления|pressure/u.test(label)))
@@ -76,12 +88,15 @@ function measuredValue(label, checks) {
     /\d\s*(?:км|к?калори\p{L}*|ккал|мин\/км|уд\/мин|km|miles?|kcal|bpm)(?!\p{L})/u.test(label));
 }
 
-// Called after objectReview's visibility, readiness, face and scene checks.
+export function pastGracePeriod(p, nowMs) {
+  return Number.isSafeInteger(p.taken_ms) && p.taken_ms >= earliestCapture &&
+    Number.isSafeInteger(nowMs) && nowMs - p.taken_ms >= readoutGraceDays * 86400000;
+}
+
 // Store evidence independently of personal rules, favourites and decisions.
 // The catalog applies those overrides immediately, including on undo.
 export function readoutReason(p, facts, nowMs) {
-  if (!Number.isSafeInteger(p.taken_ms) || p.taken_ms < earliestCapture ||
-      !Number.isSafeInteger(nowMs) || nowMs - p.taken_ms < readoutGraceDays * 86400000 ||
+  if (!pastGracePeriod(p, nowMs) ||
       !['record', 'memory'].includes(facts.selection?.purpose)) return null;
   if (p.manual_category || !['screens', 'tech', 'everyday'].includes(p.category) ||
       (facts.pose && facts.pose !== 'not_posed') || p.topics?.includes('documents') ||
@@ -90,19 +105,42 @@ export function readoutReason(p, facts, nowMs) {
   if (checks.scenery === 'landscape' || checks.park === 'park') return null;
   // Context can justify retention, but cannot supply the measurement.
   const context = normalize(p.label + ' ' + (facts.event ?? ''));
-  return notMeasurement.test(context) || paperwork.test(context) || identification.test(context) || achievementOrTrip.test(context) ||
-    health.test(context) || personalMetrics.some(([metric]) => metric.test(context)) ||
-    surroundings.test(context) || activity.test(context) ? null : 'readout';
+  return retainedContext(context) || identification.test(context) ? null : 'readout';
 }
 
 const normalize = text => text.normalize('NFKC').toLowerCase().replaceAll('ё', 'е').replace(/\s+/gu, ' ');
 
+function conflictingMedium(checks) {
+  return checks?.desktop === 'desktop' || checks?.mobile === 'mobile' || checks?.article === 'article' ||
+    checks?.editor === 'editor' || checks?.textCard === 'card';
+}
+
+function retainedContext(text) {
+  return notMeasurement.test(text) || paperwork.test(text) || achievementOrTrip.test(text) ||
+    health.test(text) || personalMetrics.some(([metric]) => metric.test(text)) ||
+    surroundings.test(text) || activity.test(text);
+}
+
+// A serial number can appear next to a result, on a bill or in a manual.
+// None of those are standalone equipment labels.
+export function protectedRecord(p, facts) {
+  const label = normalize(p.label);
+  return conflictingMedium(facts.topicChecks) || retainedContext(label) ||
+    measuredValue(label, facts.topicChecks ?? {});
+}
+
+// Restrict practical video recommendations to short, well-sampled clips.
+// A display seen during a longer event may be incidental.
+export function shortRecord(p, facts) {
+  return p.kind === 'photo' || (p.kind === 'video' && p.duration <= 30 &&
+    coversClip(p.duration, facts.sampleTimes, facts.sampleTimes, 2));
+}
+
 // A verified measurement may be a record even when it should never expire.
 export function isMeasurement(p, facts) {
-  if (p.kind !== 'photo' || !p.label) return false;
+  if (!p.label || !shortRecord(p, facts) || conflictingMedium(facts.topicChecks)) return false;
   const checks = facts.topicChecks ?? {};
-  if (checks.desktop === 'desktop' || checks.mobile === 'mobile' || checks.article === 'article' ||
-      checks.editor === 'editor' || checks.textCard === 'card') return false;
+  if (p.kind === 'video' && !['record', 'inspection'].includes(facts.selection?.purpose)) return false;
   const label = normalize(p.label);
   return measuredValue(label, checks) && !notMeasurement.test(label);
 }

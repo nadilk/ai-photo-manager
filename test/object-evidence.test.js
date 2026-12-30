@@ -156,7 +156,7 @@ test('replaying earlier inspections preserves decisions and privacy without sche
   const saved = edits();
   upgradeObservations(db);
   rebuildGroups(db);
-  assert.equal(getSetting(db, 'catalogRules'), '41');
+  assert.equal(getSetting(db, 'catalogRules'), '42');
   assert.deepEqual(edits(), saved);
   assert.equal(db.prepare("SELECT count(*) n FROM photos WHERE analysis_state!='ready'").get().n, 0);
   assert.equal(db.prepare('SELECT facts FROM photos WHERE manual_private=1').get().facts, result.facts);
