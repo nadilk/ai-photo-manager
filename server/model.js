@@ -230,6 +230,35 @@ export function ollama(url, language = () => 'ru') {
       error.code = 'incompatible';
       throw error;
     }
+    // The monitor re-probes when the installed model digest changes.
+    endPass();
+    recentRules = new Map();
+    previousFrame = new Map();
+  }
+
+  // Cache only validated, flat observations from identical requests. A
+  // re-export can change file metadata without changing the model input.
+  // Neither frames nor file paths are retained. Keep all confirmation and
+  // retry requests independent. Replacing a map also retires in-flight writes.
+  let observations = new Map();
+  let recentRules = new Map();
+  function endPass() {
+    observations = new Map();
+  }
+  async function observe(cache, { body, signal, timeout }, validate, scope = '') {
+    signal?.throwIfAborted();
+    const payload = JSON.stringify(body);
+    const key = cache && scope + ':' + createHash('sha256').update(payload).digest('hex');
+    if (cache?.has(key)) return { ...cache.get(key) };
+    const result = await request('/api/chat', { body: payload, signal, timeout });
+    signal?.throwIfAborted();
+    const value = validate(result);
+    if (cache) {
+      const limit = cache === recentRules ? 512 : 256;
+      if (cache.size >= limit) cache.delete(cache.keys().next().value);
+      cache.set(key, { ...value });
+    }
+    return value;
   }
 
   async function analyze(name, images, kind, signal, retry = false) {
@@ -242,7 +271,7 @@ export function ollama(url, language = () => 'ru') {
       content +=
         ' Check the response carefully. Provide a nonempty factual Russian caption and all four integer scores from 1 to 10. If privacy is unclear choose uncertain.';
     if (english) content = content.replaceAll('Russian', 'English');
-    const result = await request('/api/chat', {
+    return observe(retry ? null : observations, {
       signal,
       timeout: 180000,
       body: {
@@ -257,16 +286,16 @@ export function ollama(url, language = () => 'ru') {
           { role: 'user', content, images },
         ],
       },
+    }, result => {
+      if (!result.done || result.done_reason === 'length' || !result.message?.content)
+        throw new Error('Модель не завершила карточку.');
+      const row = modelResult(JSON.parse(result.message.content), kind);
+      if (english) row.facts = JSON.stringify({ ...JSON.parse(row.facts), language: 'en' });
+      return row;
     });
-    if (!result.done || result.done_reason === 'length' || !result.message?.content) {
-      throw new Error('Модель не завершила карточку.');
-    }
-    const row = modelResult(JSON.parse(result.message.content), kind);
-    if (english) row.facts = JSON.stringify({ ...JSON.parse(row.facts), language: 'en' });
-    return row;
   }
   async function inspect(name, images, signal, kind = 'photo') {
-    const result = await request('/api/chat', {
+    return observe(observations, {
       signal,
       timeout: 120000,
       body: {
@@ -288,11 +317,11 @@ export function ollama(url, language = () => 'ru') {
           },
         ],
       },
+    }, result => {
+      if (!result.done || result.done_reason === 'length' || !result.message?.content)
+        throw new Error('Не удалось завершить отбор.');
+      return validateSelection(JSON.parse(result.message.content));
     });
-    if (!result.done || result.done_reason === 'length' || !result.message?.content) {
-      throw new Error('Не удалось завершить отбор.');
-    }
-    return validateSelection(JSON.parse(result.message.content));
   }
   async function classifyScene(name, images, signal, options, content, withCaption = false) {
     const properties = { scene: { type: 'string', enum: options } };
@@ -342,7 +371,7 @@ export function ollama(url, language = () => 'ru') {
   };
   // Consecutive series pairs share the middle frame. Reuse only the last
   // answer for each exact question, never the independent reverse check.
-  const previousFrame = new Map();
+  let previousFrame = new Map();
   async function compareSubjects(model, image, signal, mode = 'people', reverse = false) {
     if (mode === 'link') {
       const { same } = await visualEvidence(
@@ -353,6 +382,7 @@ export function ollama(url, language = () => 'ru') {
       return same;
     }
     if (Object.hasOwn(comparisons, mode)) {
+      const cache = previousFrame;
       const { options, prompt, confirm } = comparisons[mode];
       const answers = [];
       if (!Array.isArray(image) || image.length !== 2)
@@ -361,10 +391,11 @@ export function ollama(url, language = () => 'ru') {
         signal.throwIfAborted();
         const question = reverse && confirm ? confirm : prompt;
         const digest = createHash('sha256').update(frame).digest('hex');
-        const last = previousFrame.get(question);
+        const last = cache.get(question);
         const answer = last?.model === model && last.digest === digest ? last.answer :
           await classifyScene(model, [frame], signal, options, question);
-        previousFrame.set(question, { model, digest, answer });
+        signal.throwIfAborted();
+        cache.set(question, { model, digest, answer });
         if (answer === 'other' || answer === 'id') return false;
         answers.push(answer);
       }
@@ -851,9 +882,6 @@ utility: merchandise, packaging for shopping, labels, damage, equipment, medical
     );
   }
 
-  // Only byte-identical visual requests can share a verdict. Never cache
-  // pixels, paths, failed requests or a person's manual choice.
-  const recentRules = new Map();
   async function personalize(model, batch, signal, loadImages) {
     if (batch.visual) {
       const row = batch.rows[0];
@@ -861,17 +889,10 @@ utility: merchandise, packaging for shopping, labels, damage, equipment, medical
       const images = await loadImages(row);
       signal.throwIfAborted();
       const body = visualRequest(model, batch.prompt, images, row.kind === 'video', language() === 'en', row);
-      const payload = JSON.stringify(body);
-      const digest = createHash('sha256').update(payload).digest('hex');
-      const key = [batch.revision, batch.preview, digest].join('/');
-      if (recentRules.has(key)) return recentRules.get(key);
-      const answer = await request('/api/chat', { body: payload, signal, timeout: 180000 });
-      if (!answer.done || answer.done_reason === 'length') throw new Error('Incomplete visual rule response');
-      const value = visualResult(JSON.parse(answer.message?.content ?? '{}'), !!body.format.properties.applies);
-      signal.throwIfAborted();
-      if (recentRules.size >= 512) recentRules.delete(recentRules.keys().next().value);
-      recentRules.set(key, value);
-      return value;
+      return observe(recentRules, { body, signal, timeout: 180000 }, answer => {
+        if (!answer.done || answer.done_reason === 'length') throw new Error('Incomplete visual rule response');
+        return visualResult(JSON.parse(answer.message?.content ?? '{}'), !!body.format.properties.applies);
+      }, [batch.revision, batch.preview].join('/'));
     }
     async function verifyGauge(row) {
       signal.throwIfAborted();
@@ -985,6 +1006,7 @@ unclear: there is real ambiguity between underwear and ordinary dress or swimwea
   }
   return {
     list,
+    endPass,
     confirmVision,
     analyze,
     inspect,

@@ -16,7 +16,20 @@ const notMeasurement =
 const achievementOrTrip =
   /рекорд|достижен|лучш\p{L}* (?:результат|врем)|соревнован|марафон|медал|побед|финиш|поездк|путешеств|маршрут|за рулем|на трассе|в движении|пробег|одометр|\b(?:record|personal best|achievement|race|marathon|medal|finish|trip|journey|route|driving|mileage|odometer)\b/u;
 const health =
-  /медицин|врач|пациент|больниц|тонометр|глюкоз|глюкометр|сатурац|кров|артериальн|температур\p{L}* тела|напольн|вес\p{L}* тела|похуден|экг|\b(?:medical|patient|hospital|glucose|blood|body|bathroom|ecg|spo2)\b/u;
+  /медицин|врач|пациент|больниц|кров|артериальн|напольн|похуден|экг|\b(?:medical|patient|hospital|blood|body|bathroom|ecg)\b/u;
+// Personal results are records even if the visual classifier calls the
+// close-up an inspection. Require a metric and output, never a device alone.
+const personalMetrics = [
+  [/тонометр|артериальн\p{L}* давлен|\bblood pressure\b/u, /\d\s*(?:\/\s*\d+|мм рт|mmhg)(?!\p{L})/u],
+  [/глюкометр|глюкоз|сахар\p{L}* в крови|\b(?:glucometer|glucose|blood sugar)\b/u, /\d\s*(?:ммоль\/л|mmol\/l|mg\/dl|мг\/дл)(?!\p{L})/u],
+  [/пульсоксиметр|сатурац|\b(?:pulse oximeter|oxygen saturation|spo2)\b/u, /\d\s*%/u],
+  [/пульс в покое|\bresting heart rate\b/u, /\d\s*(?:уд\/мин|bpm)(?!\p{L})/u],
+  [/температур\p{L}* тела|медицинск\p{L}* термометр|\b(?:body temperature|(?:body|medical) thermometer)\b/u, /\d\s*°\s*[сcf](?!\p{L})/u],
+  [/вес\p{L}* тела|напольн\p{L}* вес|\b(?:body weight|bathroom scales?)\b/u, /\d\s*(?:кг|kg|lbs?)(?!\p{L})/u],
+  [/индекс масс\p{L}* тела|(?:^|\s)имт(?!\p{L})|\b(?:body mass index|bmi)\b/u, /(?:имт|\bbmi)\s*[:=]?\s*\d/u],
+];
+const specification = /диапазон|максимальн|нагрузк|предел измерени|скидк|уценк|\b(?:range|maximum|capacity|rated|discount)\b/u;
+const displayedNumber = /(?:показывает|отображает|показани[ея]|\b(?:reading|shows|displays))\s*[:=]?\s*\d/u;
 // A close-up can be taken at a gym or after a workout. Protect views of
 // the surroundings and people actually doing the activity.
 const surroundings =
@@ -46,6 +59,8 @@ function measuredValue(label, checks) {
   // need not reproduce them. Respect an explicit negative on the same frame.
   if (checks.workout === 'other' || checks.scale === 'other') return false;
   if (checks.workout === 'readout' || checks.scale === 'readout') return true;
+  if (!specification.test(label) && personalMetrics.some(([metric, value]) =>
+    metric.test(label) && (value.test(label) || displayedNumber.test(label)))) return true;
   if (meter.test(label))
     return consumption.test(label) || (utility.test(label) && (reading.test(label) || displayedConsumption.test(label)));
   if (pressure.test(label) || (pressureSensor.test(label) && /давления|pressure/u.test(label)))
@@ -76,7 +91,8 @@ export function readoutReason(p, facts, nowMs) {
   // Context can justify retention, but cannot supply the measurement.
   const context = normalize(p.label + ' ' + (facts.event ?? ''));
   return notMeasurement.test(context) || paperwork.test(context) || identification.test(context) || achievementOrTrip.test(context) ||
-    health.test(context) || surroundings.test(context) || activity.test(context) ? null : 'readout';
+    health.test(context) || personalMetrics.some(([metric]) => metric.test(context)) ||
+    surroundings.test(context) || activity.test(context) ? null : 'readout';
 }
 
 const normalize = text => text.normalize('NFKC').toLowerCase().replaceAll('ё', 'е').replace(/\s+/gu, ' ');

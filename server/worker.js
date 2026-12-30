@@ -701,6 +701,7 @@ async function analyze() {
     } else publish({ issue: error.message });
   } finally {
     cancelFrames();
+    service.endPass();
     analyzing = false;
     controller = null;
     if (grouping && !preparing) queueGroups(true);

@@ -112,3 +112,100 @@ test('a partial response cannot finish the required caption', async t => {
   t.mock.method(globalThis, 'fetch', async () => Response.json({ done: false, message: { content: '{}' } }));
   await assert.rejects(api.analyze('local', ['a'], 'photo', new AbortController().signal), /не завершила/);
 });
+
+const card = {
+  caption: 'A green valley', event: '', category: 'outdoors', extraTopics: [],
+  portrait: 'not_posed', privacy: 'public', issues: [],
+  scores: { sharpness: 7, lighting: 6, composition: 7, moment: 8 },
+};
+const verdict = { purpose: 'memory', attire: 'ordinary', setting: 'other' };
+const answer = value => Response.json({ done: true, message: { content: JSON.stringify(value) } });
+
+test('only byte-identical primary inputs share observations within a pass', async t => {
+  let language = 'ru';
+  const local = ollama('http://127.0.0.1:11434', () => language);
+  const fake = t.mock.method(globalThis, 'fetch', async (_, { body }) =>
+    answer(JSON.parse(body).format.properties.scores ? card : verdict));
+  const signal = new AbortController().signal;
+  const main = (frames, model = 'local', retry = false) =>
+    local.analyze(model, frames, 'video', signal, retry);
+  const first = await main(['a','b']);
+  first.private = 1;
+  assert.equal((await main(['a','b'])).private, 0);
+  const initial = await local.inspect('local', ['a','b'], signal, 'video');
+  initial.purpose = 'fragment';
+  assert.equal((await local.inspect('local', ['a','b'], signal, 'video')).purpose, 'memory');
+  assert.equal(fake.mock.callCount(), 2);
+  await local.inspect('local', ['a','b'], signal, 'photo');
+  await main(['b','a']);
+  await main(['a','c']);
+  await main(['a','b'], 'other');
+  language = 'en';
+  assert.equal(JSON.parse((await main(['a','b'])).facts).language, 'en');
+  await main(['a','b'], 'local', true);
+  await main(['a','b'], 'local', true);
+  assert.equal(fake.mock.callCount(), 9);
+  await assert.rejects(local.inspect('local', ['a','b'], AbortSignal.abort(), 'video'), { name: 'AbortError' });
+  local.endPass();
+  await main(['a','b']);
+  assert.equal(fake.mock.callCount(), 10);
+});
+
+test('a long pass evicts old observations and retains the most recent inputs', async t => {
+  const local = ollama('http://127.0.0.1:11434');
+  const fake = t.mock.method(globalThis, 'fetch', async () => answer(verdict));
+  for (let i = 0; i <= 256; i++) await local.inspect('local', [String(i)]);
+  await local.inspect('local', ['256']);
+  assert.equal(fake.mock.callCount(), 257);
+  await local.inspect('local', ['0']);
+  assert.equal(fake.mock.callCount(), 258);
+});
+
+test('invalid and cancelled answers never enter the observation cache', async t => {
+  const local = ollama('http://127.0.0.1:11434');
+  const stop = new AbortController();
+  let n = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    if (++n === 1) return answer({ ...verdict, purpose: 'unknown' });
+    if (n === 2) stop.abort();
+    return answer(verdict);
+  });
+  await assert.rejects(local.inspect('local', ['x'], stop.signal), /Неполный/);
+  await assert.rejects(local.inspect('local', ['x'], stop.signal), { name: 'AbortError' });
+  assert.deepEqual(await local.inspect('local', ['x']), verdict);
+  assert.equal(n, 3);
+});
+
+test('a model refresh retires pending observations and the shared frame of a series', async t => {
+  const local = ollama('http://127.0.0.1:11434');
+  const signal = new AbortController().signal;
+  const wait = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  const frames = [];
+  let inspections = 0;
+  t.mock.method(globalThis, 'fetch', async (url, {body}) => {
+    if (url.pathname === '/api/show') return Response.json({ capabilities: ['vision'] });
+    const data = JSON.parse(body);
+    if (data.format.properties.purpose) {
+      if (++inspections === 1) await wait.promise;
+      return answer(verdict);
+    }
+    frames.push(data.messages.at(-1).images[0]);
+    if (frames.length === 2) {
+      second.resolve();
+      await wait.promise;
+      return answer({ scene: 'signed' });
+    }
+    return answer({ scene: 'body' });
+  });
+  const old = local.inspect('local', ['a'], signal);
+  const pair = local.compareSubjects('local', ['a','b'], signal, 'page');
+  await second.promise;
+  await local.confirmVision('local');
+  wait.resolve();
+  await Promise.all([old, pair]);
+  await local.inspect('local', ['a'], signal);
+  assert.equal(inspections, 2);
+  assert.equal(await local.compareSubjects('local', ['b','c'], signal, 'page'), false);
+  assert.deepEqual(frames, ['a','b','b','c']);
+});

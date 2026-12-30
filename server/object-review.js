@@ -1,13 +1,47 @@
 import { instrument } from './instruments.js';
-import { readoutReason } from './readout-review.js';
+import { isMeasurement, readoutReason } from './readout-review.js';
 
 // A readable equipment label can be both useful information and a temporary
 // record. Keep ordinary paperwork and screenshots out of this comparison.
-const marking = /серийн\p{L}* номер|заводск\p{L}* номер|номер модел|шильд|маркировк|штрих[ -]?код|\b(?:serial (?:number|no)|model number|nameplate|barcode|product label|specification plate)\b/iu;
-const condition = /трещин|вмятин|поломк|неисправност|поврежд[её]н|сломан|разобран|следы износа|\b(?:cracked|dent(?:ed)?|broken|damaged|disassembled|wear and tear)\b/iu;
+const marking = /серийн\p{L}* номер|заводск\p{L}* номер|номер модел|шильд|маркировк|штрих[ -]?код|\b(?:serial (?:number|no)|model number|nameplate|barcode|product label|specification plate)\b/giu;
+const condition = /трещин|вмятин|поломк|неисправност|поврежд[её]н|сломан|разобран|следы износа|\b(?:cracked|dent(?:ed)?|broken|damaged|disassembled|wear and tear)\b/giu;
 const scene = /человек|мужчин|женщин|девушк|реб[её]н|мальчи|девоч|семь[яеи]|подар|коллекци|музе[йяе]|выставк|экспонат|праздни|выступлен|\b(?:person|people|man|woman|child|boy|girl|family|gift|collection|museum|exhibit|exhibition|celebration|performance)\b/iu;
 const protectedTopics = new Set(['portraits', 'together', 'animals', 'celebrations', 'concerts', 'travel', 'outdoors', 'food']);
 const context = /пейзаж|закат|на фоне гор|в движении|на трассе|едет по|за рул[её]м|интерьер комнаты|видеозвон|видеосвяз|скриншот|квитанци|договор|диплом|\b(?:landscape|sunset|driving|in motion|on the road|video call|screenshot|receipt|contract|diploma)\b/iu;
+
+const task = /замер|измерени|ремонт|царапин|дефект|упаковк|ценник|этикетк|индикатор|неполадк|ошибк|предупреждени|диагностик|\b(?:measurements?|repair|scratches?|defect|packaging|price tag|label|indicator|warning|error|diagnostic)\b/giu;
+const cue = new RegExp(
+  '(?<marking>' + marking.source + ')|(?<condition>' + condition.source + ')|(?<task>' + task.source + ')',
+  'giu',
+);
+// An absence can qualify the whole list ("no barcode or dent", "трещин
+// и вмятин нет"). A different predicate starts a new piece of evidence.
+const absence = /нет|отсутству\p{L}*|не (?:вид\p{L}*|чита\p{L}*|обнаруж\p{L}*)|missing|absent|unreadable|not (?:visible|readable|present)/u;
+const qualifier = /видим\p{L}*|заметн\p{L}*|явн\p{L}*|никак\p{L}*|a|any|visible|obvious|visibly/u;
+const absentBefore = new RegExp(
+  '(?:^|[^\\p{L}])(?:не|(?:без|не|ни|no|not|without|neither|' + absence.source +
+  ')\\s+(?:(?:' + qualifier.source + ')\\s+){0,2})$', 'iu');
+const absentAfter = new RegExp('^\\p{L}*\\s+(?:is |are )?(?:' + absence.source + ')(?!\\p{L})', 'iu');
+const linked = /^\p{L}*(?:\s+(?:и|или|and)|,?\s+(?:ни|or|nor)(?:\s+(?:a|an|any))?)\s+$/iu;
+
+function evidence(label) {
+  const found = new Set();
+  const matches = [...label.matchAll(cue)];
+  for (let i = 0; i < matches.length;) {
+    const start = i;
+    let end;
+    do {
+      const match = matches[i++];
+      end = match.index + match[0].length;
+    } while (i < matches.length && linked.test(label.slice(end, matches[i].index)));
+    if (absentBefore.test(label.slice(0, matches[start].index)) || absentAfter.test(label.slice(end))) continue;
+    for (let j = start; j < i; j++) {
+      const { marking, condition } = matches[j].groups;
+      found.add(marking ? 'marking' : condition ? 'condition' : 'task');
+    }
+  }
+  return found;
+}
 
 // Similarity is useful for grouping, but cannot establish why another shot
 // was taken. Only use signals from the file under review.
@@ -36,8 +70,12 @@ export function objectReview(photos, nowMs = Date.now()) {
     }
     if (topic === 'screens' || facts.selection?.purpose !== 'memory' ||
         (facts.pose && facts.pose !== 'not_posed')) continue;
-    if (marking.test(p.label)) reasons.set(p.id, 'marking');
-    else if (condition.test(p.label)) reasons.set(p.id, 'condition');
+    // A secondary identifier must not bypass readout retention or a visual
+    // check that found no dominant label. An independent defect still counts.
+    const cues = evidence(p.label);
+    if (facts.topicChecks?.productDetail !== 'memory' && cues.has('marking') && !isMeasurement(p, facts))
+      reasons.set(p.id, 'marking');
+    else if (cues.has('condition')) reasons.set(p.id, 'condition');
   }
   return reasons;
 }
@@ -52,13 +90,12 @@ function protectedScene(p, facts, incidental) {
 // A confidently identified activity or keepsake contradicts a generic
 // inspection. A product pictured in the scene is not itself a defect.
 const creation = /(?:^|[^а-яё])(?:картин[аыеуой]|рисунок|рисунк|холст|скульптур|открытк|поделк|букет|подарок|ручная работа|произведени[ея] искусства)|\b(?:painting|artwork|drawing|canvas|sculpture|handmade|craft|bouquet|gift)\b/iu;
-const task = /замер|измерени|ремонт|царапин|дефект|упаковк|ценник|этикетк|индикатор|неполадк|ошибк|предупреждени|диагностик|\b(?:measurements?|repair|scratches?|defect|packaging|price tag|label|indicator|warning|error|diagnostic)\b/iu;
 
 export function conflictsWithInspection(p, facts) {
   if (facts.faceCrop === 'inspection' || facts.topicChecks?.productDetail === 'detail' ||
       facts.topicChecks?.scale === 'readout') return false;
   const label = p.label ?? '';
-  if (marking.test(label) || condition.test(label) || task.test(label)) return false;
+  if (evidence(label).size) return false;
   if (['keepsake', 'activity'].includes(facts.detailCheck) ||
       facts.topicChecks?.painting === 'painting' || creation.test(label)) return true;
   // Prefer the resolved topic over speculative tags from the initial caption.
