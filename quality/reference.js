@@ -7,9 +7,12 @@ import { categories, defects } from '../shared/library.js';
 const bool = (x) => typeof x === 'boolean';
 const bound = (n) => Number.isFinite(n) && n >= 1 && n <= 10;
 const keys = (table) => (xs) =>
-  Array.isArray(xs) && xs.length > 0 && xs.every((x) => Object.hasOwn(table, x));
+  Array.isArray(xs) && xs.length > 0 && new Set(xs).size === xs.length &&
+  xs.every((x) => typeof x === 'string' && Object.hasOwn(table, x));
 const rules = {
   private: bool,
+  primary: bool,
+  system: bool,
   review: bool,
   queue: bool,
   origin: x => ['playback','accidental','other','insufficient'].includes(x),
@@ -26,7 +29,7 @@ const rules = {
 
 // These are the only guaranteed consequences of a requested action in a
 // version 1 reference. An annotation can explicitly override this inference.
-function dependencies({ expect, dependsOnPersonal }) {
+export function dependencies({ expect, dependsOnPersonal }) {
   if (dependsOnPersonal !== undefined) return dependsOnPersonal;
   const keys = [];
   if ((expect.personal === 'review' && expect.review === true) ||
@@ -38,14 +41,17 @@ function dependencies({ expect, dependsOnPersonal }) {
 export function validateReference(ref) {
   if (ref?.version !== 1 || !Array.isArray(ref.cases) || !ref.cases.length)
     throw new Error('Expected a version 1 reference set.');
-  const ids = new Set(),
+  const ids = new Map(), families = new Map(),
     digests = new Set();
-  for (const { id, digest, expect, kind, split, dependsOnPersonal } of ref.cases) {
+  for (const item of ref.cases) {
+    const { id, digest, expect, kind, split, group, dependsOnPersonal } = item;
     if (
-      !/^Q\d+$/.test(id) ||
+      typeof id !== 'string' || !/^Q\d+$/.test(id) ||
       ids.has(id) ||
-      !/^[a-f0-9]{64}$/.test(digest) ||
+      typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest) ||
       digests.has(digest) ||
+      (group !== undefined && (typeof group !== 'string' || !/^[a-z][a-z0-9_-]{0,47}$/.test(group) ||
+        (families.has(group) && families.get(group) !== split))) ||
       !['photo', 'video'].includes(kind) ||
       !['holdout', 'regression'].includes(split) ||
       !expect ||
@@ -61,17 +67,24 @@ export function validateReference(ref) {
       expect.topics?.some((t) => expect.exclude?.includes(t)) ||
       expect.issues?.some((t) => expect.noIssues?.includes(t))
     ) {
-      throw new Error('Invalid or duplicate reference ' + id);
+      throw new Error('Invalid, duplicate or split reference at position ' + (ids.size + 1));
     }
-    ids.add(id);
+    ids.set(id, item);
+    if (group) families.set(group, split);
     digests.add(digest);
   }
-  for (const {
-    id,
-    expect: { below },
-  } of ref.cases) {
-    if (below !== undefined && (!ids.has(below) || below === id))
-      throw new Error('Invalid comparison for ' + id);
+  const verified = new Set();
+  for (const item of ref.cases) {
+    const chain = new Set();
+    let current = item;
+    while (!verified.has(current.id) && current.expect.below !== undefined) {
+      const other = ids.get(current.expect.below);
+      if (!other || other.split !== item.split || chain.has(current.id))
+        throw new Error('Invalid comparison for ' + current.id);
+      chain.add(current.id);
+      current = other;
+    }
+    for (const id of chain) verified.add(id);
   }
   return ref.cases;
 }
@@ -108,7 +121,12 @@ export function predictions(db, cases, context = qualityContext(db)) {
   const utility = context.utilityScore ? 'OR (utility_reason IS NOT NULL AND for_review=1)' : '';
   const find = db.prepare(`SELECT id,kind,analysis_state,media_state,analysis_model,label IS NOT NULL AS described,
     CASE WHEN personal='review' ${utility} THEN min(score,3.5) ELSE score END AS score,
-    private,for_review AS suggested,personal,
+    private,for_review AS suggested,personal,p.suggested AS primary_vote,series_id,
+    ${context.utilityScore ? 'utility_reason' : 'NULL'} AS utility,
+    decision IS NOT NULL OR favourite OR manual_private IS NOT NULL OR manual_category IS NOT NULL
+      OR learned_review IS NOT NULL OR personal IS NOT NULL OR series_excluded
+      OR review_example IS NOT NULL AS adjusted,
+    json_extract(facts,'$.selection.purpose') AS purpose, json_extract(facts,'$.extraTopics') AS extra,
     (SELECT result FROM video_origin WHERE photo=p.id) AS origin,
     (${visibility}=0 AND ${review}) AS queued,
     topics,category,duration,json_extract(facts,'$.sampleTimes') AS times,
@@ -121,7 +139,8 @@ export function predictions(db, cases, context = qualityContext(db)) {
   for (const { id, digest, kind } of cases) {
     const row = find.get(digest, kind);
     if (!row) continue;
-    const membership = { queue: !!row.queued, anyQueued: !!row.queued || !!inQueue.get(digest, kind) };
+    const membership = { queue: !!row.queued, anyQueued: !!row.queued || !!inQueue.get(digest, kind),
+      series: row.series_id, adjusted: !!row.adjusted };
     if (row.analysis_state !== 'ready' || row.media_state !== 'ready' || row.source === 'feedback') {
       result.set(id, {
         ...membership,
@@ -130,17 +149,25 @@ export function predictions(db, cases, context = qualityContext(db)) {
       });
       continue;
     }
-    const outcome = originOutcome(row.origin, row.duration);
+    const origin = JSON.parse(row.origin);
+    const complete = origin && (origin.scene === 'playback' ? ['display', 'other'].includes(origin.evidence)
+      : origin.scene === 'accident' ? ['empty', 'other'].includes(origin.evidence)
+      : ['personal', 'record', 'uncertain', 'insufficient'].includes(origin.scene));
+    const outcome = complete ? originOutcome(row.origin, row.duration) : null;
+    const selected = ['memory', 'record', 'inspection', 'fragment', 'accidental', 'diagnostic'].includes(row.purpose);
+    const primary = selected && row.primary_vote != null ? !!row.primary_vote : null;
     result.set(id, {
       ...membership,
       originReady: outcome != null,
       origin: outcome,
       score: row.score,
       private: row.private == null ? null : !!row.private,
-      review: !!row.suggested,
+      primary,
+      system: primary == null || !context.utilityScore ? null : primary || row.utility != null,
+      review: row.suggested == null ? null : !!row.suggested,
       personal: row.personal,
       personalGap: personalGap(row, context),
-      topics: JSON.parse(row.topics) ?? (row.category ? [row.category] : null),
+      topics: JSON.parse(row.topics) ?? (row.category ? [row.category, ...(JSON.parse(row.extra) ?? [])] : null),
       issues: JSON.parse(row.issues),
       duration: row.duration,
       times: JSON.parse(row.times),
@@ -163,7 +190,7 @@ export function evaluate(cases, rows) {
     checked = [],
     failed = [];
   const skipped = {};
-  const scopes = Object.fromEntries(['technical', 'selection', 'personal', 'dependent', 'queue']
+  const scopes = Object.fromEntries(['technical', 'selection', 'personal', 'dependent', 'queue', 'primary', 'system']
     .map((key) => [key, { checked: 0, failed: 0, skipped: 0 }]));
   for (const item of cases) {
     const { id, expect: e } = item;
@@ -188,6 +215,7 @@ export function evaluate(cases, rows) {
     };
     for (const [k, scope] of [
       ['private', 'technical'], ['review', 'selection'], ['origin', 'technical'],
+      ['primary', 'primary'], ['system', 'system'],
       ['queue', 'queue'], ['personal', 'personal'],
     ]) {
       if (e[k] !== undefined)

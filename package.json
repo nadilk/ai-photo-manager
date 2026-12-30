@@ -13,6 +13,9 @@
     "dev": "vite",
     "test": "node --test test/*.test.js",
     "quality": "node quality/run.js",
+    "quality:demo": "node quality/demo-suite.js",
+    "quality:record": "node quality/synthetic-run.js",
+    "quality:compare": "node quality/benchmark.js",
     "test:ui": "npm run build && node quality/review-ui.js && node quality/journeys.js && node quality/long-review.js && node quality/multiple-tabs.js && node quality/languages.js",
     "check": "npm run build && npm test"
   },

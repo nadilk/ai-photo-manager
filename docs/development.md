@@ -41,6 +41,8 @@ The script uses the .NET Framework x64 compiler, Inno Setup and Node.js. It buil
 
 ## Release checklist
 
+For changes to selection, prompts or video sampling, run the [paired synthetic benchmark](../quality/README.md#selection-regression-checks) locally before tagging. Compare the baseline and candidate on the same unseen set. Investigate any nonzero comparison exit code and report remaining errors separately. The hosted tests use fixed observations and do not run Qwen.
+
 1. Run `npm version patch --no-git-tag-version` for a patch release. The UI, tray and installer use the version from `package.json`. Commit the updated lockfile too. Review [notices and upstream sources](../THIRD_PARTY.md).
 2. The [Windows workflow](../.github/workflows/windows.yml) checks pushes and pull requests, including clean installation, restart, model detection without Ollama, upgrade and uninstall on a disposable runner. The hosted test defers the multi-gigabyte model download. It never uses a personal catalog.
 3. Before distributing a binary, test the interactive wizard, model download and real playback on clean hardware. Check application-control compatibility. The build currently has no code signing certificate.

@@ -2,6 +2,36 @@
 
 [Русский](README.ru.md) · [UI checklist](ui-audit.md) · [Development](../docs/development.md)
 
+## Selection regression checks
+
+`npm run check` covers selection with fixed observations, grouping, manual overrides, queue visibility and the scorer in CI. For real inference use Node 24+, the project dependencies, FFmpeg in `data/tools` and an installed model on a local Ollama endpoint. From the repository root in PowerShell run
+
+```powershell
+$env:PHOTO_OLLAMA_URL = 'http://127.0.0.1:11434'
+$env:PHOTO_MODEL = 'qwen3.5:9b'
+npm run quality:demo
+npm run quality:record -- .build/quality-demo .build/demo-01
+```
+
+Generate the eight public examples once. These are known regression cases and cannot qualify a candidate by themselves.
+
+1. Before seeing predictions, put unique synthetic files directly in `.build/blind/media` without links. Use the format below in `.build/blind/reference.json`, adding `"synthetic": true` next to `version`. Include both positive and negative `holdout` examples for each of `review` and `private`, separately for photos and videos. Omit ambiguous targets. Include `"video": true` for clips.
+2. Assign related variations the same `group` matching `^[a-z][a-z0-9_-]{0,47}$`. Keep families, detected bursts and `below` pairs within one split. Retire families used for tuning into `regression` and replenish the unseen set before recording both runs.
+3. Record the baseline, make the change, then record the candidate using the same files, timestamps, labels and model. Always use fresh output directories under `.build`.
+
+```powershell
+npm run quality:record -- .build/blind .build/before
+# Change the code here
+npm run quality:record -- .build/blind .build/after
+npm run quality:compare -- .build/before .build/after
+```
+
+Recording runs the app worker on anonymized copies retaining camera timestamps in a fresh catalog with personalization disabled. It excludes the separate face and search embedding indexer. Completion means the measurement succeeded. Inspect `quality/report.html`, the JSON report, run metadata and frozen reference in each output folder.
+
+Comparison exits **1** for any new failing check even if others improved, or any private item predicted public or exposed in the candidate queue. **2** means incomparable, including changed weights, language, inputs, labels, incomplete results or insufficient class coverage. Both runs require privacy labels for every file, sufficient timeline coverage for every video and agreement between public recommendations and queue membership on these unique, untouched files. **0** means neither condition applies. Check remaining failures separately. When results fluctuate, repeat the baseline before attributing a change to the candidate.
+
+`primary` tests the initial recommendation after analysis and `system` includes utility grouping. See below for `review` and `queue`. Each binary target has separate FP, FN, precision, recall, false positive rate and F1 metrics. Undefined ratios display as dashes. Unlabelled targets do not count. Small synthetic sets cannot establish accuracy on a real library.
+
 ## Browser checks
 
 Run `npm run test:ui` before releasing gallery changes. Playwright uses an isolated Edge profile, synthetic previews and test APIs. Use `UI_BROWSER=chrome` for Chrome or `UI_CAPTURE=1` to save screenshots to `.build`.

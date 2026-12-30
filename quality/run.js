@@ -3,6 +3,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { validateReference, predictions, evaluate, compare, qualityContext } from './reference.js';
+import { metrics, mixedSeries, printMetrics } from './metrics.js';
 
 const home = process.env.LOCALAPPDATA ?? process.cwd();
 const directory = process.env.PHOTO_QUALITY_DIR ?? path.join(home, 'AI Photo Manager', 'Quality');
@@ -32,6 +33,11 @@ const videos = cases.filter(c => c.kind === 'video');
 if (videos.length) console.log('Video origin results',
   videos.filter(c => rows.get(c.id)?.originReady).length, 'of', videos.length);
 const report = evaluate(cases, rows);
+const mixed = mixedSeries(cases, rows);
+if (mixed) console.error('Series crossing splits', mixed);
+const adjusted = [...rows.values()].filter(row => row.adjusted).length;
+if (adjusted) console.warn('Cases with manual, personal or learned inputs', adjusted);
+printMetrics(metrics(cases, report));
 const models = [...new Set([...rows.values()].map((r) => r.model).filter(Boolean))].sort();
 for (const split of ['regression', 'holdout']) {
   const subset = cases.filter((c) => c.split === split);
@@ -90,7 +96,7 @@ if (existsSync(baseline)) {
   console.log(changed.length ? 'Now mismatched' : 'Regressions', changes.regressions.join(', ') || 'none');
   console.log(changed.length ? 'Now matched' : 'Fixed', changes.fixed.join(', ') || 'none');
 }
-if (process.argv.includes('--baseline') && !report.missing.length) {
+if (process.argv.includes('--baseline') && !mixed && !report.missing.length) {
   // Never write predictions into reference.json or overwrite an earlier measurement.
   writeFileSync(
     baseline,
@@ -109,5 +115,5 @@ if (process.argv.includes('--baseline') && !report.missing.length) {
   );
   console.log('Baseline saved.');
 }
-process.exitCode = report.missing.length ? 2 : report.failed.length ? 1 : 0;
+process.exitCode = mixed || report.missing.length ? 2 : report.failed.length ? 1 : 0;
 if (existsSync(path.join(directory, 'navigation.json'))) await import('./navigation.js');
