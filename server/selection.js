@@ -39,7 +39,7 @@ export function temporaryPurpose(purpose) {
   return Object.hasOwn(limits, purpose);
 }
 
-const valuableScreen =
+export const valuableScreen =
   /(?:^|[^а-яё])чат[а-яё]*|переписк|мессенджер|сообщени|редактор[а-яё]* кода|квитанци|кассовый чек|банк|плат[её]ж|договор|презентаци|урок|инструкци|\b(?:chat|messages?|code editor|receipt|bank|payment|contract|presentation|lesson|instructions)\b/iu;
 
 // Positive evidence of an activity or a keepsake. Merely mentioning a

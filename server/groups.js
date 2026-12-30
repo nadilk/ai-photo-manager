@@ -4,6 +4,7 @@ import { distance } from './geography.js';
 import { getSetting, setSetting, transaction, visibility } from './db.js';
 import { topicsFor, completeAnimalSequence } from './topics.js';
 import { learnReview } from './review-learning.js';
+import { recordValueVersion } from './record-value.js';
 import { objectReview } from './object-review.js';
 import { checkSeriesFocus } from './portrait-quality.js';
 
@@ -217,13 +218,13 @@ function eventTitle(rows, language) {
   );
 }
 
-export function rebuildGroups(db) {
+export function rebuildGroups(db, records) {
   const language = getSetting(db, 'language', 'ru');
   const photos = db
     .prepare(
       `
     SELECT p.id, p.kind, p.source_id, p.duration, p.digest, p.signature, p.width, p.height, p.taken, p.taken_ms, p.truncated,
-      o.result AS origin, p.utility_reason, CASE WHEN coalesce(p.manual_category,p.category) IN ('tech','everyday','screens','documents') THEN
+      o.result AS origin, rv.verdict AS recordValue, p.utility_reason, CASE WHEN coalesce(p.manual_category,p.category) IN ('tech','everyday','screens','documents') THEN
         EXISTS (SELECT 1 FROM faces f WHERE f.photo=p.id) END AS hasFace,
       p.lat, p.lon, p.city, p.country, p.series_id, p.event_id, p.series_excluded,
       p.facts,p.label,p.category,p.manual_category,p.topics AS oldTopics,
@@ -239,7 +240,8 @@ export function rebuildGroups(db) {
       json_extract(p.facts,'$.topicChecks.animals') AS animalCheck,
       p.analysis_state,p.learned_review,p.score,p.focus,p.favourite,p.suggested,p.personal,p.album_score,p.for_review,p.decision,p.series_pick,p.duplicate_of as old_duplicate,
       v.embedding, ${visibility} AS visible
-    FROM photos p LEFT JOIN video_origin o ON o.photo=p.id LEFT JOIN vision v ON v.photo=p.id AND ${visibility}=0
+    FROM photos p LEFT JOIN record_value rv ON rv.photo=p.id AND rv.version=${recordValueVersion}
+    LEFT JOIN video_origin o ON o.photo=p.id LEFT JOIN vision v ON v.photo=p.id AND ${visibility}=0
     WHERE p.present = 1 AND p.available = 1 AND p.media_state = 'ready'
   `,
     )
@@ -326,7 +328,7 @@ export function rebuildGroups(db) {
     );
     const updatePick = db.prepare('UPDATE photos SET series_pick=? WHERE id=?');
     const updateUtility = db.prepare(`UPDATE photos AS p SET utility_reason=? WHERE id=? AND facts IS ?
-      AND manual_category IS ? AND ${visibility}=? AND present AND available`);
+      AND manual_category IS ? AND ${visibility}=? AND taken_ms IS ? AND present AND available`);
     const updateTopics = db.prepare(
       'UPDATE photos SET topics=?,category=? WHERE id=? AND facts IS ?',
     );
@@ -339,11 +341,12 @@ export function rebuildGroups(db) {
       if (row.old_duplicate !== id) updateDuplicate.run(id, row.id, id);
       const reason = utility.get(row.id) ?? null;
       if (row.utility_reason !== reason)
-        updateUtility.run(reason, row.id, row.facts, row.manual_category, row.visible);
+        updateUtility.run(reason, row.id, row.facts, row.manual_category, row.visible, row.taken_ms);
     }
     saveReview();
     // Publish the timestamp with the decisions, never on a failed pass.
     setSetting(db, 'recommendationsAt', String(Date.now()));
   });
+  records?.plan(photos);
   return changed.length;
 }

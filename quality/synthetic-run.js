@@ -135,7 +135,7 @@ async function processMedia(db, workerData, count) {
         lastCount = status.analyzed;
         console.log('Analyzed', lastCount, '/', count);
       }
-      if (state.scanning !== false || state.preparing || state.running || state.updatingSelection) continue;
+      if (state.scanning !== false || state.preparing || state.running || state.recordPending || state.updatingSelection) continue;
       check(status.total === count, 'Incomplete media scan.');
       if (state.modelChecked && status.analyzed === count && !status.originPending &&
           !status.seriesPending && getSetting(db, 'recommendationsAt')) return;

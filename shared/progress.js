@@ -1,6 +1,7 @@
 // One snapshot drives both the browser and the tray. Counts always refer
 // to the displayed queue. A periodic directory walk isn't a new analysis.
 const labels = {
+  records: ['Проверка записей', 'Checking records'],
   selection: ['Обновляем рекомендации', 'Updating suggestions'],
   selectionFailed: ['Сбой обновления рекомендаций', 'Could not update suggestions'],
   series: ['Проверка серий', 'Checking bursts'],
@@ -40,10 +41,14 @@ export function progressSnapshot(s) {
     stage = 'series';
     total = s.seriesTotal;
     done = total - s.seriesPending;
-  } else if ((s.originPending || deferred) && (s.checkingVideos || !base)) {
+  } else if ((s.originPending || (deferred && !s.recordPending)) && (s.checkingVideos || !base)) {
     stage = s.originPending ? 'videos' : 'deferred';
     total = s.originTotal;
     done = total - (s.originPending || 0) - deferred;
+  } else if (s.recordPending && !base) {
+    stage = 'records';
+    total = Math.max(s.recordTotal || 0, s.recordPending);
+    done = total - s.recordPending;
   } else if (s.running && done < total) stage = 'analysis';
   else if (s.toPrepare) stage = 'reading';
   else if (done < total) stage = 'waiting';

@@ -1,3 +1,4 @@
+import { valuableScreen } from './selection.js';
 import { instrument } from './instruments.js';
 import { pastGracePeriod, protectedRecord, readoutReason, shortRecord } from './readout-review.js';
 
@@ -71,6 +72,30 @@ function equipmentRecord(p, facts, nowMs) {
   return shortRecord(p, facts);
 }
 
+// Date is used only at recommendation time. A recent record can be assessed
+// during import and remain outside Review until the grace period has elapsed.
+const lastingEvidence = /медицин|лаборатор|результат\p{L}* анализ|диагноз|истори\p{L}* болезни|рецепт|страхов|удостоверени|свидетельств|сертификат|выписк|лицензи|\b(?:health|clinical|laboratory|diagnosis|prescription|insurance|identity|certificate|licen[cs]e|statement)\b/iu;
+
+function recordSubject(p, facts) {
+  if (facts.selection?.purpose !== 'record' || facts.selection.observedPurpose !== 'record' ||
+      ['chat', 'code', 'page'].includes(facts.screenContent) ||
+      facts.pose !== 'not_posed' || facts.topicChecks?.productDetail === 'memory' ||
+      !shortRecord(p, facts) || protectedScene(p, facts)) return false;
+  const label = [p.label, facts.observedLabel, facts.event].filter(Boolean).join(' ');
+  return !valuableScreen.test(label) && !lastingEvidence.test(label) && !creation.test(label) && !context.test(label) && !scene.test(label) &&
+    !protectedRecord({ label }, facts);
+}
+
+export function needsRecordValue(p) {
+  if (!Number.isSafeInteger(p.taken_ms) || p.taken_ms < Date.UTC(2000, 0, 1) ||
+      !p.digest || p.analysis_state !== 'ready' || !p.label || !p.facts || p.truncated ||
+      (p.visible ?? p.manual_private ?? p.private) !== 0 || p.hasFace || p.duplicate_of ||
+      p.decision || p.favourite || p.manual_category || p.suggested ||
+      p.personal === 'keep' || p.personal === 'review' || p.learned_review != null ||
+      !['tech', 'screens', 'documents'].includes(p.category)) return false;
+  return recordSubject(p, JSON.parse(p.facts));
+}
+
 // Similarity is useful for grouping, but cannot establish why another shot
 // was taken. Only use signals from the file under review.
 export function objectReview(photos, nowMs = Date.now()) {
@@ -96,12 +121,17 @@ export function objectReview(photos, nowMs = Date.now()) {
       reasons.set(p.id, measurement);
       continue;
     }
-    if (topic === 'screens') continue;
-    if (facts.selection?.purpose === 'record' && equipmentRecord(p, facts, nowMs)) {
+    if (topic !== 'screens' && facts.selection?.purpose === 'record' && equipmentRecord(p, facts, nowMs)) {
       reasons.set(p.id, 'marking');
       continue;
     }
-    if (topic === 'documents' || facts.selection?.purpose !== 'memory' ||
+    if (p.recordValue === 'transient' && !p.manual_category &&
+        ['tech', 'screens', 'documents'].includes(topic) && pastGracePeriod(p, nowMs) &&
+        recordSubject(p, facts)) {
+      reasons.set(p.id, 'transient');
+      continue;
+    }
+    if (topic === 'screens' || topic === 'documents' || facts.selection?.purpose !== 'memory' ||
         (facts.pose && facts.pose !== 'not_posed')) continue;
     // A secondary identifier must not bypass readout retention or a visual
     // check that found no dominant label. An independent defect still counts.

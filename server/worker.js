@@ -32,6 +32,7 @@ import {
 } from './selection.js';
 import { inspectVideoOrigin, videoQueue } from './video-origin.js';
 import { mediaPrefetch, pendingMedia, sameMedia } from './media-prefetch.js';
+import { recordQueue } from './record-value.js';
 import { reviewAssessment } from './review-policy.js';
 import { upgradeObservations } from './upgrade-observations.js';
 import { commitTopicReview, refineTopics, standingFace, videoGroup } from './topic-review.js';
@@ -84,6 +85,8 @@ let status = { scanning: false, preparing: false, running: false, model: null, i
 
 function publish(update = {}) {
   status = { ...status, ...update };
+  status.recordPending = records.remaining;
+  status.recordTotal = records.total;
   parentPort.postMessage(status);
 }
 
@@ -98,7 +101,7 @@ function queueGroups(immediate = false) {
     () => {
       grouping = null;
       try {
-        rebuildGroups(db);
+        rebuildGroups(db, records);
         titlesPending = true;
         publish({ updatingSelection: false, selectionFailed: false });
       } catch (error) {
@@ -140,6 +143,7 @@ async function scan() {
   }
   cancelFrames();
   const day = Math.floor(Date.now() / 86400000);
+  if (lastGroupingDay !== day) records.resetFailures();
   const firstScan = lastGroupingDay == null;
   let dirty = lastGroupingDay !== day || status.selectionFailed;
   currentScan = true;
@@ -459,6 +463,7 @@ function watchModel() {
   });
 }
 
+const records = recordQueue(db);
 const videos = videoQueue(db);
 const personalQueue = preferenceQueue(db);
 const seriesChecks = seriesQueue(db, previews);
@@ -519,8 +524,17 @@ function nextWork() {
   const pair = seriesChecks.next();
   if (pair) return { pair };
   const clip = videos.next();
-  return clip ? { clip } : null;
+  if (clip) return { clip };
+  const record = records.next();
+  if (!record && status.recordPending) publish();
+  return record ? { record } : null;
 }
+async function checkRecord(row, decoded, service, name, signal) {
+  const changed = await records.inspect(row, () => decoded ?? inputs.read(row, signal),
+    images => service.recordValue(name, images, signal), signal);
+  if (changed) queueGroups();
+}
+
 async function analyze() {
   if (!status.modelChecked || (status.modelProblem && status.modelProblem !== 'runtime')) return;
   if (analyzing || Date.now() < waitUntil || getSetting(db, 'paused', '0') === '1') return;
@@ -551,11 +565,16 @@ async function analyze() {
       getSetting(db, 'paused', '0') !== '1' &&
       (photo = nextWork())
     ) {
-      inputs.select(photo.clip ?? photo);
+      inputs.select(photo.clip ?? photo.record ?? photo);
       publish({ running: true, model: name, issue: null, personalizing: !!photo.batch,
         comparing: !!photo.pair, checkingVideos: !!photo.clip });
       controller = new AbortController();
       try {
+        if (photo.record) {
+          await checkRecord(photo.record, null, service, name, controller.signal);
+          if (status.modelProblem) publish({ modelProblem: null });
+          continue;
+        }
         if (photo.clip) {
           const { signal } = controller;
           const clip = photo.clip;
@@ -631,7 +650,12 @@ async function analyze() {
         queueGroups();
         // Share decoded frames on the initial pass. A cancelled optional check
         // leaves the now-ready video eligible for the normal background queue.
-        const ready = saved.changes && decoded && videos.current(photo.id);
+        if (saved.changes && !result.suggested && JSON.parse(result.facts).selection?.purpose === 'record') {
+          const record = records.current(photo.id);
+          if (sameMedia(photo, record))
+            await checkRecord(record, decoded, service, name, controller.signal);
+        }
+        const ready = saved.changes && photo.kind === 'video' && decoded && videos.current(photo.id);
         if (ready && sameMedia(photo, ready)) {
           try {
             await checkOrigin(ready, decoded, service, name, controller.signal);
@@ -757,6 +781,7 @@ async function assessPhoto(photo, name, signal, topicsOnly, onDecoded) {
       onDecoded(frames);
     }
     images = frames?.images ?? (await inputs.read(photo, signal)).images;
+    if (!frames && !topicsOnly) onDecoded({ images });
     return images;
   }
   if (!photo.facts || (!topicsOnly && photo.kind === 'video')) await loadImages();

@@ -103,6 +103,10 @@ export function openDatabase(file) {
     CREATE TRIGGER IF NOT EXISTS clear_video_origin AFTER UPDATE OF size,modified,digest ON photos
       WHEN ${changed} OR OLD.digest IS NOT NEW.digest
       BEGIN DELETE FROM video_origin WHERE photo=NEW.id; END;
+    CREATE TABLE IF NOT EXISTS record_value (
+      photo INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+      version INTEGER NOT NULL, verdict TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS groups (
       kind TEXT NOT NULL, id INTEGER NOT NULL, title TEXT NOT NULL, custom_title TEXT,
       PRIMARY KEY(kind, id)
@@ -312,6 +316,15 @@ export function openDatabase(file) {
       OR coalesce(OLD.manual_private,OLD.private) IS NOT coalesce(NEW.manual_private,NEW.private)
       OR NOT NEW.present OR NOT NEW.available
     BEGIN DELETE FROM rule_preview WHERE photo=NEW.id; END;
+    CREATE TRIGGER IF NOT EXISTS clear_record_value AFTER UPDATE OF size,modified,digest,kind ON photos
+      WHEN ${changed} OR OLD.digest IS NOT NEW.digest OR OLD.kind IS NOT NEW.kind
+      BEGIN
+        DELETE FROM record_value WHERE photo=NEW.id;
+        UPDATE photos SET utility_reason=NULL WHERE id=NEW.id AND utility_reason='transient';
+      END;
+    CREATE TRIGGER IF NOT EXISTS invalidate_record_date AFTER UPDATE OF taken_ms ON photos
+    WHEN NEW.utility_reason IN ('transient','marking') AND OLD.taken_ms IS NOT NEW.taken_ms
+    BEGIN UPDATE photos SET utility_reason=NULL WHERE id=NEW.id; END;
     CREATE TRIGGER IF NOT EXISTS invalidate_readout_date AFTER UPDATE OF taken_ms ON photos
     WHEN NEW.utility_reason='readout' AND OLD.taken_ms IS NOT NEW.taken_ms
     BEGIN UPDATE photos SET utility_reason=NULL WHERE id=NEW.id; END;`);

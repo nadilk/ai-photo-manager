@@ -124,6 +124,8 @@ export default {
   "Показаны изменения в общей ленте. Ваши решения и приватность сохранятся. Файлы не удаляются.": "Only changes to the public library are shown. Your decisions and privacy settings stay in place. No files are deleted.",
   "Применить ко всей библиотеке": "Apply to entire library",
   "На снимке старые показания прибора. Проверьте, нужны ли они ещё.": "These readings are old. Check whether you still need them.",
+  "Разовая запись": "One-time information",
+  "Информация могла понадобиться для разовой задачи. С момента съёмки прошло не менее 90 дней. Проверьте, нужна ли ещё эта запись.": "This may have been for a one-time task. It was captured at least 90 days ago. Check whether you still need it.",
   "Показания прибора": "Meter readings",
   "Массовые действия, точные копии и приватные файлы исключены. Отмена решения убирает его вклад. Ваши правила и ручной выбор важнее рекомендаций. Всё обрабатывается на этом компьютере.": "Bulk actions, exact duplicates and private items are excluded. Undo removes a vote. Your rule and manual decisions take priority. Everything runs on this computer.",
   "Приложение сравнивает тему, сюжет, назначение, резкость, свет, композицию, момент и дефекты. Кадры из серий сравниваются отдельно. Каждый день съёмки даёт максимум один голос. Для изменения рекомендации нужно пять голосов и согласие от 80%.": "The app compares subject, scene, purpose, sharpness, lighting, composition, timing and defects. It compares burst shots separately. Each capture date counts as one vote. A recommendation needs at least five votes and 80% agreement to change.",
