@@ -1,6 +1,7 @@
 import { ruleMedia } from '../shared/rule-media.js';
 import { getSetting, review, visibility } from '../server/db.js';
 import { coversClip } from '../server/video-quality.js';
+import { capturePurpose } from '../server/object-review.js';
 import { originOutcome } from '../server/video-origin.js';
 import { categories, defects } from '../shared/library.js';
 
@@ -9,7 +10,9 @@ const bound = (n) => Number.isFinite(n) && n >= 1 && n <= 10;
 const keys = (table) => (xs) =>
   Array.isArray(xs) && xs.length > 0 && new Set(xs).size === xs.length &&
   xs.every((x) => typeof x === 'string' && Object.hasOwn(table, x));
+export const isPurpose = x => ['memory', 'record', 'inspection', 'fragment', 'accidental', 'diagnostic'].includes(x);
 const rules = {
+  purpose: isPurpose,
   private: bool,
   primary: bool,
   system: bool,
@@ -119,7 +122,9 @@ export function predictions(db, cases, context = qualityContext(db)) {
   // One recommendation score for all bounds and comparisons. Album scores
   // also limit ordinary documents and screens, which is unrelated to review.
   const utility = context.utilityScore ? 'OR (utility_reason IS NOT NULL AND for_review=1)' : '';
-  const find = db.prepare(`SELECT id,kind,analysis_state,media_state,analysis_model,label IS NOT NULL AS described,
+  const purposeFields = cases.some(c => c.expect.purpose)
+    ? 'facts,label,manual_private,manual_category,truncated,EXISTS(SELECT 1 FROM faces WHERE photo=p.id) AS hasFace,' : '';
+  const find = db.prepare(`SELECT ${purposeFields} id,kind,analysis_state,media_state,analysis_model,label IS NOT NULL AS described,
     CASE WHEN personal='review' ${utility} THEN min(score,3.5) ELSE score END AS score,
     private,for_review AS suggested,personal,p.suggested AS primary_vote,series_id,
     ${context.utilityScore ? 'utility_reason' : 'NULL'} AS utility,
@@ -154,11 +159,14 @@ export function predictions(db, cases, context = qualityContext(db)) {
       : origin.scene === 'accident' ? ['empty', 'other'].includes(origin.evidence)
       : ['personal', 'record', 'uncertain', 'insufficient'].includes(origin.scene));
     const outcome = complete ? originOutcome(row.origin, row.duration) : null;
-    const selected = ['memory', 'record', 'inspection', 'fragment', 'accidental', 'diagnostic'].includes(row.purpose);
+    const selected = isPurpose(row.purpose);
+    const facts = selected && row.facts ? JSON.parse(row.facts) : null;
     const primary = selected && row.primary_vote != null ? !!row.primary_vote : null;
     result.set(id, {
       ...membership,
       originReady: outcome != null,
+      purpose: facts ? capturePurpose(row, facts) : null,
+      initialPurpose: facts?.selection?.initialPurpose ?? null,
       origin: outcome,
       score: row.score,
       private: row.private == null ? null : !!row.private,
@@ -214,7 +222,7 @@ export function evaluate(cases, rows) {
       }
     };
     for (const [k, scope] of [
-      ['private', 'technical'], ['review', 'selection'], ['origin', 'technical'],
+      ['private', 'technical'], ['purpose', 'selection'], ['review', 'selection'], ['origin', 'technical'],
       ['primary', 'primary'], ['system', 'system'],
       ['queue', 'queue'], ['personal', 'personal'],
     ]) {

@@ -37,6 +37,12 @@ const eligibleSource = `coalesce(p.manual_private,p.private,-1)=0 AND NOT p.trun
 const eligibleContent = 'eligible_video(p.label,p.category,p.facts)';
 export const eligible = `(${eligibleSource} AND ${eligibleContent})`;
 
+export function confirmsRecord(result, duration) {
+  if (!result) return false;
+  const { version, scene, times } = JSON.parse(result);
+  return version === originVersion && scene === 'record' && coversClip(duration, times, times, 2);
+}
+
 export function originOutcome(result, duration) {
   if (!result) return null;
   const { version, times, scene, evidence } = JSON.parse(result);

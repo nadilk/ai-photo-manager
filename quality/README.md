@@ -72,6 +72,7 @@ Each split reports passed, mismatched and skipped checks by group. A case with a
 | `selection` | Independent expectations for `review` (catalog `for_review` before duplicate handling) and score bounds or comparisons. These values can reflect rule or learning effects. |
 | `personal` | The stored rule answer. An explicit `default` means the rule did not apply. A missing answer is skipped. |
 | `dependent` | Expected consequences of a personal rule. They are checked whenever an answer exists, including a wrong answer. |
+| `purpose` | Purpose used to assess information value after reconciling the observed subject with independent evidence. Choose `memory`, `record`, `inspection`, `fragment`, `accidental` or `diagnostic`. Omit uncertain labels. A record can be valuable and need no review. |
 | `queue` | Boolean membership of the selected file in the public review queue after visibility, decisions, favorites and duplicates. Keep this separate from blind measurements. |
 
 `min`, `max` and `below` use one recommendation score. The report caps `score` at 3.5 for a personal `review` or an active utility recommendation (`utility_reason` present and `for_review=1`). This excludes the album's 6.5 display cap for documents and screens. Older schemas without `utility_reason` only support the personal cap.

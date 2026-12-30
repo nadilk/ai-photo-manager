@@ -94,10 +94,11 @@ function makeRun(t, n, changes = {}, cases = suite, digest = '1'.repeat(64)) {
       (source_id,path,name,size,modified,kind,media_state,analysis_state,label,analysis_model,
        private,digest,suggested,duration,facts)
       VALUES(1,?,'secret-name',1,1,?,'ready','ready','secret-label','fixture',?,?,?,10,
-      '{"selection":{"purpose":"memory"},"sampleTimes":[0,9]}')`);
+      ?)`);
     for (const c of cases) {
       const vote = { ...c.expect, ...changes[c.id] };
-      insert.run(c.id, c.kind, Number(vote.private ?? false), c.digest, Number(vote.review));
+      insert.run(c.id, c.kind, Number(vote.private ?? false), c.digest, Number(vote.review),
+        JSON.stringify({ selection: { purpose: changes[c.id]?.purpose ?? 'memory' }, sampleTimes: [0, 9] }));
     }
     const run = { version: 1, model: 'fixture', digest, inputs: '4'.repeat(64), language: 'ru', cases: cases.length,
       startedAt: new Date(n).toISOString(), finishedAt: new Date(n+1).toISOString(),
@@ -187,4 +188,21 @@ test('cannot pass when the queue drops a public vote or both measurements miss v
     writeFileSync(file, JSON.stringify(snapshot));
   }
   assert.throws(() => compareRuns(base, other), /video coverage: Q3/);
+});
+
+test('purpose changes are checked even when the queue and privacy stay identical', t => {
+  const cases = suite.map(c => ({ ...c, expect: { ...c.expect, purpose: 'memory' } }));
+  assert.throws(() => validateReference({ version: 1, cases: [item(1, { purpose: 'unknown' })] }));
+  const base = makeRun(t, 1, {}, cases);
+  const changed = makeRun(t, 2, { Q0: { purpose: 'record' } }, cases);
+  const diff = compareRuns(base, changed);
+  assert.deepEqual(diff.regressions, ['Q0/purpose']);
+  assert.equal(diff.exitCode, 1);
+  const path = join(changed, 'quality', 'report.json');
+  const report = JSON.parse(readFileSync(path));
+  assert.equal(report.stages[0].purpose, 'record');
+  assert.match(readFileSync(join(changed, 'quality', 'report.html'), 'utf8'), /Назначение кадра/);
+  report.stages[0].purpose = 'memory';
+  writeFileSync(path, JSON.stringify(report));
+  assert.throws(() => compareRuns(base, changed), /inconsistent/);
 });

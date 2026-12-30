@@ -21,6 +21,22 @@ function table(rows) {
     </tbody></table></div>`;
 }
 
+function purposeTable(stages) {
+  const rows = stages.filter(row => row.expectedPurpose);
+  if (!rows.length) return '';
+  const names = { memory: 'Воспоминание', record: 'Запись', inspection: 'Осмотр',
+    accidental: 'Случайный кадр', fragment: 'Фрагмент', diagnostic: 'Диагностика' };
+  const initial = rows.filter(row => row.initialPurpose);
+  const wrong = rows.filter(row => row.expectedPurpose !== row.purpose);
+  return `<section><h2>Назначение кадра</h2><p>Совпало у ${rows.length - wrong.length} из ${rows.length} файлов.</p>
+    ${initial.length ? '<p>Первый ответ модели совпал у ' +
+      initial.filter(row => row.expectedPurpose === row.initialPurpose).length + ' из ' + initial.length +
+      ' файлов с сохранённым исходным ответом.</p>' : ''}
+    ${wrong.length ? '<div class="scroll"><table><tr><th>Пример</th><th>Ожидали</th><th>Распознано</th></tr>' +
+      wrong.map(row => `<tr><td>${escape(row.id)}</td><td>${escape(names[row.expectedPurpose])}</td>
+      <td>${escape(names[row.purpose])}</td></tr>`).join('') + '</table></div>' : ''}</section>`;
+}
+
 function stageTable(stages, failed) {
   const format = value => value == null ? '—' : value ? 'Да' : 'Нет';
   const errors = new Set(failed.map(key => key.split('/')[0]));
@@ -81,6 +97,7 @@ export function renderReport({ run, metrics, checked, failed, missing, stages })
     <div><b class="${misses ? 'warn' : ''}">${misses}</b>Пропущено</div></div>` : ''}
   <p>Файлов — ${run.cases} · проверок — ${checked.length} · расхождений — ${failed.length} · неполных примеров — ${missing.length}</p>
   ${sections}
+  ${purposeTable(stages)}
   ${stageTable(stages, failed)}
   <section><h2>Все расхождения</h2>${escape(failed.join(' · ') || 'Нет')}</section>
   <footer>TP и TN — верные положительные и отрицательные ответы. FP — ложные срабатывания,

@@ -32,6 +32,7 @@ import {
 } from './selection.js';
 import { inspectVideoOrigin, videoQueue } from './video-origin.js';
 import { mediaPrefetch, pendingMedia, sameMedia } from './media-prefetch.js';
+import { informationConflict } from './object-review.js';
 import { recordQueue } from './record-value.js';
 import { reviewAssessment } from './review-policy.js';
 import { upgradeObservations } from './upgrade-observations.js';
@@ -650,7 +651,8 @@ async function analyze() {
         queueGroups();
         // Share decoded frames on the initial pass. A cancelled optional check
         // leaves the now-ready video eligible for the normal background queue.
-        if (saved.changes && !result.suggested && JSON.parse(result.facts).selection?.purpose === 'record') {
+        if (saved.changes && !result.suggested &&
+            (result.category === 'documents' || JSON.parse(result.facts).selection?.purpose === 'record')) {
           const record = records.current(photo.id);
           if (sameMedia(photo, record))
             await checkRecord(record, decoded, service, name, controller.signal);
@@ -761,7 +763,12 @@ async function checkOrigin(clip, frames, service, name, signal) {
   }
   await assertSource(clip, signal);
   signal.throwIfAborted();
-  if (videos.commit(clip, { ...origin, model: name }) && (origin.evidence || clip.previousOrigin)) queueGroups();
+  if (!videos.commit(clip, { ...origin, model: name })) return;
+  if (origin.evidence || clip.previousOrigin) queueGroups();
+  if (origin.scene === 'record') {
+    const record = records.current(clip.id);
+    if (sameMedia(clip, record)) await checkRecord(record, frames, service, name, signal);
+  }
 }
 
 async function assessPhoto(photo, name, signal, topicsOnly, onDecoded) {
@@ -887,6 +894,7 @@ async function assessPhoto(photo, name, signal, topicsOnly, onDecoded) {
     () => modelService.inspect(name, samples, signal, photo.kind),
     signal,
   );
+  const initialPurpose = observation.purpose;
   let verification;
   const facts = JSON.parse(base.facts);
   const checkFraming = needsFramingCheck(photo.kind, base.category, facts, observation.purpose);
@@ -914,6 +922,7 @@ async function assessPhoto(photo, name, signal, topicsOnly, onDecoded) {
       observation.purpose = 'memory';
     }
   }
+  observation.initialPurpose = initialPurpose;
   const selected = applySelection({ ...base, kind: photo.kind }, observation, name, verification);
   if (photo.truncated) {
     const facts = JSON.parse(selected.facts);
@@ -921,8 +930,16 @@ async function assessPhoto(photo, name, signal, topicsOnly, onDecoded) {
     selected.suggested = 1;
     selected.facts = JSON.stringify(facts);
   }
-  if (frames)
-    selected.facts = JSON.stringify({ ...JSON.parse(selected.facts), sampleTimes: frames.times });
+  const observationFacts = JSON.parse(selected.facts);
+  if (frames) observationFacts.sampleTimes = frames.times;
+  if (!selected.suggested && !photo.decision && !photo.favourite &&
+      informationConflict({ ...photo, category: base.category, label: base.label, private: selected.private },
+        observationFacts)) {
+    observationFacts.informationCheck = await optional('information', () =>
+      modelService.confirmsInformation(name, samples, signal, photo.kind), null);
+  }
+  if (frames || observationFacts.informationCheck !== undefined)
+    selected.facts = JSON.stringify(observationFacts);
   return reviewQuality({
     label: base.label,
     category: base.category,

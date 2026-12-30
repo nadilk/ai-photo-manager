@@ -7,10 +7,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { openDatabase, setSetting } from '../server/db.js';
 import { ModelUnavailable, ollama } from '../server/model.js';
 import { recordQueue, recordValueVersion } from '../server/record-value.js';
-import { needsRecordValue, objectReview } from '../server/object-review.js';
+import { capturePurpose, needsRecordValue, objectReview } from '../server/object-review.js';
 import { rebuildGroups } from '../server/groups.js';
 import { listPhotos } from '../server/catalog.js';
-import { readoutGraceDays } from '../server/readout-review.js';
+import { originVersion } from '../server/video-origin.js';
+import { isMeasurement, readoutGraceDays } from '../server/readout-review.js';
 import { progressSnapshot } from '../shared/progress.js';
 import { reviewReason } from '../shared/library.js';
 
@@ -197,4 +198,85 @@ test('selection uses a live count only after the main queue is complete', () => 
   assert.equal(progressSnapshot({ ...stats, originDeferred: 1 }).stage, 'records');
   assert.equal(progressSnapshot({ ...stats, analyzed: 10 }).stage, 'analysis');
   assert.equal(progressSnapshot({ ...stats, recordPending: 0 }).stage, 'done');
+});
+
+test('purpose and shelf life are distinct, original observations stay available', () => {
+  const memory = { purpose: 'memory', observedPurpose: 'memory' };
+  const facts = { ...observed, informationCheck: true, selection: memory, observedTopics: ['documents'] };
+  const p = { ...base, category: 'documents', facts: JSON.stringify(facts) };
+  for (const row of [p, { ...p, kind: 'video', duration: 8 }]) {
+    assert.equal(capturePurpose(row, facts), 'record');
+    assert.equal(needsRecordValue(row), true);
+    assert.equal(reason(row), undefined);
+    assert.equal(reason({ ...row, recordValue: 'durable' }), undefined);
+    assert.equal(reason({ ...row, recordValue: 'transient' }), 'transient');
+    for (const changes of [{ hasFace: 1 }, { manual_category: 'everyday' },
+      { truncated: 1 }, { label: 'Handmade painting' }, { visible: 1 }])
+      assert.equal(capturePurpose({ ...row, ...changes }, facts), 'memory');
+    for (const changes of [{ informationCheck: false }, { informationCheck: undefined }, { pose: 'clear' }, { event: 'Graduation' },
+      { observedTopics: ['documents', 'travel'] }, { detailCheck: 'keepsake' },
+      { selection: { ...memory, initialPurpose: 'fragment' } }])
+      assert.equal(capturePurpose(row, { ...facts, ...changes }), 'memory');
+    assert.equal(needsRecordValue({ ...row, label: 'Payment receipt' }), false);
+    assert.equal(needsRecordValue({ ...row, facts: JSON.stringify({
+      ...facts, selection: { purpose: 'record', observedPurpose: 'inspection' },
+    }) }), true);
+  }
+  assert.equal(memory.purpose, 'memory');
+});
+
+test('only a current, complete independent video observation can resolve a screen conflict', () => {
+  const facts = { ...observed, informationCheck: true,
+    selection: { purpose: 'memory', observedPurpose: 'memory', initialPurpose: 'memory' } };
+  const origin = { version: originVersion, scene: 'record', times: [0, 4, 7.5] };
+  const p = { ...base, kind: 'video', duration: 8, origin: JSON.stringify(origin), facts: JSON.stringify(facts) };
+  assert.equal(capturePurpose(p, facts), 'record');
+  assert.equal(needsRecordValue(p), true);
+  assert.equal(reason({ ...p, recordValue: 'transient' }), 'transient');
+  for (const change of [{ times: [0, 1] }, { version: originVersion - 1 },
+    ...['personal', 'uncertain', 'accident', 'playback'].map(scene => ({ scene }))]) {
+    const row = { ...p, origin: JSON.stringify({ ...origin, ...change }) };
+    assert.equal(capturePurpose(row, facts), 'memory');
+    assert.equal(needsRecordValue(row), false);
+    assert.equal(reason({ ...row, recordValue: 'transient' }), undefined);
+  }
+  assert.equal(capturePurpose({ ...p, kind: 'photo' }, facts), 'memory');
+  assert.equal(capturePurpose(p, { ...facts, observedTopics: ['tech'] }), 'memory');
+  assert.equal(capturePurpose(p, { ...facts, sampleTimes: [0, 1] }), 'memory');
+});
+
+test('a digital medium alone determines neither retention nor a physical reading', () => {
+  for (const label of ['Скриншот приложения', 'Снимок экрана телефона', 'Phone app screenshot']) {
+    const p = { ...base, label };
+    assert.equal(needsRecordValue(p), true);
+    assert.equal(reason(p), undefined);
+    assert.equal(reason({ ...p, recordValue: 'uncertain' }), undefined);
+    assert.equal(reason({ ...p, recordValue: 'transient' }), 'transient');
+    for (const text of ['Payment receipt', 'Insurance certificate', 'Учебная презентация',
+      'Переписка', 'договор', 'Показания глюкометра 5 ммоль/л']) {
+      const protectedRow = { ...p, label: label + ' ' + text };
+      assert.equal(needsRecordValue(protectedRow), false);
+      assert.equal(reason({ ...protectedRow, recordValue: 'transient' }), undefined);
+    }
+    assert.equal(isMeasurement({ ...p, label: label + ' pressure gauge reading 7 bar' }, observed), false);
+    assert.equal(needsRecordValue({ ...p, category: 'tech' }), false);
+  }
+});
+
+test('pause during an inline record check restores it to the queue and respects edits on resume', async t => {
+  const { db } = fixture(t);
+  const records = recordQueue(db);
+  const p = records.current(1);
+  assert.equal(records.remaining, 0);
+  const controller = new AbortController();
+  await assert.rejects(records.inspect(p, () => ({ images: ['sample'] }), () => {
+    controller.abort();
+    return 'transient';
+  }, controller.signal), { name: 'AbortError' });
+  assert.equal(records.remaining, 1);
+  assert.equal(records.total, 1);
+  assert.equal(records.next().id, 1);
+  db.exec("UPDATE photos SET decision='keep'");
+  assert.equal(records.next(), undefined);
+  assert.equal(records.remaining, 0);
 });

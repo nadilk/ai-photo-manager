@@ -1,3 +1,4 @@
+import { confirmsRecord } from './video-origin.js';
 import { valuableScreen } from './selection.js';
 import { instrument } from './instruments.js';
 import { pastGracePeriod, protectedRecord, readoutReason, shortRecord } from './readout-review.js';
@@ -9,7 +10,8 @@ const marking = /шильд|маркировк|\b(?:nameplate|product label|spec
 const condition = /трещин|вмятин|поломк|неисправност|поврежд[её]н|сломан|разобран|следы износа|\b(?:cracked|dent(?:ed)?|broken|damaged|disassembled|wear and tear)\b/giu;
 const scene = /человек|мужчин|женщин|девушк|реб[её]н|мальчи|девоч|семь[яеи]|подар|коллекци|музе[йяе]|выставк|экспонат|праздни|выступлен|\b(?:person|people|man|woman|child|boy|girl|family|gift|collection|museum|exhibit|exhibition|celebration|performance)\b/iu;
 const protectedTopics = new Set(['portraits', 'together', 'animals', 'celebrations', 'concerts', 'travel', 'outdoors', 'food']);
-const context = /пейзаж|закат|на фоне гор|в движении|на трассе|едет по|за рул[её]м|интерьер комнаты|видеозвон|видеосвяз|скриншот|квитанци|договор|диплом|\b(?:landscape|sunset|driving|in motion|on the road|video call|screenshot|receipt|contract|diploma)\b/iu;
+const screenshot = /скриншот|\bscreenshot\b/iu;
+const context = /пейзаж|закат|на фоне гор|в движении|на трассе|едет по|за рул[её]м|интерьер комнаты|видеозвон|видеосвяз|квитанци|договор|диплом|\b(?:landscape|sunset|driving|in motion|on the road|video call|receipt|contract|diploma)\b/iu;
 
 const task = /замер|измерени|ремонт|царапин|дефект|упаковк|ценник|этикетк|индикатор|неполадк|ошибк|предупреждени|диагностик|\b(?:measurements?|repair|scratches?|defect|packaging|price tag|label|indicator|warning|error|diagnostic)\b/giu;
 const cue = new RegExp(
@@ -76,14 +78,45 @@ function equipmentRecord(p, facts, nowMs) {
 // during import and remain outside Review until the grace period has elapsed.
 const lastingEvidence = /медицин|лаборатор|результат\p{L}* анализ|диагноз|истори\p{L}* болезни|рецепт|страхов|удостоверени|свидетельств|сертификат|выписк|лицензи|\b(?:health|clinical|laboratory|diagnosis|prescription|insurance|identity|certificate|licen[cs]e|statement)\b/iu;
 
+// "Memory" is also the default when intent is unclear. Resolve that conflict
+// from the independent content observations without changing the privacy vote,
+// technical rating, or the raw purpose needed by the video origin queue.
+export function informationConflict(p, facts) {
+  const selection = facts.selection;
+  const purpose = selection?.purpose;
+  if (purpose !== 'memory' || selection.observedPurpose !== 'memory' ||
+      (selection.initialPurpose && selection.initialPurpose !== 'memory') ||
+      (p.visible ?? p.manual_private ?? p.private) !== 0 ||
+      p.truncated || p.hasFace || p.manual_category || facts.pose !== 'not_posed' ||
+      facts.event || protectedScene(p, facts) || creation.test(p.label) ||
+      facts.topicChecks?.productDetail === 'memory' || !shortRecord(p, facts)) return false;
+  if (facts.observedTopics?.[0] !== p.category) return false;
+  if (p.category === 'documents') return facts.observedTopics.length === 1;
+  return p.kind === 'video' && ['tech', 'screens'].includes(p.category);
+}
+
+export function capturePurpose(p, facts) {
+  if (facts.informationCheck === true && informationConflict(p, facts) &&
+      (p.category === 'documents' || confirmsRecord(p.origin, p.duration))) return 'record';
+  return facts.selection?.purpose;
+}
+
 function recordSubject(p, facts) {
-  if (facts.selection?.purpose !== 'record' || facts.selection.observedPurpose !== 'record' ||
-      ['chat', 'code', 'page'].includes(facts.screenContent) ||
+  if (capturePurpose(p, facts) !== 'record') return false;
+  const { purpose, observedPurpose } = facts.selection;
+  // Keep the stronger corroboration requirement for an inspection that
+  // became a record, e.g. a personal measurement or a screen in a video.
+  if (purpose === 'record' && observedPurpose !== 'record' &&
+      !(observedPurpose === 'inspection' && p.category === 'documents' &&
+        facts.observedTopics?.[0] === 'documents')) return false;
+  if (['chat', 'code', 'page'].includes(facts.screenContent) ||
       facts.pose !== 'not_posed' || facts.topicChecks?.productDetail === 'memory' ||
       !shortRecord(p, facts) || protectedScene(p, facts)) return false;
   const label = [p.label, facts.observedLabel, facts.event].filter(Boolean).join(' ');
-  return !valuableScreen.test(label) && !lastingEvidence.test(label) && !creation.test(label) && !context.test(label) && !scene.test(label) &&
-    !protectedRecord({ label }, facts);
+  const screen = p.category === 'screens' && facts.observedTopics?.[0] === 'screens';
+  return (screen || !screenshot.test(label)) && !valuableScreen.test(label) && !lastingEvidence.test(label) &&
+    !creation.test(label) && !context.test(label) && !scene.test(label) &&
+    !protectedRecord({ label }, facts, screen);
 }
 
 export function needsRecordValue(p) {
@@ -107,7 +140,8 @@ export function objectReview(photos, nowMs = Date.now()) {
     const topic = p.manual_category ?? p.category;
     if (!['tech', 'everyday', 'screens', 'documents'].includes(topic)) continue;
     const facts = JSON.parse(p.facts);
-    if (context.test(p.label) || creation.test(p.label)) continue;
+    if (context.test(p.label) || creation.test(p.label) ||
+        (screenshot.test(p.label) && topic !== 'screens')) continue;
     const measurement = readoutReason(p, facts, nowMs);
     // Distinguish an initial guess about the setting from a verified
     // reading on the main subject. Final topics always retain their veto.

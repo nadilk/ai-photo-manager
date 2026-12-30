@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { categories, criteria, defects } from '../shared/library.js';
-import { selectionPrompt, selectionSchema, validateSelection } from './selection.js';
+import { informationPrompt, selectionPrompt, selectionSchema, validateSelection } from './selection.js';
 import { adjustPortrait } from './portrait-quality.js';
 import { weightedScore } from './photo-quality.js';
 import { topicsFor } from './topics.js';
@@ -298,7 +298,7 @@ export function ollama(url, language = () => 'ru') {
       return row;
     });
   }
-  async function inspect(name, images, signal, kind = 'photo') {
+  async function inspect(name, images, signal, kind = 'photo', prompt = selectionPrompt) {
     return observe(observations, {
       signal,
       timeout: 120000,
@@ -310,7 +310,7 @@ export function ollama(url, language = () => 'ru') {
         keep_alive: '5m',
         options: { temperature: 0, num_ctx: 4096, num_predict: 100 },
         messages: [
-          { role: 'system', content: selectionPrompt },
+          { role: 'system', content: prompt },
           {
             role: 'user',
             content:
@@ -1039,6 +1039,10 @@ unclear: there is real ambiguity between underwear and ordinary dress or swimwea
     inspect,
     checkAttire,
     checkPurpose,
+    async confirmsInformation(name, images, signal, kind) {
+      const answer = await inspect(name, images, signal, kind, informationPrompt);
+      return answer.purpose === 'record';
+    },
     checkFraming,
     recordValue,
     checkTopic,

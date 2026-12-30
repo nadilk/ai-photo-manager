@@ -262,3 +262,22 @@ test('a model refresh retires pending observations and the shared frame of a ser
   assert.equal(await local.compareSubjects('local', ['b','c'], signal, 'page'), false);
   assert.deepEqual(frames, ['a','b','b','c']);
 });
+
+test('subject confirmation reuses frames without replacing the original privacy or purpose vote', async t => {
+  const local = ollama('http://127.0.0.1:11434');
+  const requests = [];
+  const first = { attire: 'underwear', setting: 'other', purpose: 'memory' };
+  const second = { attire: 'ordinary', setting: 'other', purpose: 'record' };
+  t.mock.method(globalThis, 'fetch', async (_, { body }) => {
+    requests.push(JSON.parse(body).messages);
+    const answer = requests.length === 1 ? first : second;
+    return Response.json({ done: true, message: { content: JSON.stringify(answer) } });
+  });
+  const args = ['local', ['one', 'two'], new AbortController().signal, 'video'];
+  assert.deepEqual(await local.inspect(...args), first);
+  assert.equal(await local.confirmsInformation(...args), true);
+  assert.deepEqual(await local.inspect(...args), first);
+  assert.equal(requests.length, 2);
+  assert.notEqual(requests[0][0].content, requests[1][0].content);
+  assert.deepEqual(requests[0][1], requests[1][1]);
+});

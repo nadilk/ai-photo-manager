@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
-import { compare, evaluate, predictions, qualityContext, validateReference } from './reference.js';
+import { compare, evaluate, isPurpose, predictions, qualityContext, validateReference } from './reference.js';
 import { metrics, mixedSeries } from './metrics.js';
 import { renderReport } from './report.js';
 
@@ -47,8 +47,9 @@ export function freezeRun(runDir) {
   requireValid(!result.missing.length, 'Incomplete checks.');
   // Keep stage decisions for diagnosis, never captions, paths or raw model output.
   const stages = cases.map(({ id, kind, expect }) => {
-    const { primary, system, review, queue, private: privacy } = rows.get(id);
-    return { id, kind, expected: expect.review ?? null, primary, system, review, queue, private: privacy };
+    const { primary, system, review, queue, private: privacy, purpose, initialPurpose } = rows.get(id);
+    return { id, kind, expected: expect.review ?? null, primary, system, review, queue, private: privacy,
+      ...(expect.purpose ? { expectedPurpose: expect.purpose, purpose, initialPurpose } : {}) };
   });
   const report = { version: 1, run, ...result, stages, metrics: metrics(cases, result) };
   const html = renderReport(report);
@@ -73,6 +74,9 @@ function loadRun(dir) {
     report.stages?.length === cases.length && cases.every(({ id, kind, expect }, index) => {
       const row = report.stages[index];
       return row.id === id && row.kind === kind && row.expected === (expect.review ?? null) &&
+        row.expectedPurpose === expect.purpose &&
+        (!expect.purpose || (isPurpose(row.purpose) && (row.initialPurpose == null || isPurpose(row.initialPurpose)) &&
+          (row.purpose !== expect.purpose) === report.failed.includes(id + '/purpose'))) &&
         row.system === row.review && binary.every(key => typeof row[key] === 'boolean' &&
           (expect[key] == null || (row[key] !== expect[key]) === report.failed.includes(id + '/' + key)));
     }) &&

@@ -12,8 +12,9 @@ const paperwork =
 // A visible number is not by itself evidence of a serial or account identifier.
 const identification =
   /серийн|заводск|инвентарн|регистрационн|номер\p{L}* (?:прибора|счетчика|модели|договора|лицевого)|(?:^|\s)модел|маркировк|(?:штрих|qr)[ -]?код|шильд|этикетк|наклейк|номинал|диапазон|характеристик|максимальн|\b(?:serial|model|nameplate|label|barcode|qr|rating|range|maximum|specifications?)\b/u;
+const digitalMedium = /скриншот|снимок экрана|приложени|телефон|смартфон|\b(?:screenshot|app|phone)\b/u;
 const notMeasurement =
-  /скриншот|снимок экрана|приложени|телефон|смартфон|симулятор|в игре|меню|настройк|логотип|ошибк|неисправ|прерван|выключ|погас|неразбор|нечитаб|неразлич|отсутству|не (?:видн|чита|показыва)|без (?:цифр|показани)|(?:^|\s)цел(?:ь|ев)|\b(?:screenshot|app|phone|game|simulator|menu|settings|target|goal|logo|error|broken|off|unreadable|no readings?)\b/u;
+  /симулятор|в игре|меню|настройк|логотип|ошибк|неисправ|прерван|выключ|погас|неразбор|нечитаб|неразлич|отсутству|не (?:видн|чита|показыва)|без (?:цифр|показани)|(?:^|\s)цел(?:ь|ев)|\b(?:game|simulator|menu|settings|target|goal|logo|error|broken|off|unreadable|no readings?)\b/u;
 const achievementOrTrip =
   /рекорд|достижен|лучш\p{L}* (?:результат|врем)|соревнован|марафон|медал|побед|финиш|поездк|путешеств|маршрут|за рулем|на трассе|в движении|пробег|одометр|\b(?:record|personal best|achievement|race|marathon|medal|finish|trip|journey|route|driving|mileage|odometer)\b/u;
 const health =
@@ -115,17 +116,17 @@ function conflictingMedium(checks) {
     checks?.editor === 'editor' || checks?.textCard === 'card';
 }
 
-function retainedContext(text) {
-  return notMeasurement.test(text) || paperwork.test(text) || achievementOrTrip.test(text) ||
+function retainedContext(text, screen = false) {
+  return (!screen && digitalMedium.test(text)) || notMeasurement.test(text) || paperwork.test(text) || achievementOrTrip.test(text) ||
     health.test(text) || personalMetrics.some(([metric]) => metric.test(text)) ||
     surroundings.test(text) || activity.test(text);
 }
 
 // A serial number can appear next to a result, on a bill or in a manual.
 // None of those are standalone equipment labels.
-export function protectedRecord(p, facts) {
+export function protectedRecord(p, facts, screen = false) {
   const label = normalize(p.label);
-  return conflictingMedium(facts.topicChecks) || retainedContext(label) ||
+  return conflictingMedium(facts.topicChecks) || retainedContext(label, screen) ||
     measuredValue(label, facts.topicChecks ?? {});
 }
 
@@ -142,5 +143,5 @@ export function isMeasurement(p, facts) {
   const checks = facts.topicChecks ?? {};
   if (p.kind === 'video' && !['record', 'inspection'].includes(facts.selection?.purpose)) return false;
   const label = normalize(p.label);
-  return measuredValue(label, checks) && !notMeasurement.test(label);
+  return measuredValue(label, checks) && !digitalMedium.test(label) && !notMeasurement.test(label);
 }

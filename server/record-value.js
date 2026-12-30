@@ -9,8 +9,8 @@ import { needsRecordValue } from './object-review.js';
 export const recordValueVersion = 2;
 
 export function recordQueue(db) {
-  const get = db.prepare(`SELECT p.*,s.path AS root,EXISTS(SELECT 1 FROM faces WHERE photo=p.id) AS hasFace
-    FROM photos p JOIN sources s ON p.source_id=s.id
+  const get = db.prepare(`SELECT p.*,s.path AS root,o.result AS origin,EXISTS(SELECT 1 FROM faces WHERE photo=p.id) AS hasFace
+    FROM photos p JOIN sources s ON p.source_id=s.id LEFT JOIN video_origin o ON o.photo=p.id
     WHERE p.id=? AND p.present AND p.available AND p.media_state='ready' AND p.analysis_state='ready'
     AND NOT EXISTS(SELECT 1 FROM record_value v WHERE v.photo=p.id AND v.version=?)`);
   const save = db.prepare(`INSERT OR REPLACE INTO record_value(photo,version,verdict)
@@ -52,16 +52,19 @@ export function recordQueue(db) {
       if (!recordValues.includes(verdict)) throw new Error('Invalid record observation');
       await assertSource(p, signal);
       signal.throwIfAborted();
-      if (!sameMedia(p, get.get(p.id, recordValueVersion))) return false;
+      const currentRow = current(p.id);
+      if (!sameMedia(p, currentRow) || currentRow.origin !== p.origin) return false;
       const saved = save.run(recordValueVersion, verdict, p.id, p.size, p.modified, p.digest,
         p.edit_revision, p.facts, p.label, p.category);
       return !!saved.changes && verdict === 'transient';
     } catch (error) {
-      signal.throwIfAborted();
-      if (error instanceof ModelUnavailable) {
+      // A direct check after import or video identification may never have
+      // entered the pending set. Revalidate it through next() on resume.
+      if (signal.aborted || error instanceof ModelUnavailable) {
         retry = true;
         pending.add(p.id);
         total = Math.max(total, pending.size);
+        signal.throwIfAborted();
         throw error;
       }
       // Leave the original analysis usable. Try again on a later scan.
