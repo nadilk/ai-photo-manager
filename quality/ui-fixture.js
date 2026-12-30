@@ -41,6 +41,7 @@ export async function fixture(page) {
       errors.push(msg.text());
   });
   const stats = {
+    recommendationsAt: Date.UTC(2026, 8, 20, 16, 30),
     personalRevision: '0',
     personalEligible: 12,
     personalScope: 'all',
@@ -156,6 +157,7 @@ export async function fixture(page) {
         if (body.action === 'expand') state.preview = { ...state.preview, limit: null, id: 'full' };
         else state.preview = body.action === 'cancel' ? null : {
           ...body, id: 'p1', done: 12, total: 12, eligible: 12, added: 2, removed: 1, ready: true, issue: false,
+            matches: { review: 4, keep: 3 },
           examples: [
             { id: 1, kind: 'photo', name: '2024'.repeat(45) + '.jpg', change: 'add' },
             { id: 6, kind: 'video', name: 'Video.mp4', change: 'remove' },

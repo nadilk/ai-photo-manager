@@ -1,6 +1,8 @@
 // One snapshot drives both the browser and the tray. Counts always refer
 // to the displayed queue. A periodic directory walk isn't a new analysis.
 const labels = {
+  selection: ['Обновляем рекомендации', 'Updating suggestions'],
+  selectionFailed: ['Сбой обновления рекомендаций', 'Could not update suggestions'],
   series: ['Проверка серий', 'Checking bursts'],
   videos: ['Проверка видео', 'Checking videos'],
   deferred: ['Видео отложены', 'Videos deferred'],
@@ -30,7 +32,7 @@ export function progressSnapshot(s) {
     stage = 'preview';
     total = s.personalPreviewTotal;
     done = s.personalPreviewDone;
-  } else if (s.personalizing || (!base && s.personalPending && !s.comparing && !s.checkingVideos)) {
+  } else if (s.personalPending && (s.personalizing || (!base && !s.comparing && !s.checkingVideos))) {
     stage = 'personal';
     total = Math.max(s.personalTotal || 0, s.personalPending || 0);
     done = total - (s.personalPending || 0);
@@ -45,6 +47,11 @@ export function progressSnapshot(s) {
   } else if (s.running && done < total) stage = 'analysis';
   else if (s.toPrepare) stage = 'reading';
   else if (done < total) stage = 'waiting';
+  else if (s.total && (s.updatingSelection || s.selectionFailed)) {
+    // Grouping uses saved observations and has no file counter of its own.
+    stage = s.updatingSelection ? 'selection' : 'selectionFailed';
+    total = done = 0;
+  }
   const left = total - done;
   const percent = !total
     ? 0

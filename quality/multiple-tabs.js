@@ -11,6 +11,8 @@ let name = 'Первая версия';
 let opened = 0;
 let originPending = 2;
 let originDeferred = 0;
+let updatingSelection = false;
+let recommendationsAt = null;
 let pending;
 app.post('/api/navigation', express.json(), (req,res) => {
   if (!pending || req.body.id !== pending.id) return res.sendStatus(204);
@@ -56,6 +58,7 @@ app.get('/api/status', (_, res) =>
     total: 1,
     analyzed: 1,
     appVersion, originTotal: 2, originPending, originDeferred, checkingVideos: originPending > 0,
+    updatingSelection, recommendationsAt,
     personalRevision: rule.revision,
     personalDelayed: preview && !preview.ready ? 1 : 0,
     personalPreviewId: preview?.id, personalPreviewReady: preview?.ready,
@@ -122,8 +125,21 @@ try {
   }));
   originDeferred = 0;
   appVersion = undefined;
+  updatingSelection = true;
+  await change('Пересчёт рекомендаций');
+  await Promise.all(pages.map(async page => {
+    await page.locator('.status-button').filter({ hasText: 'Обновляем рекомендации' }).waitFor();
+    assert.equal(await page.locator('.status-button progress').count(), 0);
+  }));
+  updatingSelection = false;
+  recommendationsAt = Date.now();
   await change('Новый владелец соединения');
   await Promise.all(pages.map(page => page.locator('.status-button').filter({ hasText: '100%' }).waitFor()));
+  for (const page of pages.slice(0, 2)) {
+    await page.locator('.status-button').click();
+    assert.equal(await page.locator('.selection-time time').getAttribute('datetime'), new Date(recommendationsAt).toISOString());
+    await page.keyboard.press('Escape');
+  }
   // The foreground page need not own the stream. Simulate focus explicitly
   // because headless Chromium treats every test page as focused.
   for (const [i, page] of pages.entries()) {
@@ -165,8 +181,14 @@ try {
   assert.equal(rule.prompt, '');
   preview.done = 2;
   preview.ready = true;
+  preview.examples = [{ id: 1, name: 'sample.jpg', kind: 'photo', change: 'add' }];
   changed();
   await editor.getByText('Предпросмотр готов', { exact: true }).waitFor();
+  await editor.locator('.rule-examples button').click();
+  await editor.getByRole('dialog', { name: 'Примеры изменений' }).waitFor();
+  preview.examples = [];
+  changed();
+  await editor.getByRole('dialog', { name: 'Примеры изменений' }).waitFor({ state: 'hidden' });
   await apply.click();
   await editor.getByText(/Правило изменилось в другой вкладке/).waitFor();
   assert.equal(await editor.locator('#personal-prompt').inputValue(), 'Мой черновик');

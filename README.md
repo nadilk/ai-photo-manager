@@ -48,6 +48,8 @@ From 2.7.0 the tray checks GitHub for stable releases once a day. The request in
 
 The tray and library share the same progress snapshot. The video percentage refers to the video queue. Deferred work stays incomplete until a retry. If an open tab detects a newer server, finish working with your selection and reload the tab.
 
+**Updating suggestions** uses saved results without sending files back to the model. The progress menu shows when suggestions were last updated successfully. Main analysis can finish even if you stopped a personal rule recheck for older files.
+
 New clips share one set of sampled frames across checks. Existing 2.7.0 results remain valid. The worker skips protected clips, reuses compatible observations for identical copies and can prepare one more clip in memory during inference. Only suspected playback or accidental recordings need confirmation. Incomplete coverage cannot confirm either.
 
 The Windows installer includes a helper that reports individual Recycle Bin receipts. For an unconfirmed move, check the source folder and Recycle Bin before trying again. Scanning verifies content after a timestamp change and preserves decisions and albums on unambiguous renames within a source.
@@ -70,7 +72,9 @@ In **AI settings → My selection rules**, try “Keep concert photos even when 
 
 Simple requests such as “Keep photos of landscapes” and “Review videos of screens” can limit checks to one media type. Look for a hint under the rule. Mention “photos and videos” to include both.
 
-To try a rule, choose **Sample of 150 files → Start preview**. The random sample shows how the public review queue would change for these files. Results for the entire library may differ. Cancel or continue with **Preview entire library** to reuse completed checks. **Apply to entire library** becomes available once the full preview is ready. Settings show checked, pending and skipped files. Stopping a recheck preserves existing results and still checks new arrivals.
+To try a rule, choose **Sample of 150 files → Start preview**. Compare matches in the main library with changes to the review queue. A match for a photo already in review won't add it twice. Click an example to enlarge it, use the arrow keys to browse and press Esc to close. Viewing examples leaves your files and decisions untouched.
+
+Results for the entire library may differ. Cancel or continue with **Preview entire library** to reuse completed checks. **Apply to entire library** becomes available once the full preview is ready. Files marked **Not scheduled** can be checked later. Stopping a recheck preserves existing results and still checks new arrivals.
 
 The app can suggest an old instrument reading for review even without a personal rule. This suggestion requires evidence of a measurement and a known capture date at least 90 days ago. It excludes documents, important personal contexts and medical readings. Other reasons, such as defects, copies and your own rules, can still apply. Favorites and manual decisions take precedence. A check never deletes files.
 

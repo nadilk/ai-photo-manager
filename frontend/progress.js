@@ -17,6 +17,7 @@ export function analysisProgress(s) {
   const label = p.state === 'skipped' ? p.label + ' · ' + fileCount(p.skipped) : p.label;
   return {
     label,
+    ...(['selection', 'selectionFailed'].includes(p.stage) && { selection: true }),
     done,
     total,
     left,

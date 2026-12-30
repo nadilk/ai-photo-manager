@@ -50,15 +50,50 @@ test('project the actual public queue including sibling changes, preserve human 
   assert.equal(finish(preferenceQueue(db)), 7);
   const preview = describePreview(db);
   assert.deepEqual([preview.ready, preview.added, preview.removed], [true, 2, 2]);
+  assert.deepEqual({ ...preview.matches }, { review: 4, keep: 2 });
   assert.deepEqual(preview.examples.map(e => e.id), [1, 2, 6, 7]);
   assert.deepEqual(queued(db), [2, 7]);
   db.exec("UPDATE photos SET decision='discard' WHERE id=1");
   assert.equal(describePreview(db).added, 1);
+  assert.equal(describePreview(db).matches.review, 3);
   assert.equal(apply(db, preview).pending, 0);
   assert.deepEqual(queued(db), [6]);
   assert.equal(db.prepare('SELECT sum(favourite) + count(decision) + sum(private) n FROM photos').get().n, 4);
   assert.throws(() => apply(db, preview), { status: 409 });
   assert.equal(describePreview(db), null);
+});
+
+test('a sample can change an unsampled primary and still respects keep votes outside the sample', t => {
+  const db = catalog(t);
+  db.exec("UPDATE photos SET kind='video' WHERE id<>7");
+  change(db, { ...plan, prompt: 'Keep photos of sunsets', limit: 150 });
+  const queue = preferenceQueue(db);
+  const batch = queue.next(true);
+  assert.equal(batch.rows[0].id, 7);
+  assert.equal(describePreview(db).matches, null);
+  queue.commit(batch, { item0: 'keep' });
+  const preview = describePreview(db);
+  assert.equal(preview.total, 1);
+  assert.deepEqual(preview.examples.map(e => [e.id, e.change]), [[6,'add'],[7,'remove']]);
+  db.exec(`INSERT INTO photos(source_id,path,name,kind,size,modified,private,media_state,analysis_state,
+    digest,duplicate_of,decision) VALUES (1,'other','other','video',1,1,0,'ready','ready','same',6,'keep')`);
+  assert.deepEqual(describePreview(db).examples.map(e => e.id), [7]);
+  db.exec('UPDATE photos SET manual_private=1 WHERE id=7');
+  assert.equal(describePreview(db).ready, false);
+});
+
+test('preview shows both directions, caps examples and counts all public matches', t => {
+  const db = catalog(t);
+  db.exec(`WITH RECURSIVE nums(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM nums WHERE n<20)
+    INSERT INTO photos(source_id,path,name,kind,size,modified,private,media_state,analysis_state,suggested)
+    SELECT 1,'more'||n,'item','photo',1,1,0,'ready','ready',n=20 FROM nums`);
+  change(db, { ...plan, limit: 150 });
+  db.exec(`INSERT INTO rule_preview SELECT id,iif(id=27,'keep','review'),NULL FROM photos`);
+  const preview = describePreview(db);
+  assert.deepEqual([preview.matches.review,preview.matches.keep], [25,1]);
+  assert.deepEqual([preview.added, preview.removed], [20,1]);
+  assert.equal(preview.examples.length, 6);
+  assert.ok(preview.examples.some(e => e.change === 'remove' && e.id === 27));
 });
 
 test('trial survives reopen, cannot apply a sample, expanding reuses work and includes arrivals', t => {

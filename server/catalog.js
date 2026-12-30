@@ -1,5 +1,5 @@
 import { categories } from '../shared/library.js';
-import { pendingSeriesCheck, review, visibility } from './db.js';
+import { pendingSeriesCheck, review, reviewReason as reason, visibility } from './db.js';
 import { lastReview } from './review-history.js';
 
 const visible = 'p.present=1 AND p.available=1';
@@ -13,9 +13,6 @@ const pair = `CASE WHEN instr(p.topics,'"portraits"') AND NOT instr(p.topics,'"t
   END`;
 const topics = `CASE WHEN p.manual_category IS NOT NULL THEN json_array(p.manual_category)
   ELSE coalesce(browse_topics(p.topics,p.label,${pair}),json_array(p.category)) END`;
-const reason = `CASE WHEN p.duplicate_of IS NOT NULL THEN 'copies'
-  WHEN p.learned_review=1 THEN 'learned'
-  WHEN p.personal='review' OR p.utility_reason IS NOT NULL OR json_extract(p.facts,'$.selection.purpose') IN ('inspection','diagnostic','fragment','accidental') THEN 'utility' ELSE 'quality' END`;
 const selected = `
   p.id,p.edit_revision,p.name,p.kind,p.taken,p.modified,p.width,p.height,p.country,p.city,p.album_score AS score,p.favourite,p.decision,
   p.label,p.series_id,p.series_pick,p.event_id,p.media_state,p.analysis_state,p.duplicate_of,p.for_review AS suggested,p.learned_review,p.personal,CASE WHEN p.personal IN ('keep','review') THEN p.personal_reason END AS personalReason,p.size,p.duration,p.codec,p.video_color,
@@ -26,18 +23,23 @@ const ranking = 'coalesce(p.album_score, 0) DESC, coalesce(p.focus, 0) DESC, p.i
 
 import { eligible, obsolete } from './video-origin.js';
 
-export function libraryStatus(db) {
-  const now = Date.now();
-  const video = db.prepare(`SELECT
-    count(*) FILTER (WHERE NOT ${obsolete} OR ${eligible}) AS originTotal,
-    count(*) FILTER (WHERE ${obsolete} AND NOT ${eligible}) AS originSkipped,
-    count(*) FILTER (WHERE ${obsolete} AND coalesce(o.retry_at,0)<=? AND ${eligible}) AS originPending,
-    count(*) FILTER (WHERE ${obsolete} AND o.retry_at>? AND ${eligible}) AS originDeferred,
-    min(o.retry_at) FILTER (WHERE ${obsolete} AND ${eligible}) AS originRetryAt,
-    count(*) FILTER (WHERE origin_outcome(o.result,p.duration)='insufficient') AS originInsufficient
+export function libraryStatus(db, now = Date.now()) {
+  // Parse an unchecked video's description once. Already checked clips
+  // need only the recorded outcome, regardless of current eligibility.
+  const video = db.prepare(`WITH clips AS MATERIALIZED (
+    SELECT CASE WHEN NOT ${obsolete} THEN 'checked'
+      WHEN NOT ${eligible} THEN 'skipped'
+      WHEN o.retry_at>? THEN 'deferred' ELSE 'pending' END AS state,
+      o.retry_at, origin_outcome(o.result,p.duration) AS outcome
     FROM photos p LEFT JOIN video_origin o ON p.id=o.photo
     WHERE p.kind='video' AND p.available AND p.present AND p.media_state='ready'
-    AND p.analysis_state='ready' AND p.facts IS NOT NULL`).get(now, now);
+    AND p.analysis_state='ready' AND p.facts IS NOT NULL
+  ) SELECT count(*) FILTER (WHERE state!='skipped') AS originTotal,
+    count(*) FILTER (WHERE state='skipped') AS originSkipped,
+    count(*) FILTER (WHERE state='pending') AS originPending,
+    count(*) FILTER (WHERE state='deferred') AS originDeferred,
+    min(retry_at) FILTER (WHERE state='deferred') AS originRetryAt,
+    count(*) FILTER (WHERE outcome='insufficient') AS originInsufficient FROM clips`).get(now);
   const photos = db
     .prepare(
       `
@@ -58,8 +60,7 @@ export function libraryStatus(db) {
       count(*) FILTER (WHERE ${visible} AND ${visibility}=1 AND ${review}) AS privateReview,
       count(*) FILTER (WHERE ${publicPhotos} AND p.favourite=1 AND coalesce(p.decision,'') != 'discard') AS favourites,
       count(*) FILTER (WHERE ${publicPhotos} AND p.decision='discard') AS discarded,
-      count(*) FILTER (WHERE ${visible} AND ${visibility}=1 AND p.decision='discard') AS privateDiscarded,
-      count(*) FILTER (WHERE ${publicPhotos} AND ${review}) AS review
+      count(*) FILTER (WHERE ${visible} AND ${visibility}=1 AND p.decision='discard') AS privateDiscarded
     FROM photos p WHERE p.present=1
   `,
     )
@@ -94,7 +95,8 @@ export function libraryStatus(db) {
     count(*) FILTER (WHERE ${pendingSeriesCheck}) seriesPending FROM series_checks`,
     )
     .get();
-  return { ...photos, ...video, ...vision, ...series, years, breakdown, sources };
+  return { ...photos, ...video, ...vision, ...series, years, breakdown, sources,
+    review: breakdown.reduce((sum, row) => sum + row.n, 0) };
 }
 
 export function listPhotos(db, query, { selection = false } = {}) {

@@ -78,7 +78,8 @@ let grouping;
 let titlesPending = false;
 let waitUntil = 0;
 let monitor;
-let status = { scanning: false, preparing: false, running: false, model: null, issue: null };
+let status = { scanning: false, preparing: false, running: false, model: null, issue: null,
+  updatingSelection: true };
 
 function publish(update = {}) {
   status = { ...status, ...update };
@@ -91,14 +92,16 @@ function queueGroups(immediate = false) {
     grouping = null;
   }
   if (grouping) return;
+  if (!status.updatingSelection) publish({ updatingSelection: true, selectionFailed: false });
   grouping = setTimeout(
     () => {
       grouping = null;
       try {
         rebuildGroups(db);
         titlesPending = true;
-        publish();
+        publish({ updatingSelection: false, selectionFailed: false });
       } catch (error) {
+        publish({ updatingSelection: false, selectionFailed: true });
         console.error('Grouping:', error.message);
       }
     },
@@ -136,7 +139,8 @@ async function scan() {
   }
   cancelFrames();
   const day = Math.floor(Date.now() / 86400000);
-  let dirty = lastGroupingDay !== day;
+  const firstScan = lastGroupingDay == null;
+  let dirty = lastGroupingDay !== day || status.selectionFailed;
   currentScan = true;
   publish({ scanning: true });
   try {
@@ -241,7 +245,7 @@ async function scan() {
     currentScan = false;
     publish({ scanning: false });
     lastGroupingDay = day;
-    if (dirty) queueGroups();
+    if (dirty) queueGroups(firstScan && !analyzing);
     if (scanAgain) {
       scanAgain = false;
       requestScan();
@@ -699,7 +703,7 @@ async function analyze() {
     cancelFrames();
     analyzing = false;
     controller = null;
-    if ((status.comparing || status.checkingVideos) && grouping) queueGroups(true);
+    if (grouping && !preparing) queueGroups(true);
     publish({ running: false, checkingVideos: false, naming: false, personalizing: false, comparing: false });
     if (service !== modelService) void analyze();
   }

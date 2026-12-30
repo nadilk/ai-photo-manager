@@ -87,20 +87,35 @@ export function changePreview(db, input, active) {
 
 // Reuse the catalog predicate on both sides, including a primary whose copy
 // just acquired a keep vote. Retain other verdicts for samples and unchanged rules.
-const differences = `WITH proposed AS (
-    SELECT p.id,p.name,p.kind,p.present,p.available,p.private,p.manual_private,p.favourite,
+function differences(sample) {
+  // Only a sampled row or its primary can change. Leave all siblings visible
+  // inside the predicate so an unsampled keeper can still protect its group.
+  const affected = sample ? 'AND p.id IN affected' : '';
+  return `WITH affected AS (
+    SELECT photo FROM rule_preview
+    UNION SELECT duplicate_of FROM photos WHERE id IN (SELECT photo FROM rule_preview)
+      AND duplicate_of IS NOT NULL
+  ), proposed AS NOT MATERIALIZED (
+    SELECT p.id,p.present,p.available,p.private,p.manual_private,p.favourite,
       p.decision,p.duplicate_of,p.digest,p.learned_review,p.suggested,p.utility_reason,
       CASE WHEN $preserve THEN coalesce(r.action,p.personal) ELSE r.action END AS personal
     FROM photos p LEFT JOIN rule_preview r ON r.photo=p.id
     WHERE p.present AND p.available AND ${visibility}=0
-  ), projected AS MATERIALIZED (
+  ), projected AS ${sample ? 'NOT' : ''} MATERIALIZED (
     SELECT *, ${forReview} AS for_review FROM proposed
   ), changes AS (
-    SELECT p.id, p.kind, p.name, (${projectedReview}) AS after FROM projected p
+    SELECT p.id, (${projectedReview}) AS after FROM projected p WHERE 1 ${affected}
     EXCEPT
-    SELECT p.id, p.kind, p.name, (${review}) FROM photos p
-      WHERE p.present AND p.available AND ${visibility}=0
-  ) SELECT * FROM changes ORDER BY id`;
+    SELECT p.id, (${review}) FROM photos p
+      WHERE p.present AND p.available AND ${visibility}=0 ${affected}
+  ), ranked AS (
+    SELECT id, after, count(*) FILTER (WHERE after) OVER () AS added,
+      count(*) FILTER (WHERE NOT after) OVER () AS removed,
+      row_number() OVER (PARTITION BY after ORDER BY id) AS pos FROM changes
+  ), examples AS (
+    SELECT * FROM ranked ORDER BY pos, id LIMIT 6
+  ) SELECT e.*, p.name, p.kind, p.modified FROM examples e JOIN photos p ON p.id=e.id ORDER BY e.id`;
+}
 
 export function describePreview(db, issue = false) {
   // The worker may finish a batch between two HTTP reads. Return the
@@ -113,14 +128,21 @@ function readPreview(db, issue) {
   if (!plan) return null;
   const { id, prompt, visual, revision, limit } = plan;
   const counts = previewCounts(db, plan);
-  const changes = counts.ready ? db.prepare(differences).all({
+  const changes = counts.ready ? db.prepare(differences(limit)).all({
     $preserve: Number(Boolean(limit || plan.reuse)),
   }) : [];
-  const added = changes.filter(r => r.after).length;
-  const examples = changes.slice(0, 6).map(({ id, kind, name, after }) =>
-    ({ id, kind, name, change: after ? 'add' : 'remove' }));
-  return { id, prompt, visual, revision, limit, ...counts, added, removed: changes.length - added,
-    examples, issue: !!issue && !counts.ready };
+  const { added = 0, removed = 0 } = changes[0] ?? {};
+  const examples = changes.map(({ id, kind, name, modified, after }) =>
+    ({ id, kind, name, modified, change: after ? 'add' : 'remove' }));
+  // Rule matches and actual queue changes differ for favourites, decisions,
+  // copies and files already in review. Never expose private verdicts.
+  const matches = counts.ready ? db.prepare(`SELECT
+    count(*) FILTER (WHERE r.action='review') AS review,
+    count(*) FILTER (WHERE r.action='keep') AS keep
+    FROM rule_preview r JOIN photos p ON p.id=r.photo
+    WHERE p.present AND p.available AND ${visibility}=0 AND p.decision IS NOT 'discard'`).get() : null;
+  return { id, prompt, visual, revision, limit, ...counts, added, removed,
+    examples, matches, issue: !!issue && !counts.ready };
 }
 
 // Called in the same write transaction as the prompt and revision change.

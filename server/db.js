@@ -3,17 +3,24 @@ import { DatabaseSync } from 'node:sqlite';
 import { browseTopics } from './topics.js';
 
 export const visibility = 'coalesce(p.manual_private, p.private, -1)';
+export const reviewReason = `CASE WHEN p.duplicate_of IS NOT NULL THEN 'copies'
+  WHEN p.learned_review=1 THEN 'learned'
+  WHEN p.personal='review' OR p.utility_reason IS NOT NULL OR json_extract(p.facts,'$.selection.purpose') IN ('inspection','diagnostic','fragment','accidental') THEN 'utility' ELSE 'quality' END`;
+// Index only local evidence. A sibling's latest keep decision must still
+// participate in the live query, including when projecting a rule preview.
+const candidates = `p.decision IS NULL AND p.favourite=0 AND p.personal IS NOT 'keep'
+    AND (p.duplicate_of IS NOT NULL OR p.for_review=1)`;
 // Shared by counts, list filters and offline evaluation. Do not recommend
 // every member of a copy group at once, even if the primary has a defect.
 function reviewFrom(source) {
   const sibling = `FROM ${source} copy WHERE copy.duplicate_of=p.id AND copy.present AND copy.available
     AND copy.digest=p.digest AND coalesce(copy.manual_private,copy.private,-1)=${visibility}`;
-  return `p.decision IS NULL AND p.favourite=0 AND p.personal IS NOT 'keep'
-    AND (p.duplicate_of IS NOT NULL OR (p.for_review=1 AND (
+  return `${candidates}
+    AND (p.duplicate_of IS NOT NULL OR
       NOT EXISTS (SELECT 1 ${sibling}) OR EXISTS (SELECT 1 ${sibling}
         AND copy.decision IS NOT 'discard'
         AND (copy.decision='keep' OR copy.favourite OR copy.personal='keep'))
-    )))`;
+    )`;
 }
 export const review = reviewFrom('photos');
 export const projectedReview = reviewFrom('projected');
@@ -280,7 +287,13 @@ export function openDatabase(file) {
   db.exec(`CREATE TRIGGER IF NOT EXISTS bump_edit_revision AFTER UPDATE OF
     favourite,decision,manual_private,manual_category,series_excluded,size,modified,path ON photos
     BEGIN UPDATE photos SET edit_revision=OLD.edit_revision+1 WHERE id=OLD.id; END`);
-  db.exec(`CREATE INDEX IF NOT EXISTS rule_order ON photos(kind,id,personal, label IS NOT NULL)
+  db.exec(`CREATE INDEX IF NOT EXISTS photo_folders ON photos(source_id) WHERE present=1;
+    CREATE INDEX IF NOT EXISTS photo_years ON photos(substr(taken,1,4))
+      WHERE present=1 AND available=1 AND coalesce(manual_private,private,-1)=0 AND taken IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS review_candidates ON photos(
+      ${visibility.replaceAll('p.', '')}, ${reviewReason.replaceAll('p.', '')}, size, kind)
+      WHERE present=1 AND available=1 AND ${candidates.replaceAll('p.', '')};
+    CREATE INDEX IF NOT EXISTS rule_order ON photos(kind,id,personal, label IS NOT NULL)
       WHERE analysis_state='ready' AND present AND available;
     CREATE INDEX IF NOT EXISTS missing_selection ON photos(id)
       WHERE media_state='ready' AND analysis_state='ready' AND available=1 AND present=1

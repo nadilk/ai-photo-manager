@@ -148,7 +148,7 @@ async function submit(action) {
         :value="coverage.checked" :max="coverage.total" />
       <div class="rule-row">
         <span>{{ t('Ожидают проверки') }} · {{ count(coverage.pending) }}</span>
-        <span>{{ t('Пропущено') }} · {{ count(coverage.skipped) }}</span>
+        <span v-if="coverage.skipped">{{ t('Вне очереди') }} · {{ count(coverage.skipped) }}</span>
       </div>
       <p v-if="(!preview || preview.ready) && stats.personalDelayed" role="status">
         {{ t('Из них ждут повторной попытки') }} · {{ count(stats.personalDelayed) }}

@@ -19,12 +19,13 @@ import { createServer } from 'node:http';
 import { categories } from '../shared/library.js';
 import { transaction, openDatabase, getSetting, setSetting, previewKey, visibility } from './db.js';
 import { assertSource, contains, folder, revealFile } from './files.js';
-import { libraryStatus, listPhotos, details, collections } from './catalog.js';
+import { listPhotos, details, collections } from './catalog.js';
+import { statusReader } from './status.js';
 import { storiesFor } from './stories.js';
 import { ollama, readAiProfile, isAiProfile } from './model.js';
 import { desktopSettings } from './desktop-settings.js';
 import { editPerson, previewMerge } from './people.js';
-import { preferences, ruleStatus, savePrompt } from './personal.js';
+import { preferences, savePrompt } from './personal.js';
 import { changePreview, describePreview } from './personal-preview.js';
 import { notificationCenter, mediaMessage } from './notifications.js';
 
@@ -70,7 +71,7 @@ let navigationId = 0;
 let worker;
 let visionWorker;
 let visionStatus = {};
-let status = {};
+let status = { updatingSelection: true };
 let notification;
 let stopping = false;
 
@@ -143,7 +144,7 @@ function startWorker() {
   worker.on('error', (error) => console.error('Worker:', error.message));
   worker.on('exit', () => {
     if (stopping) return;
-    status = { issue: 'Фоновый процесс перезапускается.' };
+    status = { updatingSelection: true, issue: 'Фоновый процесс перезапускается.' };
     announce();
     setTimeout(startWorker, 3000);
   });
@@ -163,18 +164,18 @@ app.use('/api', (_req, res, next) => {
   next();
 });
 
+const readStatus = statusReader(db);
 app.get('/api/status', async (_req, res) => {
+  const catalog = readStatus();
   const stats = {
-    ...libraryStatus(db),
+    ...catalog,
     recycling: recycling(),
     updateIdle: desktop && clients.size === 0 && !recycling() && !status.running &&
-      !status.scanning && !status.preparing && !visionStatus.visionActive,
+      !status.scanning && !status.preparing && !status.updatingSelection && !visionStatus.visionActive,
     ...status,
     ...visionStatus,
     indexActive: Boolean(status.scanning || status.preparing),
-    paused: getSetting(db, 'paused', '0') === '1',
-    ...ruleStatus(db, status.personalIssue),
-    language: language(),
+    personalPreviewIssue: Boolean(catalog.personalPreviewId && !catalog.personalPreviewReady && status.personalIssue),
     selectedModel: profile.model,
     embedded: desktop && profile.embedded,
     desktop,
@@ -182,7 +183,8 @@ app.get('/api/status', async (_req, res) => {
   const items = notifications.active(stats).map(item => ({
     ...item, title: message(item.title, stats.language), message: message(item.message, stats.language),
   }));
-  for (const source of stats.sources) if (source.warning) source.warning = message(source.warning, stats.language);
+  stats.sources = catalog.sources.map(source => source.warning
+    ? { ...source, warning: message(source.warning, stats.language) } : source);
   if (stats.issue) stats.issue = message(stats.issue, stats.language);
   if (stats.visionIssue) stats.visionIssue = message(stats.visionIssue, stats.language);
   if (stats.modelProblem && items[0]?.urgent) stats.issue = items[0].title;

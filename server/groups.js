@@ -1,7 +1,7 @@
 import { videoReason } from './video-origin.js';
 import { reviewSeries } from './series-review.js';
 import { distance } from './geography.js';
-import { getSetting, transaction, visibility } from './db.js';
+import { getSetting, setSetting, transaction, visibility } from './db.js';
 import { topicsFor, completeAnimalSequence } from './topics.js';
 import { learnReview } from './review-learning.js';
 import { objectReview } from './object-review.js';
@@ -342,6 +342,8 @@ export function rebuildGroups(db) {
         updateUtility.run(reason, row.id, row.facts, row.manual_category, row.visible);
     }
     saveReview();
+    // Publish the timestamp with the decisions, never on a failed pass.
+    setSetting(db, 'recommendationsAt', String(Date.now()));
   });
   return changed.length;
 }

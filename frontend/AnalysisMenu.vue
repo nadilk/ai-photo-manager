@@ -1,7 +1,7 @@
 <script setup>
-import { t } from './i18n.js';
+import { locale, t } from './i18n.js';
 import { computed, ref } from 'vue';
-import { ChevronDown, CircleAlert, Settings, Pause, Play } from 'lucide-vue-next';
+import { ChevronDown, ChevronRight, CircleAlert, Settings, Pause, Play } from 'lucide-vue-next';
 import { analysisProgress } from './progress.js';
 import HeaderMenu from './HeaderMenu.vue';
 import { count } from './library.js';
@@ -21,6 +21,9 @@ const showBar = computed(
         !props.stats.naming)),
 );
 const label = computed(() => progress.value.label);
+const updated = new Intl.DateTimeFormat(locale, {
+  day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+});
 const percentage = computed(() =>
   progress.value.done && !progress.value.percent ? '<1%' : progress.value.percent + '%',
 );
@@ -64,7 +67,17 @@ defineExpose({ close: () => queue.value?.close() });
       </p>
       <p v-if="progress.eta" class="task-eta">{{ progress.eta }}</p>
     </template>
-    <p v-if="stats.personalPending" class="task-caption">
+    <p v-if="stats.selectionFailed" class="task-warning" role="alert">
+      {{ t('Не удалось обновить рекомендации. Повторим при следующем сканировании.') }}
+    </p>
+    <p v-else-if="progress.selection" class="task-caption">
+      {{ t('Используем сохранённые оценки фото и видео.') }}
+    </p>
+    <div v-else-if="stats.total && stats.recommendationsAt && !stats.updatingSelection" class="selection-time">
+      <span>{{ t('Рекомендации обновлены') }}</span>
+      <time :datetime="new Date(stats.recommendationsAt).toISOString()">{{ updated.format(stats.recommendationsAt) }}</time>
+    </div>
+    <p v-if="stats.personalPending && stats.progress?.stage !== 'personal'" class="task-caption">
       {{ t('Ожидают проверки по правилу ·') }} {{ count(stats.personalPending) }}
     </p>
     <p v-if="stats.personalDelayed" class="task-warning">
@@ -74,8 +87,12 @@ defineExpose({ close: () => queue.value?.close() });
       {{ stats.personalPreviewReady ? t('Предпросмотр готов') : t('Предпросмотр правила') }}
       · {{ count(stats.personalPreviewDone) }} {{ t('из') }} {{ count(stats.personalPreviewTotal) }}
     </button>
-    <button v-else-if="stats.personalSkipped" class="text-button rule-shortcut" @click="emit('rule')">
-      {{ t('Пропущено по правилу') }} · {{ count(stats.personalSkipped) }}
+    <button v-else-if="stats.personalSkipped" class="text-button rule-shortcut rule-coverage-link" @click="emit('rule')">
+      <span>
+        {{ t('Личное правило') }} · {{ count(stats.personalChecked) }} {{ t('из') }} {{ count(stats.personalEligible) }}
+        <small>{{ stats.personalScope === 'new' ? t('Только новые файлы') : t('Повторная проверка остановлена') }}</small>
+      </span>
+      <ChevronRight :size="15" />
     </button>
     <p v-if="progress.checkingVideos && stats.originSkipped" class="task-caption">
       {{ t('Проверка не требуется ·') }} {{ count(stats.originSkipped) }}
@@ -114,3 +131,24 @@ defineExpose({ close: () => queue.value?.close() });
     </div>
   </HeaderMenu>
 </template>
+
+<style scoped>
+.selection-time, .rule-coverage-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  width: 100%;
+}
+.selection-time, .rule-coverage-link small {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  font-weight: 400;
+}
+.selection-time { margin-top: 9px; }
+.selection-time time { font-variant-numeric: tabular-nums; }
+.rule-coverage-link { border-top: 1px solid #343642; padding-top: 11px; }
+.rule-coverage-link small { display: block; }
+</style>

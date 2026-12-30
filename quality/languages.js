@@ -71,6 +71,7 @@ try {
     assert.ok(await page.locator('#language').isDisabled());
     await button('Start preview').click();
     await page.getByText('Sample ready', { exact: true }).waitFor();
+    await page.getByText('Rule matches in the main library', { exact: true }).waitFor();
     assert.equal(state.prompt, '');
     await page.reload();
     await page.getByRole('list', { name: 'Example changes' }).waitFor();
